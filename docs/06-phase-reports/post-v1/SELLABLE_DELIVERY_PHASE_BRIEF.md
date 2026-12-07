@@ -1,6 +1,6 @@
 # Post-V1 sellable delivery phase brief
 
-**Status:** Proposed for Bryan's scope approval. V1 remains closed under D-083. This brief concerns the three UI gaps in the [V1 closure record](../p8-s10/IPOINT_V1_CLOSURE_RECORD.md). The [delivery report, section 3.1](../p8-s10/PHASE_8_FINAL_DELIVERY_REPORT.md) defines the score.
+**Status:** Scope approved by Bryan on 2026-12-07 for sequential delivery of UI-1, UI-2 and UI-3 on codex/sellable-delivery. Acceptance pending. V1 remains closed under D-083. This brief concerns the three UI gaps in the [V1 closure record](../p8-s10/IPOINT_V1_CLOSURE_RECORD.md). The [delivery report, section 3.1](../p8-s10/PHASE_8_FINAL_DELIVERY_REPORT.md) defines the score.
 
 | Delivery order | Current capability points | Acceptance in the existing product | Cumulative sellable target after acceptance |
 | --- | ---: | --- | ---: |

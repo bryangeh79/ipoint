@@ -7,10 +7,10 @@ import {
 import { hasEffectivePermission } from './route-guards.js';
 
 describe('P7-S3A Admin route manifest', () => {
-  it('defines exactly 40 unique stable routes with guard metadata', () => {
-    expect(adminRouteManifest).toHaveLength(40);
-    expect(new Set(adminRouteManifest.map(({ id }) => id)).size).toBe(40);
-    expect(new Set(adminRouteManifest.map(({ path }) => path)).size).toBe(40);
+  it('defines exactly 41 unique stable routes with guard metadata', () => {
+    expect(adminRouteManifest).toHaveLength(41);
+    expect(new Set(adminRouteManifest.map(({ id }) => id)).size).toBe(41);
+    expect(new Set(adminRouteManifest.map(({ path }) => path)).size).toBe(41);
     for (const route of adminRouteManifest) {
       expect(route.path).toMatch(/^\/admin\//u);
       expect(route.loader).toMatch(/^(public|bootstrap|session)$/u);

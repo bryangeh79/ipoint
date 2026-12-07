@@ -63,6 +63,7 @@ import { AgentOpsListPage } from './agent-ops-list-page.js';
 import { AgentOpsDetailPage } from './agent-ops-detail-page.js';
 import { AuditPage } from './audit-page.js';
 import { ReportsPage } from './reports-page.js';
+import { ReconciliationPage } from './reconciliation-page.js';
 import { RedemptionQueuesPage } from './redemption-queues-page.js';
 import { RedemptionOrderDetailPage } from './redemption-order-detail-page.js';
 import { RedemptionRefundsPage } from './redemption-refunds-page.js';
@@ -241,6 +242,7 @@ function RouteContent({ route }: { route: AdminRoute }) {
      Center 2026-08-07 §7). */
   if (route.id === 'audit') return <AuditPage />;
   if (route.id === 'reports') return <ReportsPage />;
+  if (route.id === 'reconciliation') return <ReconciliationPage />;
   return (
     <section aria-labelledby="admin-route-title">
       <PageHeader

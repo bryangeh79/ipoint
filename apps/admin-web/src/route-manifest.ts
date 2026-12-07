@@ -368,6 +368,15 @@ export const adminRouteManifest = [
     'read-only',
   ),
   route(
+    'reconciliation',
+    'Reconciliation',
+    '/admin/:marketId/reconciliation',
+    'Finance',
+    'reconciliation.view',
+    'selected',
+    'read-only',
+  ),
+  route(
     'reports',
     'Basic reports',
     '/admin/:marketId/reports',
@@ -482,6 +491,7 @@ export type AdminRouteId =
   | 'refund-detail'
   | 'audit'
   | 'reports'
+  | 'reconciliation'
   | 'admin-users'
   | 'roles'
   | 'market-access'

@@ -21,7 +21,8 @@ const apiBaseUrl: string =
     ? import.meta.env.VITE_API_BASE_URL
     : '/api/v1';
 
-export const adminApi = new AdminApiClient(new ApiClient(apiBaseUrl));
+export const operationsApi = new ApiClient(apiBaseUrl);
+export const adminApi = new AdminApiClient(operationsApi);
 
 /**
  * P7-S5B selected-market Admin Merchant Operations client.
