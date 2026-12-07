@@ -26,7 +26,7 @@ import { useAbortController } from '../hooks/useAbortController';
 
 interface ProfileData {
   id: string;
-  name?: string;
+  name?: string | null;
   email: string;
   countryCode?: string;
   marketCode?: string;
@@ -98,11 +98,10 @@ export function HomePage() {
     setFetchState('loading');
     setFetchError(null);
     try {
-      const response = await apiClient.get<{ data: ProfileData }>('/profile', {
+      const response = await apiClient.get<ProfileData>('/members/me', {
         signal: abortController.signal,
       });
-      const data = response.data?.data ?? response.data;
-      setProfile(data);
+      setProfile(response.data);
       setFetchState('success');
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return;

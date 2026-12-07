@@ -15,6 +15,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Headers,
   HttpCode,
   HttpException,
@@ -59,6 +60,7 @@ export class MemberQrController {
   ) {}
 
   @Get()
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({
     operationId: 'memberQrGet',
     summary: 'Get current member QR identity',
@@ -84,6 +86,7 @@ export class MemberQrController {
   }
 
   @Post()
+  @Header('Cache-Control', 'no-store')
   @HttpCode(200)
   @ApiOperation({
     operationId: 'memberQrRotate',

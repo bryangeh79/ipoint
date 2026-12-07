@@ -287,10 +287,10 @@
     "noMemberData": "Member information not available",
     "noMemberDataAction": "Please log in again",
     "secureCode": "Secure payment code",
-    "codeExpires": "This code refreshes periodically for security",
+    "codeExpires": "This code expires. Refresh to get a new one.",
     "tapToRefresh": "Tap to refresh",
     "qrNotAvailable": "QR code temporarily unavailable",
-    "qrNotAvailableDescription": "The QR payment feature is not available yet. Please check back later.",
+    "qrNotAvailableDescription": "Refresh to request a current member code.",
     "qrNotAvailableHint": "QR code generation will be enabled in a future update."
   },
   "merchants": {

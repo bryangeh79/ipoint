@@ -190,7 +190,7 @@ describe('HomePage', () => {
     it('shows welcome message with member name', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -218,7 +218,7 @@ describe('HomePage', () => {
     it('shows Account Country and Current Market distinction', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -252,7 +252,7 @@ describe('HomePage', () => {
     it('shows approved badge when KYC is approved', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -280,7 +280,7 @@ describe('HomePage', () => {
     it('shows "Verify Now" when KYC not started', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -308,7 +308,7 @@ describe('HomePage', () => {
     it('shows "Pending" when KYC is pending', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -338,7 +338,7 @@ describe('HomePage', () => {
     it('shows wallet coming soon placeholder', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -371,7 +371,7 @@ describe('HomePage', () => {
     it('navigates to QR page on My QR click', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -405,7 +405,7 @@ describe('HomePage', () => {
     it('navigates to KYC page on KYC Status click', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',

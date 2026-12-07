@@ -18,6 +18,10 @@ import { Decimal } from 'decimal.js';
 import { and, eq, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ConfigService } from '../config/config.service.js';
+import {
+  MEMBER_QR_TOKEN_VERSION,
+  verifyMemberQrToken,
+} from '../member-qr/member-qr.crypto.js';
 import { AuditService } from '../platform-access/audit.service.js';
 import type {
   TransactionConfirmDto,
@@ -1287,9 +1291,21 @@ export class TransactionService {
     rawQrToken: string,
     now: Date,
   ): Promise<MemberRow> {
-    const tokenHash = createHash('sha256')
-      .update(rawQrToken, 'utf8')
-      .digest('hex');
+    const signed = rawQrToken.startsWith(`${MEMBER_QR_TOKEN_VERSION}.`);
+    const claims = signed
+      ? verifyMemberQrToken(rawQrToken, undefined, now)
+      : null;
+    if (signed && !claims) {
+      transactionNotFound(
+        transactionErrorCodes.qrInvalid,
+        'The Member QR token is invalid.',
+      );
+    }
+    // Legacy opaque credentials remain hash-bound. Only verified display
+    // credentials can select an identity by its public id.
+    const identityMatch = claims
+      ? sql`qr.public_qr_id = ${claims.public_qr_id}`
+      : sql`qr.token_hash = ${createHash('sha256').update(rawQrToken, 'utf8').digest('hex')}`;
     const result = await this.database.db.execute<MemberRow>(sql`
       SELECT
         member.id AS "memberId",
@@ -1299,7 +1315,7 @@ export class TransactionService {
         qr.expires_at AS "expiresAt"
       FROM member_qr_identities qr
       JOIN members member ON member.id = qr.member_id
-      WHERE qr.token_hash = ${tokenHash}
+      WHERE ${identityMatch}
       LIMIT 1
     `);
     const member = result.rows[0];

@@ -351,7 +351,7 @@ function FormView(props: {
       <PageHeader
         eyebrow={`Market ${props.context.marketId}`}
         title="New transaction"
-        description="Enter the member QR token and the exact amount; the API returns a server quote before any confirmation."
+        description="Enter the amount, then scan the member’s displayed QR code into the token field with your checkout scanner."
       />
       {props.error ? <ErrorAlert error={props.error} /> : null}
       {props.notice ? (
@@ -379,7 +379,7 @@ function FormView(props: {
               name="memberQrToken"
               label="Member QR token"
               required
-              placeholder="Paste the member QR token"
+              placeholder="Scan or paste the member QR token"
             />
           </div>
           <FormField label="Note (optional)" htmlFor="transaction-note">

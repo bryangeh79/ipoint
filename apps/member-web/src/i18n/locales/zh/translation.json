@@ -287,10 +287,10 @@
     "noMemberData": "无法获取会员信息",
     "noMemberDataAction": "请重新登录",
     "secureCode": "安全支付码",
-    "codeExpires": "此二维码会定期刷新以确保安全",
+    "codeExpires": "二维码有时效，过期后请刷新。",
     "tapToRefresh": "点击刷新",
     "qrNotAvailable": "二维码暂时不可用",
-    "qrNotAvailableDescription": "二维码支付功能尚未开放，请稍后再试。",
+    "qrNotAvailableDescription": "请刷新以获取当前会员码。",
     "qrNotAvailableHint": "二维码生成功能将在未来更新中启用。"
   },
   "merchants": {

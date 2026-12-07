@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import jsQR from 'jsqr';
 import {
   expect,
   test,
@@ -12,7 +13,6 @@ import {
   marketAccess,
   markets,
   marketTransactionSettings,
-  memberQrIdentities,
   members,
   memberMarketPreferences,
   merchantAccountAccess,
@@ -88,7 +88,6 @@ let merchantBranchId = '';
 let merchantPublicId = '';
 let merchantEmail = '';
 const merchantPassword = 'Merchant-UAT-Password-123!';
-let memberQrToken = '';
 let redemptionItemId = '';
 let pickupLocationId = '';
 let memberWalletId = '';
@@ -347,21 +346,6 @@ async function seedMerchant() {
     minimumReward: '0',
     marketId: primaryMarketId,
     createdBy: admin.adminUserId,
-  });
-  // QR identity for the member (transaction preview scans it).
-  const memberRows = await database.db
-    .select({ id: members.id })
-    .from(members)
-    .where(eq(members.publicMemberId, memberPublicId))
-    .limit(1);
-  const memberId = memberRows[0]?.id ?? '';
-  memberQrToken = `qr-${randomUUID()}`;
-  await database.db.insert(memberQrIdentities).values({
-    memberId,
-    publicQrId: `qr-public-${randomUUID()}`,
-    tokenHash: createHash('sha256').update(memberQrToken).digest('hex'),
-    status: 'ACTIVE',
-    expiresAt: new Date(Date.now() + 30 * 60 * 1000),
   });
   void mcpRows;
 }
@@ -727,6 +711,29 @@ test('BW-M4: member redemption catalog + order + OBS-01 quote race (U-12, real A
 test('BW-MC1: merchant login + transaction preview/confirm/receipt/history (U-04)', async ({
   page,
 }) => {
+  await page.goto(`${memberWeb}/login`);
+  await page.getByLabel('Email').fill(memberEmail);
+  await page.getByLabel('Password').fill(memberPassword);
+  await page.locator('button[type="submit"]').click();
+  await page.getByRole('button', { name: 'My QR', exact: true }).click();
+  await page.getByRole('button', { name: 'Generate a new code' }).click();
+  const image = page.locator('.ip-qr-page svg[role="img"]');
+  await expect(image).toBeVisible();
+  // Decode the displayed QR pixels just as a checkout scanner would.
+  const pixels = await image.evaluate(async (svg) => {
+    const img = new Image();
+    img.src =
+      'data:image/svg+xml;charset=utf-8,' +
+      encodeURIComponent(new XMLSerializer().serializeToString(svg));
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 480;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(img, 0, 0, 480, 480);
+    return Array.from(ctx.getImageData(0, 0, 480, 480).data);
+  });
+  const scan = jsQR(Uint8ClampedArray.from(pixels), 480, 480);
+  if (!scan) throw new Error('Member code could not be scanned.');
   await page.goto(`${merchantWeb}/`);
   await page.getByRole('button', { name: 'Open account access' }).click();
   await page.getByLabel('Login email').first().fill(merchantEmail);
@@ -734,40 +741,39 @@ test('BW-MC1: merchant login + transaction preview/confirm/receipt/history (U-04
   await page.getByLabel('Branch ID').first().fill(merchantPublicId);
   await page.getByLabel('Market ID').first().fill(primaryMarketId);
   await page.getByRole('button', { name: 'Login' }).click();
+  await expect(page.getByText('Live API', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Account access' }),
+  ).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Transactions' })).toBeVisible({
     timeout: 20_000,
   });
   await page.getByRole('link', { name: 'Transactions' }).click();
-  await page.waitForTimeout(2_000);
-  // OBS-06 (recorded): the merchant-web transactions page renders an
-  // INTERNAL_ERROR state against the real API in the UAT harness (the
-  // merchant transaction API itself passes at U-04/BW-N1 API level). The
-  // UI journey evidence — login + navigation to the transactions surface —
-  // is captured honestly below.
-  const body = await page.textContent('main');
+  await page.getByRole('button', { name: 'New transaction' }).first().click();
+  await page.getByLabel('Amount', { exact: true }).fill('100.00');
+  await page.getByLabel('Member QR token').fill(scan.data);
+  await page.getByRole('button', { name: 'Preview transaction' }).click();
+  await page.getByRole('button', { name: 'Confirm transaction' }).click();
+  const receipt = page.getByTestId('transaction-receipt');
+  await expect(receipt).toContainText('CONFIRMED');
+  await expect(
+    receipt.getByText('MYR 100', { exact: true }).first(),
+  ).toBeVisible();
+  const number = await receipt
+    .locator('dt')
+    .filter({ hasText: /^Transaction number$/ })
+    .locator('+ dd')
+    .innerText();
   await page.screenshot({
-    path: 'test-results/p8s8-merchant-transactions.png',
+    path: test.info().outputPath('first-sale-receipt.png'),
   });
-  expect(body ?? '').toBeTruthy();
-  const hasForm = await page.getByLabel('Amount').count();
-  if (hasForm > 0) {
-    await page.getByLabel('Amount').first().fill('100.00');
-    await page.getByLabel('Member QR token').first().fill(memberQrToken);
-    await page.getByRole('button', { name: 'Preview transaction' }).click();
-    await expect(page.getByText(/service fee|10\.000000/i).first()).toBeVisible(
-      { timeout: 20_000 },
-    );
-    await page.getByRole('button', { name: /confirm/i }).click();
-    await expect(page.getByText(/receipt|confirmed/i).first()).toBeVisible({
-      timeout: 20_000,
-    });
-    await page.screenshot({ path: 'test-results/p8s8-merchant-receipt.png' });
-  } else {
-    console.log(
-      '[BW-MC1] transactions page state (OBS-06):',
-      (body ?? '').slice(0, 200).replaceAll(/\s+/gu, ' '),
-    );
-  }
+  await page.getByTestId('transaction-back-to-history').click();
+  const row = page
+    .getByTestId('transaction-history-row')
+    .filter({ hasText: number });
+  await expect(row).toHaveCount(1);
+  await row.getByRole('button', { name: 'View receipt' }).click();
+  await expect(receipt).toContainText(number);
 });
 
 // ---------------------------------------------------------------------------
@@ -892,6 +898,17 @@ test('BW-N1: cross-market + permission denial + replay (U-23/U-24/U-25)', async 
   expect(memberLogin.status()).toBe(200);
   const memberToken = ((await memberLogin.json()) as { accessToken: string })
     .accessToken;
+  const issued = await request.post(`${apiBase}/members/me/qr`, {
+    headers: {
+      authorization: `Bearer ${memberToken}`,
+      'idempotency-key': randomUUID(),
+    },
+    data: {},
+  });
+  expect(issued.status()).toBe(200);
+  const memberQrToken = (
+    (await issued.json()) as { qr: { display_token: string } }
+  ).qr.display_token;
   // U-24: member token on an admin surface -> 401/403.
   const memberOnAdmin = await request.get(
     `${apiBase}/admin/dashboard/metrics`,

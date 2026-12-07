@@ -16,6 +16,7 @@
     "@ipoint/ui": "workspace:*",
     "i18next": "26.3.6",
     "lucide-react": "0.468.0",
+    "qrcode.react": "4.2.0",
     "react": "19.2.1",
     "react-dom": "19.2.1",
     "react-i18next": "17.0.10",

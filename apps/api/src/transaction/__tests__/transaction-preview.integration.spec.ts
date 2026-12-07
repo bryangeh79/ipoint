@@ -425,14 +425,77 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
   });
 
   it('confirms the full flow atomically with complete financial and receipt snapshots', async () => {
+    vi.stubEnv('MEMBER_QR_SIGNING_SECRET', randomUUID());
+    await auth.setPassword(fixture.memberAccountId, password);
+    const session = await auth.login(
+      await accountEmail(fixture.memberAccountId),
+      password,
+    );
+    const memberAuth = `Bearer ${session.accessToken}`;
+    const issue = () =>
+      supertest(server)
+        .post('/api/v1/members/me/qr')
+        .set('authorization', memberAuth)
+        .set('idempotency-key', randomUUID())
+        .send({})
+        .expect('cache-control', 'no-store')
+        .expect(200);
+    const old = await issue();
+    await issue();
+    const current = await supertest(server)
+      .get('/api/v1/members/me/qr')
+      .set('authorization', memberAuth)
+      .expect('cache-control', 'no-store')
+      .expect(200);
+    await preview({ memberQrToken: old.body.qr.display_token }).expect(404);
     const previewResponse = await preview({
+      memberQrToken: current.body.qr.display_token,
       transactionNote: 'Printable note',
     }).expect(201);
     const previewResult = previewBody(previewResponse);
-    const response = await confirm(previewResult.previewSessionId, {
-      merchantReceiptNumber: 'POS-10001',
-    }).expect(201);
+    const confirmKey = randomUUID();
+    const response = await confirm(
+      previewResult.previewSessionId,
+      {
+        merchantReceiptNumber: 'POS-10001',
+      },
+      confirmKey,
+    ).expect(201);
     const body = confirmBody(response);
+    const replay = await confirm(
+      previewResult.previewSessionId,
+      {
+        merchantReceiptNumber: 'POS-10001',
+      },
+      confirmKey,
+    ).expect(201);
+    expect(confirmBody(replay)).toEqual(body);
+    expect(
+      await confirmationState(previewResult.previewSessionId),
+    ).toMatchObject({
+      transactions: '1',
+      fees: '1',
+      debits: '1',
+      rewardPlans: '1',
+      walletEntries: '1',
+    });
+    const dispatch = await database.pool.query<{ event_type: string }>(
+      `SELECT d.event_type FROM transaction_commission_dispatch d
+       JOIN transactions t ON t.id = d.transaction_id
+       WHERE t.preview_session_id = $1 ORDER BY d.event_type::text`,
+      [await internalPreviewId(previewResult.previewSessionId)],
+    );
+    expect(dispatch.rows.map((row) => row.event_type)).toEqual([
+      'MEMBER_CONSUMPTION',
+      'MERCHANT_RECRUITMENT',
+    ]);
+    await supertest(server)
+      .delete('/api/v1/members/me/qr')
+      .set('authorization', memberAuth)
+      .set('idempotency-key', randomUUID())
+      .send({})
+      .expect(204);
+    await preview({ memberQrToken: current.body.qr.display_token }).expect(404);
 
     expect(body).toMatchObject({
       status: 'CONFIRMED',

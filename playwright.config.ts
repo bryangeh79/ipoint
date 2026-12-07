@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test';
+import { randomBytes } from 'node:crypto';
 
 const e2eDatabaseUrl =
   process.env.E2E_DATABASE_URL ??
@@ -25,6 +26,7 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       env: {
         NODE_ENV: 'test',
+        MEMBER_QR_SIGNING_SECRET: randomBytes(32).toString('hex'),
         HOST: '127.0.0.1',
         PORT: '3100',
         LOG_LEVEL: 'silent',

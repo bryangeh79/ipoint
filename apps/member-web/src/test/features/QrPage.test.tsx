@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { render } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { AuthProvider } from '../../auth/AuthProvider';
@@ -65,6 +65,62 @@ describe('QrPage — state rendering', () => {
     renderPage();
     // Title should be visible
     expect(screen.getByText('My QR Code')).toBeInTheDocument();
+  });
+
+  it('issues the first code and retries an uncertain rotation with the same key', async () => {
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: { qr: null },
+      requestId: 'read',
+    });
+    const post = vi
+      .spyOn(apiClient, 'post')
+      .mockRejectedValueOnce(new Error('Network interrupted'))
+      .mockResolvedValueOnce({
+        data: {
+          qr: {
+            display_token: 'sample-display',
+            expires_at: new Date(Date.now() + 60000).toISOString(),
+          },
+        },
+        requestId: 'retry',
+      });
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Generate a new code' }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(
+      await screen.findByRole('img', { name: 'My QR Code' }),
+    ).toBeVisible();
+    const key = post.mock.calls[0]?.[2]?.idempotencyKey;
+    expect(key).toBeTruthy();
+    expect(post.mock.calls[1]?.[2]?.idempotencyKey).toBe(key);
+  });
+
+  it('removes a displayed code when it expires', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(apiClient, 'get').mockResolvedValue({
+        data: {
+          qr: {
+            display_token: 'sample-display',
+            expires_at: new Date(Date.now() + 3000).toISOString(),
+          },
+        },
+        requestId: 'read',
+      });
+      await act(async () => {
+        renderPage();
+      });
+      expect(screen.getByRole('img', { name: 'My QR Code' })).toBeVisible();
+      act(() => vi.advanceTimersByTime(3000));
+      expect(screen.queryByRole('img')).toBeNull();
+      expect(
+        screen.getByRole('button', { name: 'Generate a new code' }),
+      ).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows QR unavailable when backend returns 404', async () => {
