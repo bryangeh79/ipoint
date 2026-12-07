@@ -1,0 +1,57 @@
+# First sale field acceptance
+
+Candidate checkout commit `1b799e2a`. Field result **PENDING**. Use this record for the member phone and the merchant's physical checkout scanner on an isolated test environment.
+
+| Run details                                    | Value to record |
+| ---------------------------------------------- | --------------- |
+| Candidate revision and test environment        |                 |
+| Tester, date, local time and market            |                 |
+| Phone, OS and browser                          |                 |
+| Scanner model, connection and checkout browser |                 |
+| Test merchant, branch and currency             |                 |
+
+Use a test member and merchant in the same market. The phone must be able to reach the test member site and API. A service bound to the checkout computer's loopback address is only reachable on that computer. Use the browser's label for the current market and the merchant's existing test configuration. Keep only the receipt number and masked screenshots in this record.
+
+| Step                                                                                                                                                                                                   | Expected result                                                                                                                                                                        | Observed result |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| 1. Log in on the phone. From Home open **My QR** and request a code.                                                                                                                                   | A scannable QR appears on the phone.                                                                                                                                                   |                 |
+| 2. On the merchant terminal open **Transactions → New transaction**, enter MYR 100.00, focus **Member QR token** and scan the phone using the checkout scanner. Use the scanner's keyboard input mode. | The scanner populates the input. Submitting the preview shows the amount, market, fee and projected MCP balance. A scanner configured to append Enter may submit the preview directly. |                 |
+| 3. Compare the preview with the test merchant's active fee rule and funded MCP balance. Confirm once.                                                                                                  | The receipt shows **CONFIRMED**, MYR 100 and the same fee as the preview. Record the public receipt number below.                                                                      |                 |
+| 4. Go back to transaction history, find the receipt number and reopen it.                                                                                                                              | Exactly one row has that number. The reopened receipt agrees on amount, fee, member reference and branch.                                                                              |                 |
+| 5. In test evidence compare that transaction's MCP debit, wallet entry, reward plan and commission dispatch records.                                                                                   | One MCP debit for the quoted fee, one wallet entry, one reward plan and one event per expected commission category. Record counts only.                                                |                 |
+
+Receipt number: \_**\_ · Quoted fee: \_\_** · Observed MCP debit: \_**\_ · Evidence counts: \_\_**
+
+Field outcome: PENDING / PASS / FAIL · Tester: \_**\_ · Evidence reference: \_\_**
+
+If a scanner or network step fails, record the step, device and visible error. Keep QR payloads, credentials and session material out of screenshots and notes. If confirmation is uncertain, check transaction history before starting another sale.
+
+## Operator check for step 5
+
+From an authorized psql session connected to the same **test** database, replace the 0 in the first line with the public **Transaction number** on the receipt. Run the block once. The branch and market on the receipt must match the intended test merchant. Keep the query result with the field record.
+
+```sql
+\set receipt_no 0
+BEGIN READ ONLY;
+SELECT t.transaction_number, t.status, t.currency, t.purchase_amount,
+       (SELECT count(*) FROM transaction_service_fees WHERE transaction_id = t.id) AS fee_rows,
+       (SELECT count(*) FROM transaction_mcp_debits WHERE transaction_id = t.id) AS debit_rows,
+       (SELECT sum(amount) FROM transaction_mcp_debits WHERE transaction_id = t.id) AS mcp_debit,
+       (SELECT count(*) FROM member_wallet_entries
+         WHERE reference_type = 'TRANSACTION' AND reference_id = t.id::text
+           AND member_id = t.member_id AND market_id = t.market_id) AS wallet_rows,
+       (SELECT count(*) FROM reward_plans WHERE source_id = t.id AND market_id = t.market_id) AS reward_plans,
+       (SELECT count(*) FROM transaction_commission_dispatch
+         WHERE transaction_id = t.id AND event_type = 'MEMBER_CONSUMPTION') AS consumption_events,
+       (SELECT count(*) FROM transaction_commission_dispatch
+         WHERE transaction_id = t.id AND event_type = 'MERCHANT_RECRUITMENT') AS recruitment_events
+  FROM transactions t
+ WHERE t.transaction_number = :'receipt_no'::bigint;
+ROLLBACK;
+```
+
+Pass when exactly one result is returned, its amount and currency match the receipt, the status is CONFIRMED, the MCP debit matches the quoted fee, and all six count columns equal 1. If evidence is missing or differs, record the receipt number and the differing column and keep field acceptance pending investigation.
+
+## Desktop rehearsal evidence
+
+On 2026-12-07 the BW-MC1 browser scenario passed on checkout revision `1b799e2a` using disposable PostgreSQL. The receipt opened again from merchant history. The query above returned one CONFIRMED MYR 100 transaction, a MYR 10 MCP debit and 1 in every count column. The field tester should record the actual site's receipt number, quoted fee and device observations in the blank form above.
