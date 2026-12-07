@@ -368,6 +368,15 @@ export const adminRouteManifest = [
     'read-only',
   ),
   route(
+    'risk-review',
+    'Risk review',
+    '/admin/:marketId/risk-review',
+    'Reviews',
+    'risk.view',
+    'selected',
+    'read-only',
+  ),
+  route(
     'reconciliation',
     'Reconciliation',
     '/admin/:marketId/reconciliation',
@@ -492,6 +501,7 @@ export type AdminRouteId =
   | 'audit'
   | 'reports'
   | 'reconciliation'
+  | 'risk-review'
   | 'admin-users'
   | 'roles'
   | 'market-access'
