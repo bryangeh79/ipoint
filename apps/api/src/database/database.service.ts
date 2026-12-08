@@ -4,6 +4,10 @@ import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import { ConfigService } from '../config/config.service.js';
 
+export type DatabaseTransaction = Parameters<
+  Parameters<Database['transaction']>[0]
+>[0];
+
 export interface TransactionExecutionOptions {
   statementTimeoutMs: number;
   lockTimeoutMs: number;

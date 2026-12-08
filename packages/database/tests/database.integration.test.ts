@@ -117,6 +117,7 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
       '0037_ads_content_operations.sql',
       '0038_reconciliation.sql',
       '0039_risk_controls.sql',
+      '0040_commission_dispatch_correction.sql',
     ]);
 
     const auditReferenceColumn = await connection.pool.query<{

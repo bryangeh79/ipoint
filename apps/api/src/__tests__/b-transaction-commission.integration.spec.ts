@@ -38,6 +38,7 @@ import {
 } from '@ipoint/database';
 import { AppModule } from '../app.module.js';
 import { TransactionService } from '../transaction/transaction.service.js';
+import { TransactionCorrectionService } from '../transaction/transaction-correction.service.js';
 import { TransactionCommissionOutboxWorker } from '../transaction/transaction-commission-outbox.worker.js';
 import { RbacGuard } from '../platform-access/rbac.guard.js';
 import { DatabaseService } from '../database/database.service.js';
@@ -646,6 +647,161 @@ function expectExactMemberResult(
 }
 
 describe('B: Transaction to Commission Integration', () => {
+  for (const type of ['REFUND', 'REVERSAL'] as const) {
+    it.each([true, false])(
+      `settles both dispatches exactly once for ${type} (commission posted first: %s)`,
+      async (postedFirst) => {
+        const sc = await seedBScenario({
+          merchantAttributionLevel: 'BRANCH',
+          memberHasG2: true,
+        });
+        const sale = await executeAndProcess(sc, {
+          processWorker: postedFirst,
+        });
+        const pool = app.get(DatabaseService).pool;
+        const correction = app.get(TransactionCorrectionService);
+        const {
+          rows: [receipt],
+        } = await pool.query<{ number: string }>(
+          'SELECT transaction_number::text AS number FROM transactions WHERE id=$1',
+          [sale.transactionId],
+        );
+        const ledger = async () =>
+          (
+            await pool.query<{ count: number; net: string }>(
+              'SELECT count(*)::int AS count, coalesce(sum(amount),0)::text AS net FROM commission_ledger WHERE source_reference=$1 OR reversal_linkage IN (SELECT id FROM commission_ledger WHERE source_reference=$1)',
+              [sale.transactionId],
+            )
+          ).rows[0]!;
+        const dispatches = async () =>
+          (
+            await pool.query(
+              'SELECT status, attempts, completion_reason, last_error FROM transaction_commission_dispatch WHERE transaction_id=$1 ORDER BY event_type',
+              [sale.transactionId],
+            )
+          ).rows;
+        const before = await ledger();
+        expect(before.count).toBe(postedFirst ? 3 : 0);
+        await correction.requestCorrection(
+          sc.staffAccountId,
+          receipt!.number,
+          type,
+          { reasonCode: 'TEST_RETURN' },
+          randomUUID(),
+        );
+        const waiting = await dispatches();
+        for (let tick = 0; tick < 6; tick++)
+          await outboxWorker.processBatchOnce();
+        expect(await dispatches()).toEqual(waiting);
+        expect(waiting).toEqual(
+          Array(2).fill({
+            status: postedFirst ? 'COMPLETED' : 'PENDING',
+            attempts: postedFirst ? 1 : 0,
+            completion_reason: null,
+            last_error: null,
+          }),
+        );
+        expect(await ledger()).toEqual(before);
+        const request = await pool.query<{ id: string }>(
+          'SELECT id FROM correction_requests WHERE transaction_id=$1',
+          [sale.transactionId],
+        );
+        const key = randomUUID();
+        await correction.executeCorrection(request.rows[0]!.id, key);
+        await correction.executeCorrection(request.rows[0]!.id, key);
+        if (postedFirst) {
+          // Replay a legacy dispatch whose owner committed the earnings before the acknowledgement.
+          await pool.query(
+            "UPDATE transaction_commission_dispatch SET status='PENDING', completed_at=NULL WHERE transaction_id=$1",
+            [sale.transactionId],
+          );
+        }
+        await Promise.all([
+          outboxWorker.processBatchOnce(),
+          outboxWorker.processBatchOnce(),
+        ]);
+        await outboxWorker.processBatchOnce();
+        expect(await dispatches()).toEqual(
+          Array(2).fill({
+            status: 'COMPLETED',
+            attempts: postedFirst ? 2 : 1,
+            last_error: null,
+            completion_reason: postedFirst
+              ? 'ORIGINAL_COMMISSION_COMPENSATED'
+              : 'SKIPPED_NO_ORIGINAL_COMMISSION',
+          }),
+        );
+        const final = await ledger();
+        expect(Number(final.net)).toBe(0);
+        expect(final.count).toBe(postedFirst ? 6 : 0);
+      },
+    );
+  }
+  it('returns a claimed dispatch to waiting when a correction wins the source row lock', async () => {
+    const sc = await seedBScenario();
+    const sale = await executeAndProcess(sc, { processWorker: false });
+    const pool = app.get(DatabaseService).pool;
+    const blocker = await pool.connect();
+    let request: Promise<unknown> | undefined;
+    let worker: Promise<unknown> | undefined;
+    try {
+      await blocker.query('BEGIN');
+      const source = await blocker.query<{ number: string; pid: number }>(
+        'SELECT transaction_number::text AS number, pg_backend_pid() AS pid FROM transactions WHERE id=$1 FOR UPDATE',
+        [sale.transactionId],
+      );
+      const { number, pid } = source.rows[0]!;
+      request = app
+        .get(TransactionCorrectionService)
+        .requestCorrection(
+          sc.staffAccountId,
+          number,
+          'REFUND',
+          { reasonCode: 'TEST_RETURN' },
+          randomUUID(),
+        );
+      await vi.waitFor(
+        async () => {
+          const blocked = await pool.query(
+            'SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))',
+            [pid],
+          );
+          expect(blocked.rowCount).toBeGreaterThan(0);
+        },
+        { timeout: 3000 },
+      );
+      worker = outboxWorker.processBatchOnce();
+      await vi.waitFor(
+        async () => {
+          const claimed = await pool.query(
+            "SELECT id FROM transaction_commission_dispatch WHERE transaction_id=$1 AND status='PROCESSING'",
+            [sale.transactionId],
+          );
+          expect(claimed.rowCount).toBe(2);
+        },
+        { timeout: 3000 },
+      );
+      await blocker.query('COMMIT');
+      await Promise.all([request, worker]);
+      const waiting = await pool.query(
+        'SELECT status,attempts,last_error FROM transaction_commission_dispatch WHERE transaction_id=$1',
+        [sale.transactionId],
+      );
+      expect(waiting.rows).toEqual(
+        Array(2).fill({ status: 'PENDING', attempts: 0, last_error: null }),
+      );
+      const ledger = await pool.query(
+        'SELECT id FROM commission_ledger WHERE source_reference=$1',
+        [sale.transactionId],
+      );
+      expect(ledger.rowCount).toBe(0);
+    } finally {
+      await blocker.query('ROLLBACK');
+      blocker.release();
+      await Promise.allSettled([request, worker]);
+    }
+  });
+
   it('B-01: CONFIRMED leads to Member Consumption G1 ledger', async () => {
     const sc = await seedBScenario();
     const r = await executeAndProcess(sc);

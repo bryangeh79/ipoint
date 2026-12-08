@@ -23,7 +23,10 @@
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, lte, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
-import { DatabaseService } from '../../database/database.service.js';
+import {
+  DatabaseService,
+  type DatabaseTransaction,
+} from '../../database/database.service.js';
 import {
   agentActivations,
   referralRelationships,
@@ -137,8 +140,15 @@ export class MemberConsumptionCommissionService {
   async processMemberConsumption(
     transactionId: string,
   ): Promise<MemberConsumptionCommissionResult> {
-    const db = this.database.db;
+    return this.database.runTransaction((tx) =>
+      this.processWithinTransaction(tx, transactionId),
+    );
+  }
 
+  async processWithinTransaction(
+    db: DatabaseTransaction,
+    transactionId: string,
+  ): Promise<MemberConsumptionCommissionResult> {
     // ---------------------------------------------------------------
     // 1. Look up transaction and its confirmed service fee
     // ---------------------------------------------------------------
@@ -154,7 +164,8 @@ export class MemberConsumptionCommissionService {
       .from(transactions)
       .innerJoin(markets, eq(markets.id, transactions.marketId))
       .where(eq(transactions.id, transactionId))
-      .limit(1);
+      .limit(1)
+      .for('update', { of: transactions });
 
     if (txnRows.length === 0) {
       throw new Error(`Transaction not found: ${transactionId}`);
@@ -265,7 +276,7 @@ export class MemberConsumptionCommissionService {
 
     if (existingProcessing.length > 0) {
       if (existingProcessing[0]!.status === 'COMPLETED') {
-        return this.loadExistingResult(transactionId, marketCode);
+        return this.loadExistingResult(db, transactionId, marketCode);
       }
       if (existingProcessing[0]!.status === 'IN_FLIGHT') {
         throw new Error(
@@ -816,11 +827,10 @@ export class MemberConsumptionCommissionService {
    * Used for idempotent retrieval after COMPLETED status.
    */
   private async loadExistingResult(
+    db: DatabaseTransaction,
     transactionId: string,
     marketCode: string,
   ): Promise<MemberConsumptionCommissionResult> {
-    const db = this.database.db as Queryable;
-
     const txnRows = await db
       .select({
         id: transactions.id,

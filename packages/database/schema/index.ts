@@ -4026,6 +4026,7 @@ export const transactionCommissionDispatch = pgTable(
     lockedAt: utcTimestamp('locked_at'),
     lockedBy: varchar('locked_by', { length: 64 }),
     lastError: text('last_error'),
+    completionReason: text('completion_reason'),
     createdAt: utcTimestamp('created_at').notNull().defaultNow(),
     completedAt: utcTimestamp('completed_at'),
   },
