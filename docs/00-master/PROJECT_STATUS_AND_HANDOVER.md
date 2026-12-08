@@ -6,6 +6,8 @@
 
 ---
 
+**Post-V1 update, 2026-12-08 (D-084).** The three approved sellable interfaces and correction-aware commission dispatch are available for acceptance on `codex/sellable-delivery`. See [the phase brief and candidate evidence](../06-phase-reports/post-v1/SELLABLE_DELIVERY_PHASE_BRIEF.md). The V1 figures below are the frozen August baseline.
+
 ## 0. TL;DR (read this if you read nothing else)
 
 - **Project:** iPoint - consumption-reward points platform (Member / Merchant / Admin apps; one account, multi-market). Modular monolith, pnpm TypeScript monorepo: React/Vite web apps + NestJS API + PostgreSQL 17 + Redis 7 + Drizzle ORM.

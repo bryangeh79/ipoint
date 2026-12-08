@@ -2155,3 +2155,7 @@ Between C and D milestones, the following remediation commits corrected integrat
 | **Approver** | Bryan (closure directive 2026-08-12) + OpenClaw (D-079, revocable) |
 | **Basis** | Bryan webchat directive 2026-08-12 15:16 MYT; D-079; D-082; PHASE_8_FINAL_DELIVERY_REPORT.md (`b3e3838a`) sec.3.1.1/sec.5; P8-S5a/S5c gate records; O13_FINAL_GATE_RECORD.md (merge `bb8d6f01`) |
 | **Status** | **CLOSED (APPROVED)** |
+
+## D-084 - Post-V1 sellable UI delivery and correction-aware commission dispatch
+
+Bryan approved sequential delivery of UI-1, UI-2 and UI-3 on the post-V1 branch. On 2026-12-08 he also approved the dispatch rule and regression tests after the isolated reproduction. Pending refund or reversal requests wait without spending dispatch attempts. Once executed, a dispatch with no original earnings completes with an explicit skip reason. Original earnings remain subject to the existing compensation contract. This records implementation authority. Candidate acceptance and deployment are separate decisions.

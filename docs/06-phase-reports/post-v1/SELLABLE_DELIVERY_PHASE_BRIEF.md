@@ -29,3 +29,19 @@ The shop-floor device test, real OTP delivery and production launch gate retain 
 On checkout `4fb0687b`, isolated PostgreSQL 17 suites passed for reconciliation (25/25), risk (32/32) and transaction correction (35/35). These 92 checks cover existing backend behavior. Browser acceptance for the proposed surfaces is outstanding.
 
 **Correction and pending commissions.** During the correction suite the worker rejected dispatches because the transaction had already left CONFIRMED. A read-only snapshot after the suite showed 36 dispatch events still PENDING with a recorded error against transactions in REVERSAL_REQUESTED, REFUND_REQUESTED, REVERSED or REFUNDED states. This is a test-database observation at suite exit; ultimate retry outcomes were not measured. Before accepting UI-3, reproduce the ordering with one transaction, trace pending and previously posted commissions through request, rejection and execution wherever supported, and check the outcome against the approved financial contract. Escalate any missing policy to the domain owner. This brief grants no change to commission eligibility or settlement behavior.
+
+## Candidate evidence, 2026-12-08 (D-084)
+
+| Scope | Commit | Isolated acceptance evidence |
+| --- | --- | --- |
+| Reconciliation | ac59b97a | Selected-market navigation, create, cancel, execute, evidence, acknowledge, note, resolve and close. |
+| Risk review | 3ab393b6 | Inspect detection run and events, claim, note, record decision and resolve. Narrow viewport suppresses privileged writes. |
+| Merchant corrections | e9810360 | Full refund and reversal requests on mobile, revisit each status, cashier denied the form. |
+| Commission ordering | 3e92fc9c | 20/20 commission integration cases. Both request types, original posted or absent, duplicate execution, concurrent workers, and a request winning the lock after claim. |
+| Browser integration | 2c4153cc | Playwright ran all three journeys against Nest and PostgreSQL 17. The first sale, both admin workspaces and merchant corrections passed. |
+
+Migration 0040 adds a nullable dispatch completion reason. It selectively requeues legacy confirmation-guard failures. Four previously exhausted dispatches in the disposable upgrade database reached COMPLETED with SKIPPED_NO_ORIGINAL_COMMISSION. The worker and both earnings owners serialize with corrections on the source transaction. Genuine uncompensated originals remain visible as errors. No rejection command exists in the correction owner.
+
+The candidate accounts for the remaining 1.25 of 20 points under the existing rubric. The D-083 accepted score stays at 18.75/20 until candidate review. Real-device first-sale and production authorization remain outstanding.
+
+Local verification on the candidate also passed the correction owner suite (35), database integration (22), tracked database unit tests in CI scope (64), admin web (319 in CI scope), merchant web (24), member web (313), and the Node unit scope (1,460 passed, 52 skipped). Workspace build and runtime OpenAPI validation passed with disposable test settings. Lint reported one existing warning. An untracked legacy P6 schema suite points to a missing noncanonical migration and failed when included in a workspace-wide database run. It is outside the tracked candidate and was preserved.
