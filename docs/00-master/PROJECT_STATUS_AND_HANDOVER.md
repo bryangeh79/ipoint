@@ -2,11 +2,11 @@
 
 > **Purpose:** A single entry point for any new agent taking over this repository. Read this file FIRST (after AGENTS.md) to know exactly where the project stands, what is done, what is missing, and what is allowed next.
 > **Status:** `IPOINT_V1_ENGINEERING_COMPLETE` (D-083, 2026-08-12) - iPoint V1 engineering is COMPLETE and FROZEN.
-> **Last updated:** 2026-08-12 | **Maintained by:** OpenClaw (project GM). Update this file at every major state change; always reference decision IDs (D-xxx).
+> **Last updated:** 2026-12-08 | **Maintained by:** OpenClaw (project GM). Update this file at every major state change; always reference decision IDs (D-xxx).
 
 ---
 
-**Post-V1 update, 2026-12-08 (D-084).** The three approved sellable interfaces and correction-aware commission dispatch are available for acceptance on `codex/sellable-delivery`. See [the phase brief and candidate evidence](../06-phase-reports/post-v1/SELLABLE_DELIVERY_PHASE_BRIEF.md). The V1 figures below are the frozen August baseline.
+**Post-V1 update, 2026-12-08 (D-085).** Bryan accepted the software delivery at `1a6651c6`, scoring **20/20 (100%)**. The shop-floor first sale is pending. The accepted branch is `codex/sellable-delivery`. See [the phase brief and candidate evidence](../06-phase-reports/post-v1/SELLABLE_DELIVERY_PHASE_BRIEF.md). The V1 figures below are the frozen August baseline.
 
 ## 0. TL;DR (read this if you read nothing else)
 

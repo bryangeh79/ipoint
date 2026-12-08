@@ -217,3 +217,7 @@
 ---
 
 *Last updated: 2026-08-12 | Updated by: OpenClaw | Based on decisions D-001 through D-057 (Phase 1-7 complete/closed/frozen; Phase 7 technical baseline `b7b0d260`) + **D-058 (2026-08-08): PHASE 8 FINAL CONSOLIDATED DELIVERY AUTHORIZATION — PHASE_8_AUTHORIZED / PHASE_8_CONTINUOUS_EXECUTION_AUTHORIZED / P8-S0..P8-S10 AUTHORIZED; old Phase 8-11 CONSOLIDATED into Phase 8 (FINAL ENGINEERING PHASE); Phase 12 = DEFERRED FUTURE BACKLOG; branch `phase/8-final-delivery-readiness` @ `39787e12`; executor CODEX CLI ONLY; opening baseline tracked 0 / untracked 119; CURRENT = P8-S0 GAP AUDIT / CONTRACT FREEZE; **D-059..D-082 (2026-08-08..11): P8-S1..P8-S9 all delivered/approved; P8-S9 GATE GREEN 32/32 (D-082); D-083 (2026-08-12): PHASE_8_ACCEPTED / PHASE_8_COMPLETE / PHASE_8_CLOSED / PHASE_8_FROZEN + IPOINT_V1_ENGINEERING_COMPLETE — iPoint V1 engineering complete per Bryan closure directive; gaps archived in `IPOINT_V1_CLOSURE_RECORD.md` (UI-1/UI-2/UI-3 -> Phase 12; OBS-06/07/10 -> P9 triage; SEC-01 remainder -> production-launch gate); O-13 RESOLVED; `main` 69240bf8 untouched***
+
+## Post-V1 sellable software delivery
+
+D-084 authorized the three UI slices and correction-aware commission dispatch. D-085 records Bryan's software acceptance on 2026-12-08 at `1a6651c6` on `codex/sellable-delivery` (20/20). Store-device acceptance and production launch are separate milestones.

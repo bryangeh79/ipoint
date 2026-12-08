@@ -1,8 +1,8 @@
 # Post-V1 sellable delivery phase brief
 
-**Status:** Scope approved by Bryan on 2026-12-07 for sequential delivery of UI-1, UI-2 and UI-3 on codex/sellable-delivery. Acceptance pending. V1 remains closed under D-083. This brief concerns the three UI gaps in the [V1 closure record](../p8-s10/IPOINT_V1_CLOSURE_RECORD.md). The [delivery report, section 3.1](../p8-s10/PHASE_8_FINAL_DELIVERY_REPORT.md) defines the score.
+**Status:** Scope approved by Bryan on 2026-12-07 for sequential delivery of UI-1, UI-2 and UI-3 on codex/sellable-delivery. Bryan accepted revision `1a6651c6` on 2026-12-08 under D-085. Post-V1 software delivery scores **20/20 (100%)**. V1 remains closed under D-083. This brief concerns the three UI gaps in the [V1 closure record](../p8-s10/IPOINT_V1_CLOSURE_RECORD.md). The [delivery report, section 3.1](../p8-s10/PHASE_8_FINAL_DELIVERY_REPORT.md) defines the score.
 
-| Delivery order | Current capability points | Acceptance in the existing product | Cumulative sellable target after acceptance |
+| Delivery order | V1 baseline points | Acceptance in the existing product | Cumulative sellable target after acceptance |
 | --- | ---: | --- | ---: |
 | UI-1. Admin reconciliation | 0.50/1 | With an authorized market selected, finance staff can create and execute a reconciliation run, inspect evidence and manage the resulting exception queue. Test permitted cancellation, acknowledgement, notes, resolution and closure against server rules. | 96.25% |
 | UI-2. Admin risk review | 0.50/1 | A reviewer can inspect detection runs, events and their review tasks, assign a task, record a decision, add a note and resolve it. Verify the correct market, permission and current task version on each action. | 98.75% |
@@ -26,7 +26,7 @@ The shop-floor device test, real OTP delivery and production launch gate retain 
 
 ## Backend baseline checked 2026-12-07
 
-On checkout `4fb0687b`, isolated PostgreSQL 17 suites passed for reconciliation (25/25), risk (32/32) and transaction correction (35/35). These 92 checks cover existing backend behavior. Browser acceptance for the proposed surfaces is outstanding.
+On checkout `4fb0687b`, isolated PostgreSQL 17 suites passed for reconciliation (25/25), risk (32/32) and transaction correction (35/35). These 92 checks cover existing backend behavior. Browser acceptance was outstanding at that baseline.
 
 **Correction and pending commissions.** During the correction suite the worker rejected dispatches because the transaction had already left CONFIRMED. A read-only snapshot after the suite showed 36 dispatch events still PENDING with a recorded error against transactions in REVERSAL_REQUESTED, REFUND_REQUESTED, REVERSED or REFUNDED states. This is a test-database observation at suite exit; ultimate retry outcomes were not measured. Before accepting UI-3, reproduce the ordering with one transaction, trace pending and previously posted commissions through request, rejection and execution wherever supported, and check the outcome against the approved financial contract. Escalate any missing policy to the domain owner. This brief grants no change to commission eligibility or settlement behavior.
 
@@ -42,6 +42,6 @@ On checkout `4fb0687b`, isolated PostgreSQL 17 suites passed for reconciliation 
 
 Migration 0040 adds a nullable dispatch completion reason. It selectively requeues legacy confirmation-guard failures. Four previously exhausted dispatches in the disposable upgrade database reached COMPLETED with SKIPPED_NO_ORIGINAL_COMMISSION. The worker and both earnings owners serialize with corrections on the source transaction. Genuine uncompensated originals remain visible as errors. No rejection command exists in the correction owner.
 
-The candidate accounts for the remaining 1.25 of 20 points under the existing rubric. The D-083 accepted score stays at 18.75/20 until candidate review. Real-device first-sale and production authorization remain outstanding.
+The candidate accounts for the remaining 1.25 of 20 points under the existing rubric. D-085 records the accepted post-V1 score of 20/20. Real-device first-sale and production authorization remain outstanding.
 
 Local verification on the candidate also passed the correction owner suite (35), database integration (22), tracked database unit tests in CI scope (64), admin web (319 in CI scope), merchant web (24), member web (313), and the Node unit scope (1,460 passed, 52 skipped). Workspace build and runtime OpenAPI validation passed with disposable test settings. Lint reported one existing warning. An untracked legacy P6 schema suite points to a missing noncanonical migration and failed when included in a workspace-wide database run. It is outside the tracked candidate and was preserved.

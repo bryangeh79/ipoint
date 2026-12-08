@@ -2159,3 +2159,7 @@ Between C and D milestones, the following remediation commits corrected integrat
 ## D-084 - Post-V1 sellable UI delivery and correction-aware commission dispatch
 
 Bryan approved sequential delivery of UI-1, UI-2 and UI-3 on the post-V1 branch. On 2026-12-08 he also approved the dispatch rule and regression tests after the isolated reproduction. Pending refund or reversal requests wait without spending dispatch attempts. Once executed, a dispatch with no original earnings completes with an explicit skip reason. Original earnings remain subject to the existing compensation contract. This records implementation authority. Candidate acceptance and deployment are separate decisions.
+
+## D-085 - Post-V1 software delivery accepted (2026-12-08)
+
+Bryan agreed to sign off the software using the existing automated evidence and reserve the shop-floor first sale for opening readiness. Accepted revision: `1a6651c6` on `codex/sellable-delivery`. Under the existing rubric the frozen V1 baseline of 18.75/20 gains 0.50 for reconciliation, 0.50 for risk review and 0.25 for merchant corrections, giving 20.00/20 (100%) for this post-V1 software delivery. The evidence and test exclusions are recorded in the [phase brief](../06-phase-reports/post-v1/SELLABLE_DELIVERY_PHASE_BRIEF.md). Device camera, live OTP delivery and store network checks remain pending. Main integration and production deployment require separate authorization.
