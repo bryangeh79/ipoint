@@ -96,3 +96,7 @@ The smallest safe path back to the original direction is:
 - The isolated preview is not production and did not test real OTP delivery,
   camera permissions, store Wi-Fi or production deployment.
 - No UI implementation or bug fix is authorized by this review alone.
+
+## Independent review of the first implementation draft
+
+The 390 px Chromium LAN preview reported an insecure context with no crypto.randomUUID. At review time the QR action called the shared idempotency-key helper, which used that API unconditionally. Verify generation of a displayed QR on the LAN origin. The navigation draft also intercepted modified anchor clicks whenever a router callback was supplied, including in the shared merchant navigation. Verify ordinary SPA navigation, modified link clicks and access to reward and redemption from the mobile menu. Both findings were sent to the implementation chat; fixes and retests are pending at this checkpoint.
