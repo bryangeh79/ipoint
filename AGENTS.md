@@ -109,3 +109,7 @@ After reading all required files, output:
 - Prohibited Actions: <list>
 - Open Blockers: <list or NONE>
 ```
+
+## 8. Progress in Git (Bryan, 2026-12-08)
+
+At each meaningful project update (implementation, verification, a confirmed issue or blocker, or a handover), promptly record the outcome, evidence and remaining work in the relevant phase record or project handover. Commit only the files owned by that change and push the authorized working branch to origin. Verify the remote commit before reporting synchronization, and report a failed push explicitly. Keep credentials, session data, local preview configuration and raw logs out of progress records. Coordinate concurrent chats on the shared checkout and preserve the existing main-branch restrictions.

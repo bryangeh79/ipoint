@@ -8,6 +8,8 @@
 
 **Post-V1 update, 2026-12-08 (D-085).** Bryan accepted the software delivery at `1a6651c6`, scoring **20/20 (100%)**. The shop-floor first sale is pending. The accepted branch is `codex/sellable-delivery`. See [the phase brief and candidate evidence](../06-phase-reports/post-v1/SELLABLE_DELIVERY_PHASE_BRIEF.md). The V1 figures below are the frozen August baseline.
 
+**Member phone preview, 2026-12-08.** A dedicated member-experience chat has the project handover. A mobile-sized browser successfully signed in through the LAN preview, fetched the member profile (HTTP 200) and displayed My QR. The member-to-merchant first-sale smoke also passed against the isolated preview database. Bryan's physical-phone result is pending. The next checkpoint is his login result or the first reproducible issue.
+
 ## 0. TL;DR (read this if you read nothing else)
 
 - **Project:** iPoint - consumption-reward points platform (Member / Merchant / Admin apps; one account, multi-market). Modular monolith, pnpm TypeScript monorepo: React/Vite web apps + NestJS API + PostgreSQL 17 + Redis 7 + Drizzle ORM.
