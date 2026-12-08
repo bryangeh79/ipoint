@@ -35,7 +35,7 @@ export function configureApplication(
         'idempotency-key',
         'x-market-id',
       ],
-      methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS'],
     });
   }
   const swaggerConfig = new DocumentBuilder()

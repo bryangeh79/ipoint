@@ -826,8 +826,13 @@ async function adminLogin(page: Page) {
   // Select the granted market so market-scoped pages load data.
   await page
     .getByRole('combobox', { name: 'Current Admin Market' })
-    .selectOption({ label: 'Malaysia (UAT browser) (MY)' });
-  await page.waitForTimeout(1_000);
+    .selectOption(primaryMarketId);
+  await expect(page.getByLabel('Current Admin Market')).toHaveValue(
+    primaryMarketId,
+  );
+  await expect(
+    page.getByRole('link', { name: 'Dashboard', exact: true }),
+  ).toBeVisible();
 }
 
 test('BW-A: admin login (MFA) + shell + all P8 admin surfaces (U-16/17/18/19/20)', async ({
@@ -1002,4 +1007,254 @@ test('BW-N1: cross-market + permission denial + replay (U-23/U-24/U-25)', async 
   ).toBe(
     ((await replay.json()) as { transactionNumber: string }).transactionNumber,
   );
+});
+
+async function deliverySession(request: APIRequestContext) {
+  const member = await request.post(apiBase + '/auth/member/login', {
+    data: { email: memberEmail, password: memberPassword },
+  });
+  expect(member.status()).toBe(200);
+  const login = await request.post(apiBase + '/auth/login', {
+    data: { email: merchantEmail, password: merchantPassword },
+  });
+  expect(login.status()).toBe(200);
+  return {
+    member: (await member.json()).accessToken as string,
+    merchant: (await login.json()).accessToken as string,
+  };
+}
+
+async function createDeliverySale(
+  request: APIRequestContext,
+  session: Awaited<ReturnType<typeof deliverySession>>,
+) {
+  const issued = await request.post(apiBase + '/members/me/qr', {
+    headers: {
+      authorization: 'Bearer ' + session.member,
+      'idempotency-key': randomUUID(),
+    },
+    data: {},
+  });
+  expect(issued.status()).toBe(200);
+  const headers = {
+    authorization: 'Bearer ' + session.merchant,
+    'x-market-id': primaryMarketId,
+    'idempotency-key': randomUUID(),
+  };
+  const preview = await request.post(
+    apiBase + '/merchant/transactions/preview',
+    {
+      headers,
+      data: {
+        amount: '100.00',
+        marketId: primaryMarketId,
+        memberQrToken: (await issued.json()).qr.display_token,
+      },
+    },
+  );
+  expect(preview.status()).toBe(201);
+  const result = await request.post(
+    apiBase +
+      '/merchant/transactions/' +
+      (await preview.json()).previewSessionId +
+      '/confirm',
+    { headers, data: {} },
+  );
+  expect(result.status()).toBe(201);
+  return String((await result.json()).transactionNumber);
+}
+
+test('DELIVERY admin reconciliation and risk investigation from navigation', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120000);
+  await createDeliverySale(request, await deliverySession(request));
+  await adminLogin(page);
+  const nav = page.getByRole('navigation', {
+    name: 'Admin navigation',
+    exact: true,
+  });
+  const work = page.locator('.ops-space');
+  const button = (name: string) =>
+    work.getByRole('button', { name, exact: true });
+  async function action(label: string, note?: string) {
+    const form = work
+      .locator('form')
+      .filter({ has: page.getByRole('button', { name: label, exact: true }) });
+    await form
+      .getByLabel('Reason', { exact: true })
+      .fill('Delivery acceptance test');
+    if (note) await form.getByLabel('Note', { exact: true }).fill(note);
+    await form.getByRole('button', { name: label, exact: true }).click();
+  }
+  const firstRead = page.waitForRequest(
+    (r) =>
+      r.url().includes('/admin/reconciliation/markets/') &&
+      r.url().includes('/runs?'),
+  );
+  await nav.getByText('Reconciliation', { exact: true }).click();
+  const auth = (await firstRead).headers().authorization;
+  await work.getByText('New reconciliation run', { exact: true }).click();
+  const create = work
+    .locator('form')
+    .filter({
+      has: page.getByRole('button', { name: 'Create run', exact: true }),
+    });
+  await create.getByLabel('Reconciliation type').selectOption('MCP');
+  await create.getByLabel('Start (local time)').fill('2025-01-01T00:00');
+  await create.getByLabel('End (local time)').fill('2031-01-01T00:00');
+  await action('Create run');
+  const latest = work.locator('tbody tr').first().getByRole('button');
+  await latest.click();
+  await work.getByText('Cancel run', { exact: true }).click();
+  await action('Confirm cancellation');
+  await expect(work.getByText('CANCELLED', { exact: true })).toBeVisible();
+  await button('Execute run').click();
+  await expect(work.getByText('COMPLETED', { exact: true })).toBeVisible();
+  await expect(
+    work.getByRole('heading', { name: /Evidence \([1-9]/ }),
+  ).toBeVisible();
+  await button('Exceptions').click();
+  await latest.click();
+  await action('Acknowledge exception');
+  await expect(work.getByText('ACKNOWLEDGED', { exact: true })).toBeVisible();
+  await work.getByText('Add investigation note', { exact: true }).click();
+  await action('Save note', 'Checked against test merchant ledger');
+  await expect(
+    work
+      .getByText('Checked against test merchant ledger', { exact: false })
+      .first(),
+  ).toBeVisible();
+  await action('Resolve exception');
+  await action('Close exception');
+  await expect(work.getByText('CLOSED', { exact: true })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('reconciliation.png') });
+
+  const risk = apiBase + '/admin/risk-controls/markets/' + primaryMarketId;
+  async function prepare(path: string, data: Record<string, unknown>) {
+    const res = await request.post(risk + path, {
+      headers: { authorization: auth, 'idempotency-key': randomUUID() },
+      data,
+    });
+    expect(res.ok()).toBe(true);
+    return res.json();
+  }
+  await prepare('/definitions', {
+    code: 'suspicious_amount_breach',
+    category: 'SUSPICIOUS_TRANSACTION',
+    name: 'Test amount review',
+    severity: 'HIGH',
+    config: { max_single_amount: '1' },
+    reason: 'Browser acceptance fixture',
+  });
+  const run = await prepare('/runs', {
+    category: 'SUSPICIOUS_TRANSACTION',
+    windowStart: '2025-01-01T00:00:00Z',
+    windowEnd: '2031-01-01T00:00:00Z',
+    reason: 'Browser acceptance fixture',
+  });
+  await prepare('/runs/' + run.id + '/execute', {});
+  await nav.getByText('Risk review', { exact: true }).click();
+  await button('Detection runs').click();
+  await latest.click();
+  await expect(
+    work.getByRole('heading', { name: /Detected events \([1-9]/ }),
+  ).toBeVisible();
+  await button('Events').click();
+  await latest.click();
+  await expect(work.getByText('HIGH', { exact: true })).toBeVisible();
+  await button('Review queue').click();
+  await latest.click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(button('Assign task')).toHaveCount(0);
+  await expect(work.getByText('OPEN', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await action('Assign task');
+  await expect(work.getByText('IN_REVIEW', { exact: true })).toBeVisible();
+  await work.getByText('Add review note', { exact: true }).click();
+  await action('Save note', 'Investigated test sale');
+  await expect(
+    work.getByText('Investigated test sale', { exact: false }).first(),
+  ).toBeVisible();
+  await work
+    .getByRole('combobox', { name: 'Decision', exact: true })
+    .selectOption('WATCH');
+  await work.getByLabel('Decision rationale').fill('Test sale reviewed');
+  await action('Record decision');
+  await action('Resolve task');
+  await expect(work.getByText('RESOLVED', { exact: true })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('risk-review.png') });
+});
+
+test('DELIVERY merchant requests full corrections and revisits their status', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90000);
+  const session = await deliverySession(request);
+  const numbers = [];
+  for (let i = 0; i < 3; i++)
+    numbers.push(await createDeliverySale(request, session));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(merchantWeb + '/');
+  await page.getByRole('button', { name: 'Open account access' }).click();
+  await page.getByLabel('Login email').first().fill(merchantEmail);
+  await page.getByLabel('Password').first().fill(merchantPassword);
+  await page.getByLabel('Branch ID').first().fill(merchantPublicId);
+  await page.getByLabel('Market ID').first().fill(primaryMarketId);
+  await page.getByRole('button', { name: 'Login' }).click();
+  await expect(page.getByText('Live API', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Account access' }),
+  ).toHaveCount(0);
+  await page.getByRole('link', { name: 'Transactions', exact: true }).click();
+  const open = async (number: string) => {
+    await page
+      .getByTestId('transaction-history-row')
+      .filter({ has: page.getByRole('cell', { name: number, exact: true }) })
+      .getByRole('button', { name: 'View receipt' })
+      .click();
+    await page
+      .getByRole('button', { name: 'Transaction requests', exact: true })
+      .click();
+  };
+  for (const [idx, kind] of (['refund', 'reversal'] as const).entries()) {
+    const number = numbers[idx]!;
+    await open(number);
+    await page.getByLabel('Request type').selectOption(kind);
+    await page.getByLabel('Reason code').fill('CUSTOMER_REQUEST');
+    await page
+      .getByLabel('Reason note (optional)')
+      .fill('Isolated delivery acceptance');
+    await page
+      .getByRole('button', { name: 'Submit ' + kind + ' request' })
+      .click();
+    const state = page.getByRole('heading', {
+      name: kind.toUpperCase() + ' · REQUESTED',
+    });
+    await expect(state).toBeVisible();
+    await page.getByTestId('transaction-back-to-history').click();
+    await open(number);
+    await expect(state).toBeVisible();
+    await expect(page.getByLabel('Request type')).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath(kind + '.png') });
+    await page.getByTestId('transaction-back-to-history').click();
+  }
+  await database.pool.query(
+    "UPDATE merchant_account_access SET access_type='CASHIER' WHERE account_id=(SELECT id FROM accounts WHERE email=$1)",
+    [merchantEmail],
+  );
+  try {
+    await open(numbers[2]!);
+    await expect(
+      page.getByText('Only a merchant owner or admin can manage requests.'),
+    ).toBeVisible();
+    await expect(page.getByLabel('Request type')).toHaveCount(0);
+  } finally {
+    await database.pool.query(
+      "UPDATE merchant_account_access SET access_type='PRIMARY_OWNER' WHERE account_id=(SELECT id FROM accounts WHERE email=$1)",
+      [merchantEmail],
+    );
+  }
 });

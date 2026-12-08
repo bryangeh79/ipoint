@@ -1,7 +1,7 @@
 import axe from 'axe-core';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminApp, createAdminMemoryRouter } from './admin-app.js';
 import { adminApi } from './admin-api.js';
 import { rewardOpsMarketA } from './test/reward-config-fixtures.js';
@@ -10,9 +10,14 @@ import { mockRewardConfigApi } from './test/reward-config-mock.js';
 const REWARD_URL = `/admin/${rewardOpsMarketA}/config/reward-rates`;
 
 beforeEach(() => {
+  // The schedule fixture takes effect in October 2026.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-09-01T00:00:00Z'));
   adminApi.onSessionExpired = null;
   adminApi.clearSession();
 });
+
+afterEach(() => vi.useRealTimers());
 
 async function signIn() {
   render(<AdminApp router={createAdminMemoryRouter([REWARD_URL])} />);
