@@ -1,3 +1,4 @@
+import { merchantCorrectionRoles } from './transaction-correction.dto.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { HttpException, Inject, Injectable } from '@nestjs/common';
 import {
@@ -86,8 +87,6 @@ interface WalletCompensationRow {
   availableBalance: string;
 }
 
-const ALLOWED_CORRECTION_ROLES = new Set(['PRIMARY_OWNER', 'OWNER', 'ADMIN']);
-
 @Injectable()
 export class TransactionCorrectionService {
   constructor(
@@ -138,7 +137,7 @@ export class TransactionCorrectionService {
       const transaction = transactionResult.rows[0];
       if (
         !transaction ||
-        !ALLOWED_CORRECTION_ROLES.has(transaction.accessType ?? '')
+        !merchantCorrectionRoles.includes(transaction.accessType ?? '')
       ) {
         transactionForbidden(
           transactionErrorCodes.correctionAccessDenied,

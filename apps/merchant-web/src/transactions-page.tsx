@@ -30,6 +30,7 @@ import {
 } from 'react';
 import { merchantTransactionApi } from './api/client';
 import { money, trimAmount } from './amount';
+import { TransactionRequests } from './transaction-requests';
 
 interface MerchantContext {
   branchId: string;
@@ -302,7 +303,9 @@ function HistoryView(props: {
                     <td>{item.member.maskedReference}</td>
                     <td>{money(item.currency, item.purchaseAmount)}</td>
                     <td>
-                      <Badge>{item.status}</Badge>
+                      <Badge>
+                        {item.currentTransactionStatus ?? item.status}
+                      </Badge>
                     </td>
                     <td>
                       <Button
@@ -500,6 +503,12 @@ function ReceiptView(props: {
   onNewTransaction: () => void;
   onBack: () => void;
 }) {
+  const [showRequests, setShowRequests] = useState(false);
+  const [latestStatus, setLatestStatus] = useState<string>();
+  const status =
+    latestStatus ??
+    props.receipt?.currentTransactionStatus ??
+    props.receipt?.status;
   return (
     <>
       <PageHeader
@@ -512,14 +521,14 @@ function ReceiptView(props: {
       {!props.loading && props.receipt ? (
         <Card data-testid="transaction-receipt">
           <SectionHeading
-            title={`Receipt ${props.receipt.transactionNumber} · ${props.receipt.status}`}
+            title={`Receipt ${props.receipt.transactionNumber} · ${status}`}
           />
           <dl className="merchant-definition-list">
             <ReceiptRow
               label="Transaction number"
               value={props.receipt.transactionNumber}
             />
-            <ReceiptRow label="Status" value={props.receipt.status} />
+            <ReceiptRow label="Status" value={status ?? props.receipt.status} />
             <ReceiptRow
               label="Merchant"
               value={props.receipt.merchant.merchantName}
@@ -597,8 +606,22 @@ function ReceiptView(props: {
               value={formatTimestamp(props.receipt.transactionTime)}
             />
           </dl>
+          <Button
+            variant="secondary"
+            onClick={() => setShowRequests((v) => !v)}
+            aria-expanded={showRequests}
+          >
+            Transaction requests
+          </Button>
         </Card>
       ) : null}
+      {props.receipt && showRequests && (
+        <TransactionRequests
+          key={props.receipt.transactionNumber}
+          number={props.receipt.transactionNumber}
+          onStatus={setLatestStatus}
+        />
+      )}
       <div className="merchant-form-grid">
         <Button
           onClick={props.onNewTransaction}

@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { DatabaseService } from '../database/database.service.js';
+import { merchantCorrectionRoles } from './transaction-correction.dto.js';
 import type {
   MemberTransactionListQuery,
   MerchantTransactionListQuery,
@@ -25,7 +26,8 @@ interface MemberIdentityRow extends QueryResultRow {
 
 interface TransactionReadRow extends QueryResultRow {
   transactionNumber: string;
-  status: 'CONFIRMED';
+  status: string;
+  canManageCorrections?: boolean;
   publicMerchantId: string;
   merchantName: string;
   branchName: string;
@@ -166,6 +168,10 @@ export class TransactionReadService {
         SELECT
           transaction.transaction_number::text AS "transactionNumber",
           transaction.status::text AS status,
+          EXISTS (SELECT 1 FROM merchant_account_access access
+                  WHERE access.merchant_group_id = branch.merchant_group_id
+                    AND access.account_id = $3::uuid
+                    AND access.access_type::text = ANY($4::text[])) AS "canManageCorrections",
           branch.merchant_id AS "publicMerchantId",
           merchant_group.name AS "merchantName",
           branch.name AS "branchName",
@@ -202,7 +208,7 @@ export class TransactionReadService {
           AND transaction.merchant_branch_id = ANY($2::uuid[])
         LIMIT 1
       `,
-        [transactionNumber, branchIds],
+        [transactionNumber, branchIds, accountId, merchantCorrectionRoles],
       );
     const queryRows: TransactionReadRow[] = queryResult.rows;
     const row = queryRows[0];
@@ -422,6 +428,10 @@ export class TransactionReadService {
     }
     return {
       ...this.toSafeReceipt(row),
+      currentTransactionStatus: row.status,
+      ...(row.canManageCorrections !== undefined && {
+        canManageCorrections: row.canManageCorrections,
+      }),
       mcpDeducted: row.mcpDeducted,
       mcpBalanceAfter: row.mcpBalanceAfter,
     };

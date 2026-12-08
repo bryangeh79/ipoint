@@ -187,7 +187,12 @@ describe('P4-S5 transaction history and receipt read models', () => {
       merchantReceiptNumber: 'POS-101',
       transactionNote: 'Safe note',
     });
-    expect(query.mock.calls[1]?.[1]).toEqual(['101', [branchId]]);
+    expect(query.mock.calls[1]?.[1]).toEqual([
+      '101',
+      [branchId],
+      accountId,
+      ['PRIMARY_OWNER', 'OWNER', 'ADMIN'],
+    ]);
   });
 
   it('12. returns a privacy-safe not-found response for missing merchant receipts', async () => {

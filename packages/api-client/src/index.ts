@@ -4845,6 +4845,8 @@ export interface MerchantTransactionListQuery {
  * (`transaction-read.dto.ts`) and `TransactionReceiptData`.
  */
 export interface MerchantTransactionReceiptDto {
+  currentTransactionStatus?: string;
+  canManageCorrections?: boolean;
   transactionNumber: string;
   status: 'CONFIRMED';
   merchant: {

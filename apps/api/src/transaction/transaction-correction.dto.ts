@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+export const merchantCorrectionRoles: readonly string[] = [
+  'PRIMARY_OWNER',
+  'OWNER',
+  'ADMIN',
+];
+
 export const transactionCorrectionRequestSchema = z
   .object({
     reasonCode: z

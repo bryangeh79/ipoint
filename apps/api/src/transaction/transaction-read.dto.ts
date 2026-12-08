@@ -128,6 +128,8 @@ export interface TransactionReadReceiptData {
 }
 
 export interface MerchantTransactionReadModel extends TransactionReadReceiptData {
+  currentTransactionStatus: string;
+  canManageCorrections?: boolean;
   mcpDeducted: string;
   mcpBalanceAfter: string;
 }
