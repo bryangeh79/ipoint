@@ -113,3 +113,15 @@ After reading all required files, output:
 ## 8. Progress in Git (Bryan, 2026-12-08)
 
 At each meaningful project update (implementation, verification, a confirmed issue or blocker, or a handover), promptly record the outcome, evidence and remaining work in the relevant phase record or project handover. Commit only the files owned by that change and push the authorized working branch to origin. Verify the remote commit before reporting synchronization, and report a failed push explicitly. Keep credentials, session data, local preview configuration and raw logs out of progress records. Coordinate concurrent chats on the shared checkout and preserve the existing main-branch restrictions.
+
+## 9. Final Integration and Release Readiness
+
+- **Regression prevention（防回归铁律）.** Before changing an API contract, database field, status enum, or shared logic, search for consumers in `apps/member-web`, `apps/merchant-web`, and `apps/admin-web`. Trace affected shared packages, backend mappings, and tests. Record the impact on each app and verify affected existing flows and stored data before reporting the change complete.
+- **Authorization and financial integrity（权限与资金安全底线）.** For role or permission changes across the three apps and state changes involving orders, balances, points, redemption, or refunds, check server-side authentication and authorization, resource ownership, market and tenant isolation, and idempotency where writes can be retried. Verify the authorized path, denied access, and applicable duplicate or concurrent writes against the existing transaction, ledger, and audit rules.
+- **Three failed attempts（三振出局机制）.** If three consecutive fix attempts leave the same bug or integration problem unresolved, stop making changes for that issue and wait for Bryan's confirmation. Report reproduction evidence, the confirmed or suspected root cause and remaining uncertainty, all three attempts and their results, and two architecture-level alternatives with trade-offs.
+
+Project-scoped skills are installed under `.agents/skills/` and may be invoked by name:
+
+- [`$api-contract-sync`](.agents/skills/api-contract-sync/SKILL.md) for shared contracts, status mappings, and silent client failures.
+- [`$rbac-security-guard`](.agents/skills/rbac-security-guard/SKILL.md) for authorization, data isolation, and high-impact state changes.
+- [`$final-polish-qa`](.agents/skills/final-polish-qa/SKILL.md) for three-app UI verification and end-to-end release evidence.

@@ -10,6 +10,8 @@
 
 **Member phone preview, 2026-12-08.** A dedicated member-experience chat has the project handover. A mobile-sized browser successfully signed in through the LAN preview, fetched the member profile (HTTP 200) and displayed My QR. The member-to-merchant first-sale smoke also passed against the isolated preview database. Bryan's physical-phone result is pending. The next checkpoint is his login result or the first reproducible issue.
 
+**Final integration workflow, 2026-12-09 (Bryan's instructions).** [AGENTS.md](../../AGENTS.md#9-final-integration-and-release-readiness) now records the three-app regression, authorization and financial integrity, and three-failed-attempt rules. The repository includes project skills for API contracts, RBAC and idempotency, and final UI and end-to-end QA. Validation covers skill YAML, naming, local references, and formatting of the new content. The source review identified three priorities for the next verification pass. Check the member wallet's market currency contract, exercise correction retries after a lost response across merchant and admin views, and trace the same first-sale receipt from a physical member device through merchant confirmation to admin reconciliation.
+
 ## 0. TL;DR (read this if you read nothing else)
 
 - **Project:** iPoint - consumption-reward points platform (Member / Merchant / Admin apps; one account, multi-market). Modular monolith, pnpm TypeScript monorepo: React/Vite web apps + NestJS API + PostgreSQL 17 + Redis 7 + Drizzle ORM.
