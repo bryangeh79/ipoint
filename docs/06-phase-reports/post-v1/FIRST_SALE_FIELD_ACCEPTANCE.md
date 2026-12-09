@@ -65,3 +65,11 @@ The account form's Branch ID requires the branch UUID for the profile, applicati
 **Isolated fixture follow-up.** With Bryan's approval, one `APPROVED` application row was added for the pre-existing active MY test branch. The insert preserved any existing application and did not add review or submission history. A fresh 390 × 844 Chromium login through the LAN origin returned HTTP 200 for login and all five Overview reads. The browser displayed `ACTIVE`, `APPROVED`, KYC and MCP available, with no page-level horizontal overflow. Refresh also completed successfully. This is a local test-data repair and requires reseeding if the preview database is recreated.
 
 Bryan's physical phone access, checkout scanner input and a new field sale remain pending. The merchant form accepts scanner keyboard input or pasted QR token text.
+
+## Merchant PWA verification, 2026-12-09
+
+The merchant build now supplies a standalone install manifest, iPoint icons sized for Chromium and Apple home screens, and a network-first entry that shows a public offline page when the browser cannot connect. The service worker precaches only the manifest, icons and offline page. API requests have no service worker cache or background replay.
+
+Chromium in a persistent profile on the loopback preview reported no installability errors. At 390 × 844 the worker controlled the page, the test owner signed in, and an existing confirmed receipt opened through the isolated API. After disconnecting, the transaction API call failed, reloading showed the offline page, and reconnecting and choosing Try again returned to merchant sign-in. Cache Storage contained only the five expected public resources. The build, merchant web suite (24 tests, with existing React `act` warnings) and targeted formatting and lint checks passed.
+
+The LAN HTTP preview serves the new build. Installing on a physical phone and checking standalone launch and the offline screen still require verification on a phone-accessible HTTPS preview.
