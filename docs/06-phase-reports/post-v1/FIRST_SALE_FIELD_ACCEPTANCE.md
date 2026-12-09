@@ -62,4 +62,6 @@ Checkout `1873db01` served the merchant build on the Wi-Fi interface and reused 
 
 The account form's Branch ID requires the branch UUID for the profile, application, KYC, packages and MCP endpoints. A public merchant identifier caused all five reads to return HTTP 500. With the fixture's UUID, profile, KYC, packages and MCP returned HTTP 200. The application lookup returned HTTP 404 because the isolated fixture has no application row, and Overview presents that error for its combined request. Transactions remained usable from the mobile navigation.
 
+**Isolated fixture follow-up.** With Bryan's approval, one `APPROVED` application row was added for the pre-existing active MY test branch. The insert preserved any existing application and did not add review or submission history. A fresh 390 × 844 Chromium login through the LAN origin returned HTTP 200 for login and all five Overview reads. The browser displayed `ACTIVE`, `APPROVED`, KYC and MCP available, with no page-level horizontal overflow. Refresh also completed successfully. This is a local test-data repair and requires reseeding if the preview database is recreated.
+
 Bryan's physical phone access, checkout scanner input and a new field sale remain pending. The merchant form accepts scanner keyboard input or pasted QR token text.
