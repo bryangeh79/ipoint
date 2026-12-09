@@ -12,6 +12,8 @@ import { ApiError } from '@ipoint/api-client';
 vi.mock('react-i18next', () => {
   const T: Record<string, string> = {
     'qr.title': 'My QR Code',
+    'qr.countdown': 'Expires in {seconds} s',
+    'qr.expiredTitle': 'This code has expired',
     'qr.loading': 'Loading your code...',
     'qr.error': 'Failed to load QR code',
     'qr.errorDescription': 'Unable to generate your QR code at this time.',
@@ -113,8 +115,16 @@ describe('QrPage — state rendering', () => {
         renderPage();
       });
       expect(screen.getByRole('img', { name: 'My QR Code' })).toBeVisible();
-      act(() => vi.advanceTimersByTime(3000));
+      expect(screen.getByRole('timer')).toHaveTextContent('Expires in 3 s');
+      await act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByRole('timer')).toHaveTextContent('Expires in 2 s');
+      await act(() => {
+        vi.advanceTimersByTime(2000);
+      });
       expect(screen.queryByRole('img')).toBeNull();
+      expect(screen.getByText('This code has expired')).toBeVisible();
       expect(
         screen.getByRole('button', { name: 'Generate a new code' }),
       ).toBeEnabled();
@@ -217,7 +227,7 @@ describe('QrPage — state rendering', () => {
     });
     renderPage();
     await waitFor(() => {
-      const btn = screen.getByLabelText('Generate a new code');
+      const btn = screen.getByRole('button', { name: 'Refresh' });
       expect(btn).toBeInTheDocument();
     });
   });

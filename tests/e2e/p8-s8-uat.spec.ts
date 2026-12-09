@@ -715,7 +715,7 @@ test('BW-MC1: merchant login + transaction preview/confirm/receipt/history (U-04
   await page.getByLabel('Email').fill(memberEmail);
   await page.getByLabel('Password').fill(memberPassword);
   await page.locator('button[type="submit"]').click();
-  await page.getByRole('button', { name: 'My QR', exact: true }).click();
+  await page.getByRole('button', { name: 'Show my QR', exact: true }).click();
   await page.getByRole('button', { name: 'Generate a new code' }).click();
   const image = page.locator('.ip-qr-page svg[role="img"]');
   await expect(image).toBeVisible();

@@ -9,6 +9,7 @@ import { ApiClient, ApiError } from '@ipoint/api-client';
 import {
   apiClient as globalApiClient,
   memberAdsContentApi as globalContentApi,
+  memberWalletApi as globalWalletApi,
 } from '../../api/client';
 
 // Mock i18next
@@ -19,8 +20,7 @@ vi.mock('react-i18next', () => ({
         'home.title': 'Welcome to iPoint',
         'home.subtitle': 'Earn rewards on your everyday spending',
         'home.welcomeMessage': 'Welcome, {name}',
-        'home.myQr': 'My QR',
-        'home.myQrDescription': 'Show your QR code to pay',
+        'home.myQr': 'Show my QR',
         'home.merchantDiscovery': 'Merchant Discovery',
         'home.merchantDiscoveryDescription': 'Find merchants near you',
         'home.kycStatus': 'KYC Status',
@@ -28,8 +28,10 @@ vi.mock('react-i18next', () => ({
           'Complete verification to unlock full features',
         'home.kycVerifyNow': 'Verify Now',
         'home.kycApprovedLabel': 'Verified',
-        'home.wallet': 'Wallet',
-        'home.walletComingSoon': 'Wallet features coming soon',
+        'home.walletTitle': 'iPoint Wallet',
+        'home.walletEmpty': 'No wallet yet for this market.',
+        'home.walletUnavailable': 'Could not load your balance.',
+        'home.openWallet': 'View wallet',
         'home.accountCountryLabel': 'Account Country',
         'home.currentMarketLabel': 'Current Market',
         'home.switchMarket': 'Switch',
@@ -39,8 +41,8 @@ vi.mock('react-i18next', () => ({
         'home.sponsored': 'Sponsored',
         'home.promoted': 'Promoted',
         'home.learnMore': 'Learn more',
-        'home.noHighlights': 'No market highlights yet',
-        'home.noHighlightsDescription': 'New offers will appear here.',
+        'wallet.availableBalance': 'Available',
+        'wallet.pendingBalance': 'Pending balance',
         'profile.notProvided': 'Not provided',
         'profile.kycPending': 'Pending',
         'profile.kycRejected': 'Rejected',
@@ -80,6 +82,7 @@ vi.mock('../../api/client', () => ({
     isAuthenticated: false,
     onSessionExpired: null,
   },
+  memberWalletApi: { listWallets: vi.fn() },
   memberAdsContentApi: {
     home: vi.fn().mockResolvedValue({
       market_id: 'market-a',
@@ -103,6 +106,7 @@ function renderHomePage(client: ApiClient) {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/qr" element={<div>QR page</div>} />
+          <Route path="/wallet" element={<div>Wallet page</div>} />
           <Route
             path="/merchants"
             element={<div>Merchant discovery page</div>}
@@ -123,6 +127,7 @@ describe('HomePage', () => {
   beforeEach(() => {
     client = createTestClient();
     user = userEvent.setup();
+    vi.spyOn(globalWalletApi, 'listWallets').mockReset().mockResolvedValue([]);
     (globalContentApi.home as ReturnType<typeof vi.fn>)
       .mockReset()
       .mockResolvedValue({
@@ -338,41 +343,91 @@ describe('HomePage', () => {
     });
   });
 
-  describe('wallet coming soon', () => {
-    it('shows wallet coming soon placeholder', async () => {
-      (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
-        async (path: string) => {
-          if (path === '/members/me') {
-            return {
-              data: {
-                id: 'u1',
-                name: 'Jane',
-                email: 'jane@example.com',
-                countryCode: 'MY',
-                marketCode: 'SG',
-                kycStatus: 'approved',
-                createdAt: '2024-01-01T00:00:00Z',
-              },
-              requestId: 'req-1',
-            };
-          }
-          throw new ApiError(404, { message: 'Not found' });
-        },
+  describe('home wallet summary', () => {
+    const wallet = {
+      id: 'wallet-1',
+      memberId: 'u1',
+      marketId: 'market-sg',
+      version: 1,
+      availableBalance: '1234567890.1234567890',
+      pendingBalance: '1.200',
+      reversedBalance: '0',
+      createdAt: '2024-01-01T00:00:00Z',
+      updatedAt: '2024-01-01T00:00:00Z',
+    };
+
+    beforeEach(() => {
+      vi.spyOn(globalApiClient, 'get').mockImplementation((path) =>
+        Promise.resolve({
+          data:
+            path === '/members/me/market'
+              ? { currentMarket: { id: 'market-sg', code: 'SG' } }
+              : {
+                  id: 'u1',
+                  name: 'Jane',
+                  countryCode: 'MY',
+                  kycStatus: 'approved',
+                },
+          requestId: 'request',
+        }),
       );
+    });
 
+    it('shows the exact current-market balance and removes the empty promotions section', async () => {
+      vi.spyOn(globalWalletApi, 'listWallets').mockResolvedValue([
+        {
+          ...wallet,
+          id: 'wallet-2',
+          marketId: 'market-my',
+          availableBalance: '99',
+        },
+        wallet,
+      ]);
       renderHomePage(client);
-
-      await waitFor(() => {
-        expect(screen.getByText('Wallet')).toBeInTheDocument();
-      });
+      const balance = screen.getByRole('region', { name: 'iPoint Wallet' });
       expect(
-        screen.getByText('Wallet features coming soon'),
-      ).toBeInTheDocument();
+        await within(balance).findByText('1234567890.123456789'),
+      ).toBeVisible();
+      expect(within(balance).getByText('1.2')).toBeVisible();
+      expect(within(balance).queryByText('99')).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('region', { name: 'Market highlights' }),
+      ).not.toBeInTheDocument();
+      await user.click(
+        within(balance).getByRole('button', { name: 'View wallet' }),
+      );
+      expect(screen.getByText('Wallet page')).toBeVisible();
+    });
+
+    it('shows no wallet when the only wallet is from another market', async () => {
+      vi.spyOn(globalWalletApi, 'listWallets').mockResolvedValue([
+        { ...wallet, marketId: 'market-my' },
+      ]);
+      renderHomePage(client);
+      expect(
+        await screen.findByText('No wallet yet for this market.'),
+      ).toBeVisible();
+      expect(
+        screen.queryByText('1234567890.123456789'),
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps the QR action available on wallet failure and retries the wallet read', async () => {
+      vi.spyOn(globalWalletApi, 'listWallets')
+        .mockRejectedValueOnce(new ApiError(500, { message: 'Unavailable' }))
+        .mockResolvedValueOnce([{ ...wallet, availableBalance: '0.000' }]);
+      renderHomePage(client);
+      expect(
+        await screen.findByText('Could not load your balance.'),
+      ).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Show my QR' })).toBeEnabled();
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(await screen.findByText('0', { exact: true })).toBeVisible();
     });
   });
 
   describe('quick action cards', () => {
-    it('navigates to QR page on My QR click', async () => {
+    it('navigates to QR page from the primary action', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
           if (path === '/members/me') {
@@ -396,10 +451,10 @@ describe('HomePage', () => {
       renderHomePage(client);
 
       await waitFor(() => {
-        expect(screen.getByText('My QR')).toBeInTheDocument();
+        expect(screen.getByText('Show my QR')).toBeInTheDocument();
       });
 
-      await user.click(screen.getByText('My QR'));
+      await user.click(screen.getByRole('button', { name: 'Show my QR' }));
 
       await waitFor(() => {
         expect(screen.getByText('QR page')).toBeInTheDocument();

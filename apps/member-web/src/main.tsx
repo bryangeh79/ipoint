@@ -1,5 +1,6 @@
 import '@ipoint/design-tokens/base.css';
 import '@ipoint/ui';
+import './member-web.css';
 import './i18n/index';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

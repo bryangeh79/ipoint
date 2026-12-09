@@ -1,15 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import {
-  PageHeader,
-  Card,
-  Badge,
-  Skeleton,
-  Alert,
-  Button,
-  EmptyState,
-} from '@ipoint/ui';
+import { PageHeader, Card, Badge, Skeleton, Alert, Button } from '@ipoint/ui';
 import {
   QrCode,
   Store,
@@ -20,9 +12,12 @@ import {
   ChevronRight,
   Newspaper,
 } from 'lucide-react';
-import type { MemberHomeContentDto } from '@ipoint/api-client';
-import { apiClient, memberAdsContentApi } from '../api/client';
-import { useAbortController } from '../hooks/useAbortController';
+import type {
+  MemberHomeContentDto,
+  MemberWalletAccountDto,
+} from '@ipoint/api-client';
+import { apiClient, memberAdsContentApi, memberWalletApi } from '../api/client';
+import { trimAmount } from '../utils/amount';
 
 interface ProfileData {
   id: string;
@@ -36,10 +31,18 @@ interface ProfileData {
 }
 
 interface MemberMarketData {
-  currentMarket?: { code: string };
+  currentMarket: { id: string; code: string };
 }
 
 type FetchState = 'idle' | 'loading' | 'error' | 'success';
+type WalletSummary =
+  | { status: 'loading'; marketCode: null }
+  | { status: 'error'; marketCode: string | null }
+  | {
+      status: 'success';
+      marketCode: string;
+      wallet: MemberWalletAccountDto | null;
+    };
 
 function QuickCard({
   icon,
@@ -63,7 +66,10 @@ function QuickCard({
       onKeyDown={
         onClick
           ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') onClick();
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick();
+              }
             }
           : undefined
       }
@@ -87,100 +93,77 @@ function QuickCard({
 export function HomePage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const abortController = useAbortController();
-
   const [profile, setProfile] = useState<ProfileData | null>(null);
-  const [fetchState, setFetchState] = useState<FetchState>('idle');
-  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState(false);
+  const [profileAttempt, setProfileAttempt] = useState(0);
+  const [walletAttempt, setWalletAttempt] = useState(0);
+  const [walletSummary, setWalletSummary] = useState<WalletSummary>({
+    status: 'loading',
+    marketCode: null,
+  });
   const [homeContent, setHomeContent] = useState<MemberHomeContentDto | null>(
     null,
   );
   const [contentState, setContentState] = useState<FetchState>('idle');
-  const [contentError, setContentError] = useState<string | null>(null);
-
-  const fetchProfile = useCallback(async () => {
-    setFetchState('loading');
-    setFetchError(null);
-    try {
-      const [memberResponse, marketResponse] = await Promise.all([
-        apiClient.get<ProfileData>('/members/me', {
-          signal: abortController.signal,
-        }),
-        apiClient
-          .get<MemberMarketData>('/members/me/market', {
-            signal: abortController.signal,
-          })
-          .catch(() => null),
-      ]);
-      setProfile({
-        ...memberResponse.data,
-        marketCode:
-          marketResponse?.data.currentMarket?.code ??
-          memberResponse.data.marketCode,
-      });
-      setFetchState('success');
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      setFetchState('error');
-      setFetchError(t('common.error'));
-    }
-  }, [abortController, t]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setProfileError(false);
+    void apiClient
+      .get<ProfileData>('/members/me', { signal: controller.signal })
+      .then(
+        ({ data }) => {
+          if (!controller.signal.aborted) setProfile(data);
+        },
+        () => {
+          if (!controller.signal.aborted) setProfileError(true);
+        },
+      );
+    return () => controller.abort();
+  }, [profileAttempt]);
 
   useEffect(() => {
-    void fetchProfile();
-  }, [fetchProfile]);
+    const controller = new AbortController();
+    setWalletSummary({ status: 'loading', marketCode: null });
+    void Promise.allSettled([
+      apiClient.get<MemberMarketData>('/members/me/market', {
+        signal: controller.signal,
+      }),
+      memberWalletApi.listWallets(),
+    ]).then(([marketResult, walletResult]) => {
+      if (controller.signal.aborted) return;
+      const market =
+        marketResult.status === 'fulfilled'
+          ? marketResult.value.data.currentMarket
+          : null;
+      if (!market?.id || walletResult.status === 'rejected') {
+        setWalletSummary({ status: 'error', marketCode: market?.code ?? null });
+        return;
+      }
+      setWalletSummary({
+        status: 'success',
+        marketCode: market.code,
+        wallet:
+          walletResult.value.find((wallet) => wallet.marketId === market.id) ??
+          null,
+      });
+    });
+    return () => controller.abort();
+  }, [walletAttempt]);
 
   const fetchHomeContent = useCallback(async () => {
     setContentState('loading');
-    setContentError(null);
     try {
       setHomeContent(await memberAdsContentApi.home());
       setContentState('success');
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       setContentState('error');
-      setContentError(t('home.contentUnavailable'));
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     void fetchHomeContent();
   }, [fetchHomeContent]);
-
-  // Loading state
-  if (fetchState === 'loading') {
-    return (
-      <>
-        <PageHeader title={t('home.title')} description={t('home.subtitle')} />
-        <div className="ip-home-skeleton">
-          <Skeleton width="60%" height="28px" />
-          <Skeleton width="100%" height="80px" />
-          <Skeleton width="100%" height="80px" />
-          <Skeleton width="100%" height="80px" />
-          <Skeleton width="100%" height="80px" />
-        </div>
-      </>
-    );
-  }
-
-  // Error state
-  if (fetchState === 'error') {
-    return (
-      <>
-        <PageHeader title={t('home.title')} description={t('home.subtitle')} />
-        <Alert tone="error" title={t('common.error')}>
-          <p>{fetchError}</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void fetchProfile()}
-          >
-            {t('common.retry')}
-          </Button>
-        </Alert>
-      </>
-    );
-  }
 
   const kycBadgeTone =
     profile?.kycStatus === 'approved'
@@ -199,114 +182,202 @@ export function HomePage() {
         : profile?.kycStatus === 'rejected'
           ? t('profile.kycRejected')
           : t('home.kycVerifyNow');
+  const wallet =
+    walletSummary.status === 'success' ? walletSummary.wallet : null;
+  const showHighlights =
+    contentState === 'error' ||
+    (contentState === 'success' &&
+      homeContent &&
+      (homeContent.ads.length > 0 || homeContent.articles.length > 0));
 
   return (
-    <>
+    <div className="ip-home">
       <PageHeader
-        title={t('home.welcomeMessage', {
-          name: profile?.name || t('profile.notProvided'),
-        })}
+        title={
+          profile?.name
+            ? t('home.welcomeMessage', { name: profile.name })
+            : t('home.title')
+        }
         description={t('home.subtitle')}
       />
 
-      <section
-        className={'ip-home-content'}
-        aria-labelledby={'home-content-title'}
-      >
-        <h2 id={'home-content-title'} className={'ip-section-title'}>
-          {t('home.marketHighlights')}
-        </h2>
-        {contentState === 'loading' ? (
-          <div
-            className={'ip-home-content__loading'}
-            aria-label={t('common.loading')}
-          >
-            <Skeleton width={'100%'} height={'148px'} />
-            <Skeleton width={'100%'} height={'92px'} />
-          </div>
-        ) : null}
-        {contentState === 'error' ? (
-          <Alert tone={'warning'} title={t('home.contentUnavailable')}>
-            <p>{contentError}</p>
-            <Button
-              variant={'secondary'}
-              size={'sm'}
-              onClick={() => void fetchHomeContent()}
-            >
-              {t('common.retry')}
-            </Button>
-          </Alert>
-        ) : null}
-        {contentState === 'success' &&
-          homeContent?.ads.map((ad) => (
-            <Card key={ad.public_id} className={'ip-sponsored-banner'}>
-              <img
-                src={ad.creative_media_url}
-                alt={ad.creative_alt_text}
-                loading={'lazy'}
-              />
-              <div className={'ip-sponsored-banner__copy'}>
-                <Badge tone={'warning'}>
-                  {ad.sponsor_label || t('home.sponsored')}
-                </Badge>
-                <h3>{ad.title}</h3>
-                {ad.summary ? <p>{ad.summary}</p> : null}
-                {ad.target_url ? (
-                  <a
-                    href={ad.target_url}
-                    target={'_blank'}
-                    rel={'noopener noreferrer'}
-                  >
-                    {t('home.learnMore')}
-                  </a>
-                ) : null}
-              </div>
-            </Card>
-          ))}
-        {contentState === 'success' &&
-          homeContent?.articles.map((article) => (
-            <Card key={article.public_id} className={'ip-market-article'}>
-              {article.cover_media_url ? (
-                <img
-                  src={article.cover_media_url}
-                  alt={article.cover_alt_text ?? ''}
-                  loading={'lazy'}
-                />
-              ) : (
-                <Newspaper size={24} aria-hidden={'true'} />
-              )}
-              <div>
-                {article.is_promoted ? (
-                  <Badge tone={'warning'}>
-                    {article.sponsor_label || t('home.promoted')}
-                  </Badge>
-                ) : null}
-                <h3>{article.title}</h3>
-                <p>{article.excerpt}</p>
-              </div>
-            </Card>
-          ))}
-        {contentState === 'success' &&
-        homeContent?.ads.length === 0 &&
-        homeContent.articles.length === 0 ? (
-          <Card>
-            <EmptyState
-              icon={<Newspaper size={24} />}
-              title={t('home.noHighlights')}
-              description={t('home.noHighlightsDescription')}
-            />
-          </Card>
-        ) : null}
-      </section>
-
-      {/* Account Status Alert */}
       {profile?.status === 'suspended' && (
         <Alert tone="error" title={t('home.accountStatus')}>
           <p>{t('home.accountSuspended')}</p>
         </Alert>
       )}
 
-      {/* Market / Country Info */}
+      <section className="ip-home-balance" aria-labelledby="home-wallet-title">
+        <div className="ip-home-balance__header">
+          <h2 id="home-wallet-title">
+            <Wallet size={18} aria-hidden="true" />
+            {t('home.walletTitle')}
+          </h2>
+          {walletSummary.marketCode && (
+            <span className="ip-home-balance__market">
+              {walletSummary.marketCode}
+            </span>
+          )}
+        </div>
+        {walletSummary.status === 'loading' ? (
+          <div
+            className="ip-home-balance__loading"
+            role="status"
+            aria-label={t('common.loading')}
+          >
+            <Skeleton width="55%" height="40px" />
+          </div>
+        ) : walletSummary.status === 'error' ? (
+          <p role="status">{t('home.walletUnavailable')}</p>
+        ) : wallet ? (
+          <div>
+            <span>{t('wallet.availableBalance')}</span>
+            <strong className="ip-home-balance__value">
+              {trimAmount(wallet.availableBalance)}
+            </strong>
+          </div>
+        ) : (
+          <p role="status">{t('home.walletEmpty')}</p>
+        )}
+        <div className="ip-home-balance__footer">
+          {wallet && (
+            <span>
+              {t('wallet.pendingBalance')}{' '}
+              <strong>{trimAmount(wallet.pendingBalance)}</strong>
+            </span>
+          )}
+          {walletSummary.status === 'error' ? (
+            <button
+              type="button"
+              onClick={() => setWalletAttempt((value) => value + 1)}
+            >
+              {t('common.retry')}
+            </button>
+          ) : (
+            <button type="button" onClick={() => navigate('/wallet')}>
+              {t('home.openWallet')}{' '}
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </section>
+
+      <Button className="ip-home-qr" fullWidth onClick={() => navigate('/qr')}>
+        <QrCode size={28} aria-hidden="true" />
+        <span>{t('home.myQr')}</span>
+        <ChevronRight size={20} aria-hidden="true" />
+      </Button>
+
+      {showHighlights && (
+        <section
+          className={'ip-home-content'}
+          aria-labelledby={'home-content-title'}
+        >
+          <h2 id={'home-content-title'} className={'ip-section-title'}>
+            {t('home.marketHighlights')}
+          </h2>
+          {contentState === 'error' ? (
+            <Alert tone={'warning'} title={t('home.contentUnavailable')}>
+              <Button
+                variant={'secondary'}
+                size={'sm'}
+                onClick={() => void fetchHomeContent()}
+              >
+                {t('common.retry')}
+              </Button>
+            </Alert>
+          ) : null}
+          {contentState === 'success' &&
+            homeContent?.ads.map((ad) => (
+              <Card key={ad.public_id} className={'ip-sponsored-banner'}>
+                <img
+                  src={ad.creative_media_url}
+                  alt={ad.creative_alt_text}
+                  loading={'lazy'}
+                />
+                <div className={'ip-sponsored-banner__copy'}>
+                  <Badge tone={'warning'}>
+                    {ad.sponsor_label || t('home.sponsored')}
+                  </Badge>
+                  <h3>{ad.title}</h3>
+                  {ad.summary ? <p>{ad.summary}</p> : null}
+                  {ad.target_url ? (
+                    <a
+                      href={ad.target_url}
+                      target={'_blank'}
+                      rel={'noopener noreferrer'}
+                    >
+                      {t('home.learnMore')}
+                    </a>
+                  ) : null}
+                </div>
+              </Card>
+            ))}
+          {contentState === 'success' &&
+            homeContent?.articles.map((article) => (
+              <Card key={article.public_id} className={'ip-market-article'}>
+                {article.cover_media_url ? (
+                  <img
+                    src={article.cover_media_url}
+                    alt={article.cover_alt_text ?? ''}
+                    loading={'lazy'}
+                  />
+                ) : (
+                  <Newspaper size={24} aria-hidden={'true'} />
+                )}
+                <div>
+                  {article.is_promoted ? (
+                    <Badge tone={'warning'}>
+                      {article.sponsor_label || t('home.promoted')}
+                    </Badge>
+                  ) : null}
+                  <h3>{article.title}</h3>
+                  <p>{article.excerpt}</p>
+                </div>
+              </Card>
+            ))}
+        </section>
+      )}
+
+      {profileError && (
+        <Alert tone="error" title={t('common.error')}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setProfileAttempt((value) => value + 1)}
+          >
+            {t('common.retry')}
+          </Button>
+        </Alert>
+      )}
+
+      <section aria-labelledby="home-actions-title" className="ip-home-actions">
+        <h2 id="home-actions-title" className="ip-section-title">
+          {t('home.quickActions')}
+        </h2>
+        <QuickCard
+          icon={<Store size={24} />}
+          title={t('merchants.title')}
+          description={t('home.merchantDiscoveryDescription')}
+          onClick={() => navigate('/merchants')}
+        />
+        <QuickCard
+          icon={<ShieldCheck size={24} />}
+          title={t('home.kycStatus')}
+          description={
+            profile?.kycStatus === 'approved'
+              ? undefined
+              : t('home.kycStatusDescription')
+          }
+          onClick={() => navigate('/kyc')}
+          badge={
+            profile ? (
+              <Badge tone={kycBadgeTone}>{kycBadgeText}</Badge>
+            ) : undefined
+          }
+        />
+      </section>
+
       <Card>
         <div className="ip-home-market">
           <div className="ip-home-market__item">
@@ -320,7 +391,9 @@ export function HomePage() {
             <Globe size={16} aria-hidden="true" />
             <span>
               {t('home.currentMarketLabel')}:{' '}
-              <strong>{profile?.marketCode || '—'}</strong>
+              <strong>
+                {walletSummary.marketCode ?? profile?.marketCode ?? '—'}
+              </strong>
             </span>
             <Button
               variant="ghost"
@@ -332,44 +405,6 @@ export function HomePage() {
           </div>
         </div>
       </Card>
-
-      {/* Quick Actions */}
-      <h2 className="ip-section-title">{t('home.quickActions')}</h2>
-
-      <QuickCard
-        icon={<QrCode size={24} />}
-        title={t('home.myQr')}
-        description={t('home.myQrDescription')}
-        onClick={() => navigate('/qr')}
-      />
-
-      <QuickCard
-        icon={<Store size={24} />}
-        title={t('merchants.title')}
-        description={t('home.merchantDiscoveryDescription')}
-        onClick={() => navigate('/merchants')}
-      />
-
-      <QuickCard
-        icon={<ShieldCheck size={24} />}
-        title={t('home.kycStatus')}
-        description={t('home.kycStatusDescription')}
-        onClick={() => navigate('/kyc')}
-        badge={
-          profile ? (
-            <Badge tone={kycBadgeTone}>{kycBadgeText}</Badge>
-          ) : undefined
-        }
-      />
-
-      {/* Wallet — Coming Soon (Phase 3 NOT_AUTHORIZED) */}
-      <Card>
-        <EmptyState
-          icon={<Wallet size={24} />}
-          title={t('home.wallet')}
-          description={t('home.walletComingSoon')}
-        />
-      </Card>
-    </>
+    </div>
   );
 }

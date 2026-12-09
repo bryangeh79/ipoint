@@ -96,16 +96,17 @@
     "title": "欢迎来到 iPoint",
     "subtitle": "在日常消费中赚取奖励",
     "welcomeMessage": "欢迎，{{name}}",
-    "myQr": "我的二维码",
-    "myQrDescription": "出示二维码进行支付",
+    "myQr": "出示会员码",
     "merchantDiscovery": "发现商户",
     "merchantDiscoveryDescription": "查找附近的商户",
     "kycStatus": "身份验证状态",
     "kycStatusDescription": "完成验证以解锁全部功能",
     "kycVerifyNow": "立即验证",
     "kycApprovedLabel": "已验证",
-    "wallet": "钱包",
-    "walletComingSoon": "钱包功能即将上线",
+    "walletTitle": "iPoint 钱包",
+    "walletEmpty": "当前市场暂无钱包。",
+    "walletUnavailable": "暂时无法加载余额。",
+    "openWallet": "查看钱包",
     "accountStatus": "账户状态",
     "accountSuspended": "您的账户已被暂停，请联系客服。",
     "accountCountryLabel": "账户国家",
@@ -116,9 +117,7 @@
     "contentUnavailable": "暂时无法加载市场精选",
     "sponsored": "赞助内容",
     "promoted": "推广内容",
-    "learnMore": "了解更多",
-    "noHighlights": "当前暂无市场精选",
-    "noHighlightsDescription": "发布后，最新优惠与本地资讯会显示在这里。"
+    "learnMore": "了解更多"
   },
   "profile": {
     "title": "个人资料",
@@ -271,7 +270,13 @@
     }
   },
   "qr": {
-    "title": "我的二维码",
+    "title": "出示会员码",
+    "backToHome": "返回首页",
+    "scanRegion": "会员码展示区",
+    "scanInstruction": "请出示此会员码，让商家扫描。",
+    "countdown": "{{seconds}} 秒后过期",
+    "readyToGenerate": "出示你的会员码",
+    "expiredTitle": "会员码已过期",
     "description": "向商户出示此二维码进行支付",
     "loading": "正在加载您的二维码...",
     "error": "加载二维码失败",
@@ -290,7 +295,7 @@
     "codeExpires": "二维码有时效，过期后请刷新。",
     "tapToRefresh": "点击刷新",
     "qrNotAvailable": "二维码暂时不可用",
-    "qrNotAvailableDescription": "请刷新以获取当前会员码。",
+    "qrNotAvailableDescription": "准备好扫码时，请获取新的会员码。",
     "qrNotAvailableHint": "二维码生成功能将在未来更新中启用。"
   },
   "merchants": {
