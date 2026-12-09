@@ -46,6 +46,13 @@ describe('P8-S2 exact decimal helpers', () => {
       '-25.0000000000',
     );
     expect(signedDelta('REVERSED', '10.0000000000')).toBe('-10.0000000000');
+    expect(
+      signedDelta('COMPENSATION', '0.0187300000', 'TRANSACTION_CORRECTION'),
+    ).toBe('-0.0187300000');
+    expect(signedDelta('COMPENSATION', '0.0187300000')).toBe('0.0187300000');
+    expect(signedDelta('COMPENSATION', '0.0187300000', 'OTHER')).toBe(
+      '0.0187300000',
+    );
   });
 });
 

@@ -376,7 +376,7 @@ describe.skipIf(!databaseUrl)(
       memberId: string;
       marketId: string;
       entrySequence: number;
-      entryType: string;
+      entryType: (typeof memberWalletEntries.$inferInsert)['entryType'];
       amount: string;
       balanceBefore: string;
       balanceAfter: string;
@@ -973,6 +973,54 @@ describe.skipIf(!databaseUrl)(
       expect(exception?.['difference_amount']).toBe('5.0000000000');
     });
 
+    it('matches a refund debit and flags a wrong-direction correction', async () => {
+      const member = await createMember(marketA);
+      const walletAccountId = await createWallet(marketA, member.memberId);
+      const entry = {
+        walletAccountId,
+        memberId: member.memberId,
+        marketId: marketA,
+        entryType: 'COMPENSATION',
+        referenceType: 'TRANSACTION_CORRECTION',
+        amount: '0.0187300000',
+      } as const;
+      const correct = await appendWalletEntry({
+        ...entry,
+        entrySequence: 1,
+        balanceBefore: '0.0187300000',
+        balanceAfter: '0.0000000000',
+      });
+      const wrong = await appendWalletEntry({
+        ...entry,
+        entrySequence: 2,
+        balanceBefore: '0.0000000000',
+        balanceAfter: '0.0187300000',
+      });
+      const { runId } = await runFixture('IPOINT', admin.token);
+      const detail = await supertest(server)
+        .get(`${base(marketA)}/runs/${runId}`)
+        .set(bearer(admin.token))
+        .expect(200);
+      const items = (detail.body as { items: Array<Record<string, unknown>> })
+        .items;
+      expect(
+        items.find((item) => item['reference_id'] === correct),
+      ).toMatchObject({
+        status: 'MATCHED',
+        expected_amount: '-0.0187300000',
+        actual_amount: '-0.0187300000',
+        difference_amount: '0.0000000000',
+      });
+      expect(
+        items.find((item) => item['reference_id'] === wrong),
+      ).toMatchObject({
+        status: 'MISMATCHED',
+        expected_amount: '-0.0187300000',
+        actual_amount: '0.0187300000',
+        difference_amount: '0.0374600000',
+      });
+    });
+
     it('detects missing MCP debit and reward entitlements for a confirmed transaction', async () => {
       const merchant = await createMerchant(marketA);
       const accountId = await createMcpAccount(
@@ -1197,7 +1245,7 @@ describe.skipIf(!databaseUrl)(
         walletAccountId: walletId,
         rateVersionId,
         rateValue: '1.0000000000',
-        status: 'CONFIRMED',
+        status: 'CONFIRMED' as const,
         unroundedPointCost: '30.0000000000',
         postedPointCost: '30.0000000000',
         totalPoints: '30.0000000000',

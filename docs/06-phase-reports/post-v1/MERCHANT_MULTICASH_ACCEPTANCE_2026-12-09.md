@@ -1,6 +1,18 @@
 # Merchant multi-member checkout acceptance
 
-## Confirmed findings
+## Fix verification, 2026-12-10
+
+The reconciliation comparator derives a negative expected delta for `COMPENSATION` entries with a `TRANSACTION_CORRECTION` source. It compares that expected delta with the recorded balance change. The PostgreSQL integration test matched a correct debit and flagged a wrong-direction credit of the same magnitude. The merchant quote and receipt use exact decimal strings with separate MYR, MCP and iPoint labels.
+
+A fresh isolated 390 × 844 Chromium run repeated the same three synthetic member scenarios, four purchases and full refund. MC-02 matched with expected and actual deltas both `-0.0187300000` and difference `0.0000000000`. Admin iPoint reconciliation matched 5 of 5 items and MCP matched 2 of 2, with zero exceptions. The merchant history and receipt recorded the refund. B's wallet displayed 0 pending, 0 available and 0.018730 reversed. Net totals were MYR 148.44, 14.85 MCP debited, 4,985.15 MCP available and 0.074220 iPoint pending.
+
+For MC-01 the quote showed `MYR 19.95`, `2 MCP` estimated debit, `4998 MCP` remaining, `0.009975 iPoint` daily reward and a `1000 iPoint` cap. The receipt showed `MYR 19.95`, `MYR 2` service fee, `0.009975 iPoint` daily reward and a `1000 iPoint` cap.
+
+Returning from scan and discarding a quote produced no posting. Confirm double-click generated one request. A lost confirm response followed by a retry reused one key and kept one sale, one debit and one pending reward. Offline preview recovered after reconnection. The complete browser case, 26 backend reconciliation tests and 25 merchant tests passed. The API typecheck and build, merchant build, targeted ESLint and formatting checks passed. The merchant HTTPS preview now serves the updated display build.
+
+Physical iPhone, external scanner, real payment and cross-day settlement remain unverified. The full refund used the existing isolated internal execution path.
+
+## Original findings, 2026-12-09
 
 1. **iPoint reconciliation falsely flags an executed refund.** Admin completed both runs. MCP matched both checks with zero exceptions. iPoint matched four of five entries and created one exception for the refund compensation. MC-02 reduced the balance from 0.018730 to 0. The reconciliation comparator classified the positive stored magnitude of the `COMPENSATION` entry as a credit. It expected +0.018730, observed −0.018730 and reported a −0.037460 iPoint difference. Its expected aggregate was 0.111680 against the actual 0.074220. This can trigger manual investigation of a correctly posted refund. Use the recorded source and direction when deriving the expected delta for transaction correction compensation, and add a regression for a refund after posting to pending.
 2. **The merchant quote and receipt show iPoint with a currency unit.** MC-01 displayed `MYR 0.009975` for the daily reward and `MYR 1000` for the reward cap. The wallet correctly recorded 0.009975 iPoint pending. The quote also uses the currency formatter for estimated MCP debit and balances. Use separate formatters for MYR, MCP and iPoint, with a display regression using a fractional reward.

@@ -30,3 +30,7 @@ export function trimAmount(value: string): string {
 export function money(currency: string, amount: string): string {
   return `${currency} ${trimAmount(amount)}`;
 }
+
+export function creditAmount(amount: string, unit: 'MCP' | 'iPoint'): string {
+  return `${trimAmount(amount)} ${unit}`;
+}

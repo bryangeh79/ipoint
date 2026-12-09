@@ -1516,13 +1516,24 @@ multiCashTest(
         const preview = await response.json();
         const quote = page.getByTestId('transaction-preview-quote');
         await expect(quote).toBeVisible();
-        const rewardHeading = quote
-          .locator('section')
-          .filter({
-            has: page.getByText('Expected daily reward', { exact: true }),
-          })
-          .getByRole('heading');
-        const visibleReward = await rewardHeading.innerText();
+        const quoteValue = (label: string) =>
+          quote
+            .locator('section')
+            .filter({ has: page.getByText(label, { exact: true }) })
+            .getByRole('heading')
+            .innerText();
+        const visibleReward = await quoteValue('Expected daily reward');
+        const visibleMcpDebit = await quoteValue('Estimated MCP debit');
+        const visibleMcpBalance = await quoteValue('MCP balance after');
+        const rewardText = `${trim(fixed(points, 10))} iPoint`;
+        expect.soft(visibleReward).toBe(rewardText);
+        expect.soft(visibleMcpDebit).toBe(`${trim(fixed(fee, 2))} MCP`);
+        expect
+          .soft(visibleMcpBalance)
+          .toBe(`${trim(fixed(expectedBalance, 2))} MCP`);
+        await expect
+          .soft(quote.getByText('1000 iPoint', { exact: true }))
+          .toBeVisible();
         await expect.soft(quote).toContainText(`MYR ${trim(amount)}`);
         expect.soft(units(preview.amount, 2)).toBe(order.cents);
         expect.soft(units(preview.serviceFeeRate, 2)).toBe(1000n);
@@ -1576,6 +1587,20 @@ multiCashTest(
           .locator('+ dd')
           .innerText();
         numbers.push(number);
+        const receiptReward = await receipt
+          .locator('dt')
+          .filter({ hasText: /^Daily reward$/ })
+          .locator('+ dd')
+          .innerText();
+        expect.soft(receiptReward).toBe(rewardText);
+        await expect
+          .soft(receipt.getByText('1000 iPoint', { exact: true }))
+          .toBeVisible();
+        await expect
+          .soft(
+            receipt.getByText(`MYR ${trim(fixed(fee, 2))}`, { exact: true }),
+          )
+          .toBeVisible();
         await expect
           .soft(
             receipt.getByText(`MYR ${trim(amount)}`, { exact: true }).first(),
@@ -1654,7 +1679,10 @@ multiCashTest(
             balance: preview.estimatedMcpBalanceAfter,
             points: preview.expectedDailyRewardAmount,
             visibleReward,
+            visibleMcpDebit,
+            visibleMcpBalance,
           },
+          receiptReward,
           posted,
           confirmRequests: observedKeys.length,
         });
@@ -1866,6 +1894,26 @@ multiCashTest(
             }),
           ]),
         );
+        const refundReconciliation = (
+          await database.pool.query(
+            `SELECT i.status::text, i.expected_amount::text, i.actual_amount::text, i.difference_amount::text
+           FROM reconciliation_run_items i JOIN reconciliation_runs r ON r.id = i.run_id
+           JOIN correction_executions c ON c.wallet_ledger_entry_id::text = i.reference_id
+           JOIN transactions t ON t.id = c.transaction_id
+           WHERE r.kind = 'IPOINT' AND i.reference_type = 'wallet_entry'
+             AND t.transaction_number = $1::bigint AND t.merchant_branch_id = $2`,
+            [refunded, merchantBranchId],
+          )
+        ).rows;
+        evidence.refundReconciliation = refundReconciliation;
+        expect.soft(refundReconciliation).toEqual([
+          {
+            status: 'MATCHED',
+            expected_amount: '-0.0187300000',
+            actual_amount: '-0.0187300000',
+            difference_amount: '0.0000000000',
+          },
+        ]);
         evidence.reconciliationMismatches = (
           await database.pool.query(
             `SELECT r.kind::text, i.reference_type, i.status::text, i.expected_amount::text,

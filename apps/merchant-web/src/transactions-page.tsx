@@ -28,7 +28,7 @@ import {
   type ReactNode,
 } from 'react';
 import { merchantTransactionApi } from './api/client';
-import { money, trimAmount } from './amount';
+import { creditAmount, money, trimAmount } from './amount';
 import { TransactionRequests } from './transaction-requests';
 import { MobileCheckout } from './mobile-checkout';
 
@@ -497,23 +497,23 @@ function PreviewView(props: {
         />
         <LiveCard
           title="Estimated MCP debit"
-          value={money(quote.currency, quote.estimatedMcpDebit)}
+          value={creditAmount(quote.estimatedMcpDebit, 'MCP')}
         />
         <LiveCard
           title="Current MCP balance"
-          value={money(quote.currency, quote.currentMcpBalance)}
+          value={creditAmount(quote.currentMcpBalance, 'MCP')}
         />
         <LiveCard
           title="MCP balance after"
-          value={money(quote.currency, quote.estimatedMcpBalanceAfter)}
+          value={creditAmount(quote.estimatedMcpBalanceAfter, 'MCP')}
         />
         <LiveCard
           title="Expected daily reward"
-          value={money(quote.currency, quote.expectedDailyRewardAmount)}
+          value={creditAmount(quote.expectedDailyRewardAmount, 'iPoint')}
         />
         <LiveCard
           title="Reward cap"
-          value={money(quote.currency, quote.rewardCap)}
+          value={creditAmount(quote.rewardCap, 'iPoint')}
         />
         <LiveCard
           title="Reward rate"
@@ -534,7 +534,7 @@ function PreviewView(props: {
           The quote is not confirmable
           {quote.mcpSufficient
             ? ''
-            : ` — MCP shortfall ${money(quote.currency, quote.mcpShortfall)}`}
+            : ` — MCP shortfall ${creditAmount(quote.mcpShortfall, 'MCP')}`}
           .
         </Alert>
       ) : null}
@@ -640,17 +640,14 @@ function ReceiptView(props: {
             />
             <ReceiptRow
               label="Daily reward"
-              value={money(
-                props.receipt.currency,
+              value={creditAmount(
                 props.receipt.reward.dailyRewardAmount,
+                'iPoint',
               )}
             />
             <ReceiptRow
               label="Reward cap"
-              value={money(
-                props.receipt.currency,
-                props.receipt.reward.rewardCap,
-              )}
+              value={creditAmount(props.receipt.reward.rewardCap, 'iPoint')}
             />
             <ReceiptRow
               label="Reward start date"

@@ -755,8 +755,7 @@ export class AdminReconciliationOpsService {
 
   /**
    * iPoint: per-wallet-entry ledger invariant — the recorded balance delta
-   * must equal the signed amount for the entry type. Debit types (REVERSED,
-   * REDEMPTION_DEBIT) move down; credit types move up.
+   * must equal the signed amount for the entry type and source.
    */
   private async detectIpoint(
     tx: DatabaseTransaction,
@@ -766,7 +765,7 @@ export class AdminReconciliationOpsService {
   ): Promise<DetectedItem[]> {
     const result = await tx.execute(
       sql`SELECT w.id AS wallet_account_id,
-              e.id AS entry_id, e.entry_type, e.amount,
+              e.id AS entry_id, e.entry_type, e.reference_type, e.amount,
               e.balance_before, e.balance_after, e.created_at
          FROM member_wallet_entries e
          JOIN member_wallet_accounts w ON w.id = e.wallet_account_id
@@ -778,7 +777,11 @@ export class AdminReconciliationOpsService {
     for (const row of result.rows as JsonObject[]) {
       const entryType = text(row['entry_type']);
       const amount = text(row['amount'], '0');
-      const expectedDelta = signedDelta(entryType, amount);
+      const expectedDelta = signedDelta(
+        entryType,
+        amount,
+        text(row['reference_type']),
+      );
       const before = text(row['balance_before'], '0');
       const after = text(row['balance_after'], '0');
       const actualDelta = sub(after, before);
@@ -1473,9 +1476,18 @@ export function eqScaled(a: unknown, b: unknown): boolean {
   return toScaledBigInt(a) === toScaledBigInt(b);
 }
 
-/** Signed balance delta for a wallet entry type: debit types move down. */
-export function signedDelta(entryType: string, amount: string): string {
-  if (DEBIT_ENTRY_TYPES.has(entryType)) return sub(`-${amount}`, '0');
+/** Transaction correction compensation withdraws the original wallet credit. */
+export function signedDelta(
+  entryType: string,
+  amount: string,
+  referenceType?: string,
+): string {
+  if (
+    DEBIT_ENTRY_TYPES.has(entryType) ||
+    (entryType === 'COMPENSATION' && referenceType === 'TRANSACTION_CORRECTION')
+  ) {
+    return sub('0', amount);
+  }
   if (CREDIT_ENTRY_TYPES.has(entryType)) return sub(amount, '0');
   // Unknown entry types have no defined sign: report the raw amount as the
   // expected delta so an unrecognized type surfaces as a review item only if

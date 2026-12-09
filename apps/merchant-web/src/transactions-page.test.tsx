@@ -324,6 +324,8 @@ describe('TransactionsPage', () => {
     // receipt shows exact amounts
     expect(screen.getByText('MYR 120.5')).toBeInTheDocument();
     expect(screen.getByText('MYR 12.05')).toBeInTheDocument();
+    expect(screen.getByText('1.205 iPoint')).toBeInTheDocument();
+    expect(screen.getByText('10 iPoint')).toBeInTheDocument();
   });
 
   it('submits the preview form with the market id and an idempotency key', async () => {
@@ -347,9 +349,11 @@ describe('TransactionsPage', () => {
     const quote = screen.getByTestId('transaction-preview-quote');
     // '120.5000000000' -> '120.5', '125.0000000000' -> '125'
     expect(quote.textContent).toContain('MYR 120.5');
-    expect(quote.textContent).toContain('MYR 125');
-    expect(quote.textContent).toContain('MYR 12.05');
-    expect(quote.textContent).toContain('MYR 112.95');
+    expect(within(quote).getByText('125 MCP')).toBeInTheDocument();
+    expect(within(quote).getByText('12.05 MCP')).toBeInTheDocument();
+    expect(within(quote).getByText('112.95 MCP')).toBeInTheDocument();
+    expect(within(quote).getByText('1.205 iPoint')).toBeInTheDocument();
+    expect(within(quote).getByText('10 iPoint')).toBeInTheDocument();
     expect(quote.textContent).toContain('M-****-1234');
     expect(quote.textContent).toContain('10%');
   });
