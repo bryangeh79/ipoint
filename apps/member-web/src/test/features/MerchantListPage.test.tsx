@@ -27,6 +27,15 @@ vi.mock('react-i18next', () => {
     'merchants.searchPlaceholder': 'Search merchants...',
     'merchants.searchLabel': 'Search merchants',
     'merchants.categoryAll': 'All Categories',
+    'merchants.categories': 'Categories',
+    'merchants.channelFilter': 'Shopping channel',
+    'merchants.channelAll': 'All channels',
+    'merchants.channelOnline': 'Online',
+    'merchants.channelInStore': 'In store',
+    'merchants.channelBoth': 'Online and in store',
+    'merchants.clearFilters': 'Clear filters',
+    'merchants.marketEmpty': 'No merchants are listed in this market yet.',
+    'merchants.loadMoreError': 'Could not load more merchants',
     'merchants.statusAll': 'All Status',
     'merchants.statusOnline': 'Online',
     'merchants.statusOffline': 'Offline',
@@ -89,9 +98,9 @@ function makePaginated(
   };
 }
 
-function renderPage() {
+function renderPage(initialUrl = '/merchants') {
   return render(
-    <MemoryRouter initialEntries={['/merchants']}>
+    <MemoryRouter initialEntries={[initialUrl]}>
       <AuthProvider apiClient={apiClient} autoRestore={false}>
         <Routes>
           <Route path="/merchants" element={<MerchantListPage />} />
@@ -175,14 +184,14 @@ describe('MerchantListPage — state rendering', () => {
       }),
     );
     renderPage();
-    const first = await screen.findByRole('button', { name: 'Merchant m1' });
+    const first = await screen.findByRole('link', { name: 'Merchant m1' });
     expect(within(first).getByText('Food')).toBeVisible();
     expect(within(first).getByText('0.05%')).toBeVisible();
     const image = first.querySelector('img')!;
     expect(image).toHaveAttribute('src', 'https://example.com/store.jpg');
     fireEvent.error(image);
     expect(first.querySelector('img')).toBeNull();
-    const second = screen.getByRole('button', { name: 'Merchant m2' });
+    const second = screen.getByRole('link', { name: 'Merchant m2' });
     expect(second.querySelector('img')).toBeNull();
     expect(
       within(second).queryByText(/10\.00|daily ipoint rate/i),
@@ -278,7 +287,7 @@ describe('MerchantListPage — state rendering', () => {
     renderPage();
     await waitFor(() => {
       expect(
-        screen.getByText('Try adjusting your search or filters.'),
+        screen.getByText('No merchants are listed in this market yet.'),
       ).toBeInTheDocument();
     });
   });
@@ -291,31 +300,84 @@ describe('MerchantListPage — category filter', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows categories in select dropdown', async () => {
+  it('uses market categories as single-tap filters and preserves the channel', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
     const categories: CategoryResponse[] = [
       { id: 'c1', code: 'food', name: 'Food', sortOrder: 1 },
       { id: 'c2', code: 'retail', name: 'Retail', sortOrder: 2 },
     ];
+    const request = vi
+      .spyOn(apiClient, 'get')
+      .mockImplementation((path: string) => {
+        if (path.includes('/members/merchant-categories')) {
+          return Promise.resolve({ data: categories });
+        }
+        if (path.includes('/members/merchants')) {
+          return Promise.resolve({
+            data: makePaginated([makeMerchant('m1')]),
+          });
+        }
+        return Promise.reject(new Error('Unknown path'));
+      });
+    renderPage('/merchants?status=offline');
+    const categoriesGroup = await screen.findByRole('group', {
+      name: 'Categories',
+    });
+    const food = within(categoriesGroup).getByRole('button', { name: 'Food' });
+    const all = within(categoriesGroup).getByRole('button', {
+      name: 'All Categories',
+    });
+    expect(all).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      screen.getByRole('combobox', { name: 'Shopping channel' }),
+    ).toHaveValue('offline');
+    await userEvent.click(food);
+    expect(food).toHaveAttribute('aria-pressed', 'true');
+    expect(all).toHaveAttribute('aria-pressed', 'false');
+    expect(request).toHaveBeenLastCalledWith(
+      '/members/merchants?page=1&pageSize=20&category=food&isOffline=true',
+      expect.any(Object),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Clear filters' }),
+    );
+    expect(all).toHaveAttribute('aria-pressed', 'true');
+    expect(request).toHaveBeenLastCalledWith(
+      '/members/merchants?page=1&pageSize=20',
+      expect.any(Object),
+    );
+  });
+
+  it('keeps loaded merchants available when the next page fails and retries that page', async () => {
+    let pageAttempts = 0;
     vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
-      if (path.includes('/members/merchant-categories')) {
-        return Promise.resolve({ data: categories });
-      }
-      if (path.includes('/members/merchants')) {
+      if (path.includes('merchant-categories'))
+        return Promise.resolve({ data: [] });
+      if (path.includes('page=1')) {
         return Promise.resolve({
-          data: makePaginated([makeMerchant('m1')]),
+          data: makePaginated([makeMerchant('m1')], 1, 2, 2),
         });
       }
-      return Promise.reject(new Error('Unknown path'));
+      pageAttempts += 1;
+      return pageAttempts === 1
+        ? Promise.reject(new Error('Unavailable'))
+        : Promise.resolve({
+            data: makePaginated([makeMerchant('m2')], 2, 2, 2),
+          });
     });
     renderPage();
-    // Wait for categories to load
-    await waitFor(() => {
-      expect(screen.getByText('Merchant m1')).toBeInTheDocument();
-    });
-    // Check categories select exists with options
-    const select = document.getElementById('merchant-category-filter');
-    expect(select).toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Load More' }),
+    );
+    expect(
+      await screen.findByText('Could not load more merchants'),
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Merchant m1' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(
+      await screen.findByRole('link', { name: 'Merchant m2' }),
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Merchant m1' })).toBeVisible();
   });
 
   it('merchants API is called with correct params', async () => {
@@ -389,7 +451,7 @@ describe('MerchantListPage — keyboard navigation', () => {
     vi.restoreAllMocks();
   });
 
-  it('merchant card has role="button"', async () => {
+  it('merchant card is a native link to its detail page', async () => {
     vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
@@ -405,13 +467,13 @@ describe('MerchantListPage — keyboard navigation', () => {
     await waitFor(() => {
       expect(screen.getByText('Merchant m1')).toBeInTheDocument();
     });
-    const card = screen.getByRole('button', {
+    const card = screen.getByRole('link', {
       name: /merchant m1/i,
     });
-    expect(card).toBeInTheDocument();
+    expect(card).toHaveAttribute('href', '/merchants/m1');
   });
 
-  it('merchant card has tabIndex 0', async () => {
+  it('opens merchant details with Enter', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
     vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
       if (path.includes('/members/merchant-categories')) {
@@ -428,10 +490,12 @@ describe('MerchantListPage — keyboard navigation', () => {
     await waitFor(() => {
       expect(screen.getByText('Merchant m1')).toBeInTheDocument();
     });
-    const card = screen.getByRole('button', {
+    const card = screen.getByRole('link', {
       name: /merchant m1/i,
     });
-    expect(card.tabIndex).toBe(0);
+    card.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Merchant detail')).toBeVisible();
   });
 });
 

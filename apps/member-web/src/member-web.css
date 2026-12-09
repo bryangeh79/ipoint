@@ -551,7 +551,7 @@
 }
 
 @media (max-width: 335px) {
-  body:has(.ip-member-team, .ip-member-profile) {
+  body:has(.ip-member-team, .ip-member-profile, .ip-merchant-discovery) {
     min-width: 0;
   }
 }
@@ -1027,20 +1027,101 @@
   margin-block: 0;
 }
 
+.ip-merchant-discovery {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .ip-merchant-filters,
 .ip-merchant-discovery .ip-merchant-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ip-space-1);
 }
 
-.ip-merchant-filter-row {
+.ip-merchant-filters__search {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ip-space-1);
+  padding: var(--ip-space-1-5);
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--ip-color-primary-active) 18%,
+      var(--ip-color-border)
+    );
+  border-radius: var(--ip-radius-lg);
+  background: var(--ip-color-primary-soft);
 }
 
-.ip-merchant-filter-field {
+.ip-merchant-filters__search input {
   min-width: 0;
+  font-size: max(1rem, var(--ip-font-size-body));
+}
+
+.ip-merchant-categories {
+  display: flex;
+  gap: var(--ip-space-0-5);
+  padding: 4px;
+  margin: -4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.ip-merchant-categories button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ip-space-0-5);
+  flex: 0 0 auto;
+  padding: 0 var(--ip-space-1-5);
+  border: 1px solid var(--ip-color-border);
+  border-radius: var(--ip-radius-round);
+  background: var(--ip-color-surface);
+  color: var(--ip-color-text);
+  font-size: var(--ip-font-size-body-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ip-merchant-categories button[aria-pressed='true'] {
+  border-color: var(--ip-color-primary-active);
+  background: var(--ip-color-primary-active);
+  color: var(--ip-color-white);
+}
+
+.ip-merchant-filters__results,
+.ip-merchant-filters__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ip-space-0-5) var(--ip-space-1);
+}
+
+.ip-merchant-filters__results {
+  justify-content: space-between;
+}
+
+.ip-merchant-filters__results .ip-select {
+  width: auto;
+  min-height: 44px;
+  margin-inline-start: auto;
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-merchant-clear {
+  padding-inline: var(--ip-space-0-5);
+  border: 0;
+  border-radius: var(--ip-radius-sm);
+  background: transparent;
+  color: var(--ip-color-primary-active);
+  font-size: var(--ip-font-size-body-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ip-merchant-clear:hover {
+  text-decoration: underline;
 }
 
 .ip-merchant-result-count {
@@ -1049,12 +1130,20 @@
   font-size: var(--ip-font-size-body-sm);
 }
 
+.ip-merchant-discovery .ip-merchant-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
 .ip-merchant-discovery .ip-merchant-card {
   display: grid;
-  grid-template-columns: clamp(4rem, 22vw, 6.25rem) minmax(0, 1fr) auto;
+  grid-template-columns: clamp(4.5rem, 24vw, 6.5rem) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--ip-space-1-5);
   padding: var(--ip-space-1-5);
+  color: var(--ip-color-text);
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -1081,7 +1170,8 @@
   object-fit: cover;
 }
 
-.ip-merchant-card__info {
+.ip-merchant-card__info,
+.ip-merchant-card__details {
   display: grid;
   gap: var(--ip-space-0-5);
   min-width: 0;
@@ -1089,18 +1179,20 @@
 }
 
 .ip-merchant-card__name {
-  font-size: var(--ip-font-size-body);
+  font-size: clamp(1rem, 2.5vw, 1.125rem);
   line-height: var(--ip-line-heading);
 }
 
 .ip-merchant-card__branch,
+.ip-merchant-card__category,
+.ip-merchant-card__meta,
 .ip-merchant-card__distance,
 .ip-merchant-card__action {
   color: var(--ip-color-text-muted);
   font-size: var(--ip-font-size-body-sm);
 }
 
-.ip-merchant-card__distance span,
+.ip-merchant-card__distance,
 .ip-merchant-card__meta,
 .ip-merchant-detail__badges {
   display: flex;
@@ -1111,11 +1203,24 @@
 
 .ip-merchant-card__reward {
   display: flex;
+  justify-self: start;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--ip-space-0-5);
+  padding: var(--ip-space-0-5) var(--ip-space-1);
+  border-radius: var(--ip-radius-sm);
+  background: var(--ip-color-primary-soft);
   color: var(--ip-color-primary-active);
   font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-merchant-card__reward strong {
+  font-size: 1rem;
+}
+
+.ip-merchant-load-more {
+  display: grid;
+  gap: var(--ip-space-1);
 }
 
 .ip-merchant-card__reward strong,
