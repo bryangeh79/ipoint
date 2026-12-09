@@ -42,6 +42,7 @@ interface DiscoveryRow extends QueryResultRow {
   is_offline: boolean;
   distance: number | null;
   packages: PublicMerchantPackage[];
+  daily_reward_rate: string | null;
   logo_url: string | null;
   banner_url: string | null;
   about_us: string | null;
@@ -421,7 +422,17 @@ export class DiscoveryService {
     );
 
     const result = await this.database.pool.query<DiscoveryRow>(
-      `select
+      `with current_reward_rule as (
+         select reward_rate::text as rate
+         from reward_rule_versions
+         where market_id = $1
+           and archived_at is null
+           and effective_from <= now()
+           and (effective_to is null or effective_to > now())
+         order by effective_from desc, created_at desc
+         limit 1
+       )
+       select
          b.merchant_id,
          mg.name as display_name,
          b.name as branch_name,
@@ -431,6 +442,7 @@ export class DiscoveryService {
          b.is_offline,
          ${distanceExpression} as distance,
          packages.packages,
+         (select rate from current_reward_rule) as daily_reward_rate,
          mp.logo_url,
          mp.banner_url,
          mp.about_us,
@@ -543,6 +555,9 @@ export class DiscoveryService {
       category: row.category,
       isOnline: row.is_online,
       isOffline: row.is_offline,
+      thumbnailUrl:
+        row.banner_url || row.gallery[0]?.url || row.logo_url || null,
+      dailyRewardRate: row.daily_reward_rate ?? null,
       ...(row.distance === null ? {} : { distance: row.distance }),
       openNow,
       packages: row.packages,

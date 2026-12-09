@@ -119,6 +119,8 @@ export interface MerchantListItem {
   category: MerchantCategorySummary | null;
   isOnline: boolean;
   isOffline: boolean;
+  thumbnailUrl?: string | null;
+  dailyRewardRate?: string | null;
   distance?: number;
   openNow?: OpenNowStatus;
   packages: PublicMerchantPackage[];

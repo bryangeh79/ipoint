@@ -19,6 +19,7 @@ function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     categories: [{ id: randomUUID(), code: 'FOOD', name: 'Food' }],
     is_online: true,
     is_offline: true,
+    daily_reward_rate: '0.0500000000',
     distance: null,
     packages: [
       {
@@ -111,6 +112,30 @@ describe('DiscoveryService', () => {
     );
     expect(discoveryCall?.[0]).toContain('b.market_id = $1');
     expect(discoveryCall?.[1]).toEqual([marketId]);
+  });
+
+  it('publishes the market reward rate separately from service fees and selects public media', async () => {
+    const { service, query } = makeService([
+      row({ banner_url: 'https://cdn.example/banner.png' }),
+      row({ merchant_id: 'M-2', gallery: [], daily_reward_rate: null }),
+    ]);
+    const result = await service.listMerchants(accountId, baseFilters);
+    expect(result.items[0]).toMatchObject({
+      dailyRewardRate: '0.0500000000',
+      thumbnailUrl: 'https://cdn.example/banner.png',
+      packages: [{ rate: '2.500000' }],
+    });
+    expect(result.items[1]).toMatchObject({
+      dailyRewardRate: null,
+      thumbnailUrl: 'https://cdn.example/logo.png',
+    });
+    const sql = query.mock.calls.find(([text]) =>
+      text.includes('from merchant_branches'),
+    )?.[0];
+    expect(sql).toMatch(/from reward_rule_versions\s+where market_id = \$1/u);
+    expect(sql).toContain('archived_at is null');
+    expect(sql).toContain('effective_from <= now()');
+    expect(sql).toContain('effective_to > now()');
   });
 
   it('filters work for category and online/offline', async () => {
@@ -237,6 +262,8 @@ describe('DiscoveryService', () => {
       merchantId: 'MY-M-000001',
       aboutUs: 'Public about text',
       phone: '+60312345678',
+      dailyRewardRate: '0.0500000000',
+      thumbnailUrl: 'https://cdn.example/gallery.png',
       coordinates: { latitude: 3.139, longitude: 101.6869 },
     });
     expect(result).not.toHaveProperty('internal_email');

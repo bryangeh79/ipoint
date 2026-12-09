@@ -13,9 +13,12 @@ import {
   Select,
   FormField,
 } from '@ipoint/ui';
-import { Store, MapPin, ChevronRight, WifiOff } from 'lucide-react';
+import { Store, MapPin, ChevronRight, Tag } from 'lucide-react';
 import { apiClient } from '../api/client';
-import { useAbortController } from '../hooks/useAbortController';
+import {
+  formatDailyRewardRate,
+  publicHttpUrl,
+} from '../utils/merchantPresentation';
 import type {
   MerchantListItem,
   PaginatedResponse,
@@ -28,20 +31,26 @@ type FetchState = 'idle' | 'loading' | 'error' | 'success' | 'loading-more';
 export function MerchantListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const abortController = useAbortController();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Filters
   const [searchQuery, setSearchQuery] = useState(searchParams.get('q') ?? '');
+  const [committedQuery, setCommittedQuery] = useState(searchQuery);
   const [categoryFilter, setCategoryFilter] = useState(
     searchParams.get('category') ?? '',
   );
+  const initialStatus = searchParams.get('status');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'online' | 'offline'
-  >((searchParams.get('status') as 'all' | 'online' | 'offline') ?? 'all');
+  >(
+    initialStatus === 'online' || initialStatus === 'offline'
+      ? initialStatus
+      : 'all',
+  );
 
   // Data
   const [merchants, setMerchants] = useState<MerchantListItem[]>([]);
+  const [brokenImages, setBrokenImages] = useState<Set<string>>(new Set());
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
   const [fetchState, setFetchState] = useState<FetchState>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -53,9 +62,7 @@ export function MerchantListPage() {
     navigator.onLine ? 'online' : 'offline',
   );
 
-  // Debounce ref
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
+  const pendingRequest = useRef<AbortController | null>(null);
 
   // Monitor online/offline
   useEffect(() => {
@@ -70,21 +77,29 @@ export function MerchantListPage() {
   }, []);
 
   // Load categories
-  const loadCategories = useCallback(async () => {
-    try {
-      const response = await apiClient.get<CategoryResponse[]>(
-        '/members/merchant-categories',
-        { signal: abortController.signal },
+  useEffect(() => {
+    const controller = new AbortController();
+    void apiClient
+      .get<
+        CategoryResponse[]
+      >('/members/merchant-categories', { signal: controller.signal })
+      .then(
+        ({ data }) => {
+          if (!controller.signal.aborted) setCategories(data);
+        },
+        () => {
+          /* The unfiltered list remains available. */
+        },
       );
-      setCategories(response.data);
-    } catch {
-      // Non-critical — categories are optional
-    }
-  }, [abortController]);
+    return () => controller.abort();
+  }, []);
 
   // Fetch merchants
   const fetchMerchants = useCallback(
     async (pageNum: number, append = false) => {
+      pendingRequest.current?.abort();
+      const controller = new AbortController();
+      pendingRequest.current = controller;
       if (!append) {
         setFetchState('loading');
       } else {
@@ -97,8 +112,8 @@ export function MerchantListPage() {
       params.set('page', String(pageNum));
       params.set('pageSize', '20');
 
-      if (searchQuery.trim()) {
-        params.set('query', searchQuery.trim());
+      if (committedQuery.trim()) {
+        params.set('query', committedQuery.trim());
       }
       if (categoryFilter) {
         params.set('category', categoryFilter);
@@ -113,13 +128,13 @@ export function MerchantListPage() {
         const response = await apiClient.get<
           PaginatedResponse<MerchantListItem>
         >(`/members/merchants?${params.toString()}`, {
-          signal: abortController.signal,
+          signal: controller.signal,
         });
 
         const data = response.data;
 
         // Abort guard: if our abort controller was triggered, ignore response
-        if (abortController.signal.aborted) return;
+        if (controller.signal.aborted) return;
 
         if (append) {
           setMerchants((prev) => [...prev, ...data.items]);
@@ -131,35 +146,28 @@ export function MerchantListPage() {
         setTotal(data.total);
         setFetchState('success');
       } catch (err: unknown) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        )
+          return;
         setError(t('merchants.loadError'));
         setFetchState('error');
       }
     },
-    [searchQuery, categoryFilter, statusFilter, abortController, t],
+    [committedQuery, categoryFilter, statusFilter, t],
   );
 
   // Initial load
   useEffect(() => {
     void fetchMerchants(1);
-    void loadCategories();
-  }, [fetchMerchants, loadCategories]);
+    return () => pendingRequest.current?.abort();
+  }, [fetchMerchants]);
 
-  // Debounced search
-  const handleSearchChange = useCallback(
-    (value: string) => {
-      setSearchQuery(value);
-
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-
-      debounceTimerRef.current = setTimeout(() => {
-        void fetchMerchants(1);
-      }, 400);
-    },
-    [fetchMerchants],
-  );
+  useEffect(() => {
+    const timer = window.setTimeout(() => setCommittedQuery(searchQuery), 400);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   // Category filter handler
   const handleCategoryChange = useCallback(
@@ -173,18 +181,8 @@ export function MerchantListPage() {
         params.delete('category');
         setSearchParams(params, { replace: true });
       }
-      void fetchMerchants(1);
     },
-    [fetchMerchants, searchParams, setSearchParams],
-  );
-
-  // Status filter handler
-  const handleStatusChange = useCallback(
-    (value: 'all' | 'online' | 'offline') => {
-      setStatusFilter(value);
-      void fetchMerchants(1);
-    },
-    [fetchMerchants],
+    [searchParams, setSearchParams],
   );
 
   // Load more
@@ -202,19 +200,16 @@ export function MerchantListPage() {
   // Navigate to detail
   const handleMerchantClick = useCallback(
     (merchantId: string) => {
-      void navigate(`/merchants/${encodeURIComponent(merchantId)}`);
+      const params = new URLSearchParams();
+      if (committedQuery) params.set('q', committedQuery);
+      if (categoryFilter) params.set('category', categoryFilter);
+      if (statusFilter !== 'all') params.set('status', statusFilter);
+      void navigate(`/merchants/${encodeURIComponent(merchantId)}`, {
+        state: { merchantListSearch: params.toString() },
+      });
     },
-    [navigate],
+    [navigate, committedQuery, categoryFilter, statusFilter],
   );
-
-  // Cleanup debounce on unmount
-  useEffect(() => {
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-    };
-  }, []);
 
   const openNowBadge = (openNow: OpenNowStatus | undefined) => {
     if (openNow === 'OPEN')
@@ -225,7 +220,7 @@ export function MerchantListPage() {
   };
 
   return (
-    <>
+    <div className="ip-merchant-discovery">
       <PageHeader title={t('merchants.title')} />
 
       {/* Offline banner */}
@@ -242,12 +237,11 @@ export function MerchantListPage() {
       {/* Search and filters */}
       <div className="ip-merchant-filters">
         <SearchField
-          ref={searchRef}
           value={searchQuery}
-          onChange={(e) => handleSearchChange(e.target.value)}
+          onChange={(e) => setSearchQuery(e.target.value)}
           onClear={() => {
             setSearchQuery('');
-            void fetchMerchants(1);
+            setCommittedQuery('');
           }}
           label={t('merchants.searchLabel')}
           placeholder={t('merchants.searchPlaceholder')}
@@ -282,9 +276,7 @@ export function MerchantListPage() {
               id="merchant-status-filter"
               value={statusFilter}
               onChange={(e) =>
-                handleStatusChange(
-                  e.target.value as 'all' | 'online' | 'offline',
-                )
+                setStatusFilter(e.target.value as 'all' | 'online' | 'offline')
               }
             >
               <option value="all">{t('merchants.statusAll')}</option>
@@ -296,7 +288,7 @@ export function MerchantListPage() {
 
         {fetchState === 'success' && (
           <p className="ip-merchant-result-count">
-            {searchQuery || categoryFilter || statusFilter !== 'all'
+            {committedQuery || categoryFilter || statusFilter !== 'all'
               ? t('merchants.resultCountFiltered', {
                   count: merchants.length,
                   total,
@@ -341,63 +333,98 @@ export function MerchantListPage() {
       )}
 
       {/* Merchant list */}
-      {fetchState === 'success' && merchants.length > 0 && (
+      {(fetchState === 'success' || pageLoading) && merchants.length > 0 && (
         <div className="ip-merchant-list">
-          {merchants.map((merchant) => (
-            <Card
-              key={merchant.merchantId}
-              interactive
-              className="ip-merchant-card"
-              onClick={() => handleMerchantClick(merchant.merchantId)}
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  handleMerchantClick(merchant.merchantId);
-                }
-              }}
-              role="button"
-              aria-label={`${merchant.displayName}${merchant.branchName ? ` - ${merchant.branchName}` : ''}`}
-            >
-              <div className="ip-merchant-card__info">
-                <strong className="ip-merchant-card__name">
-                  {merchant.displayName}
-                </strong>
-                {merchant.branchName && (
-                  <span className="ip-merchant-card__branch">
-                    {merchant.branchName}
-                  </span>
-                )}
-                <div className="ip-merchant-card__meta">
-                  {merchant.category && (
-                    <Badge tone="neutral">{merchant.category.name}</Badge>
+          {merchants.map((merchant) => {
+            const image = publicHttpUrl(merchant.thumbnailUrl);
+            const rewardRate = formatDailyRewardRate(merchant.dailyRewardRate);
+            const branchName =
+              merchant.branchName !== merchant.displayName
+                ? merchant.branchName
+                : '';
+            return (
+              <Card
+                key={merchant.merchantId}
+                interactive
+                className="ip-merchant-card"
+                onClick={() => handleMerchantClick(merchant.merchantId)}
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleMerchantClick(merchant.merchantId);
+                  }
+                }}
+                role="button"
+                aria-label={`${merchant.displayName}${branchName ? ` - ${branchName}` : ''}`}
+              >
+                <div className="ip-merchant-card__media" aria-hidden="true">
+                  {image && !brokenImages.has(image) ? (
+                    <img
+                      src={image}
+                      alt=""
+                      loading="lazy"
+                      onError={() =>
+                        setBrokenImages((previous) =>
+                          new Set(previous).add(image),
+                        )
+                      }
+                    />
+                  ) : (
+                    <Store size={26} />
                   )}
-                  {merchant.isOnline && !merchant.isOffline && (
-                    <Badge tone="success">{t('merchants.statusOnline')}</Badge>
-                  )}
-                  {!merchant.isOnline && merchant.isOffline && (
-                    <Badge tone="neutral">{t('merchants.statusOffline')}</Badge>
-                  )}
-                  {merchant.isOnline && merchant.isOffline && (
-                    <Badge tone="brand">{t('merchants.statusOnline')}</Badge>
-                  )}
-                  {openNowBadge(merchant.openNow)}
                 </div>
-                <div className="ip-merchant-card__distance">
-                  {merchant.distance !== undefined && (
-                    <span>
-                      <MapPin size={12} aria-hidden="true" />
-                      {t('merchants.distanceKm', {
-                        distance: merchant.distance.toFixed(1),
-                      })}
+                <div className="ip-merchant-card__info">
+                  <strong className="ip-merchant-card__name">
+                    {merchant.displayName}
+                  </strong>
+                  {branchName && (
+                    <span className="ip-merchant-card__branch">
+                      {branchName}
                     </span>
                   )}
+                  <div className="ip-merchant-card__meta">
+                    {merchant.category && (
+                      <Badge tone="neutral">{merchant.category.name}</Badge>
+                    )}
+                    {merchant.isOnline && !merchant.isOffline && (
+                      <Badge tone="success">
+                        {t('merchants.statusOnline')}
+                      </Badge>
+                    )}
+                    {!merchant.isOnline && merchant.isOffline && (
+                      <Badge tone="neutral">
+                        {t('merchants.statusOffline')}
+                      </Badge>
+                    )}
+                    {merchant.isOnline && merchant.isOffline && (
+                      <Badge tone="brand">{t('merchants.statusOnline')}</Badge>
+                    )}
+                    {openNowBadge(merchant.openNow)}
+                  </div>
+                  {rewardRate && (
+                    <span className="ip-merchant-card__reward">
+                      <Tag size={14} aria-hidden="true" />
+                      <strong>{rewardRate}</strong> {t('merchants.dailyReward')}
+                    </span>
+                  )}
+                  <div className="ip-merchant-card__distance">
+                    {merchant.distance !== undefined && (
+                      <span>
+                        <MapPin size={12} aria-hidden="true" />
+                        {t('merchants.distanceKm', {
+                          distance: merchant.distance.toFixed(1),
+                        })}
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <div className="ip-merchant-card__action">
-                <ChevronRight size={18} aria-hidden="true" />
-              </div>
-            </Card>
-          ))}
+                <div className="ip-merchant-card__action">
+                  <ChevronRight size={18} aria-hidden="true" />
+                </div>
+              </Card>
+            );
+          })}
         </div>
       )}
 
@@ -425,6 +452,6 @@ export function MerchantListPage() {
           <Skeleton width="100%" height="24px" />
         </div>
       )}
-    </>
+    </div>
   );
 }

@@ -44,6 +44,9 @@ export interface MerchantListItemResponse {
   category: MerchantCategorySummary | null;
   isOnline: boolean;
   isOffline: boolean;
+  thumbnailUrl: string | null;
+  /** Current market's effective transaction rule, in percentage units. */
+  dailyRewardRate: string | null;
   rating?: number;
   distance?: number;
   openNow?: OpenNowStatus;

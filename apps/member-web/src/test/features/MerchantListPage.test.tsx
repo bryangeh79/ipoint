@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
@@ -38,6 +44,7 @@ vi.mock('react-i18next', () => {
     'merchants.resultCount': '{count} merchant(s)',
     'merchants.resultCountFiltered': 'Showing {count} of {total} merchant(s)',
     'merchants.loading': 'Loading merchants...',
+    'merchants.dailyReward': 'Daily iPoint rate',
     'common.loading': 'Loading...',
   };
   const t = (k: string, o?: Record<string, unknown>) => {
@@ -140,6 +147,46 @@ describe('MerchantListPage — state rendering', () => {
       expect(screen.getByText('Merchant m1')).toBeInTheDocument();
       expect(screen.getByText('Merchant m2')).toBeInTheDocument();
     });
+  });
+
+  it('shows configured images and daily rates with a reserved fallback for missing media', async () => {
+    vi.spyOn(apiClient, 'get').mockImplementation((path) =>
+      Promise.resolve({
+        data: path.includes('merchant-categories')
+          ? []
+          : makePaginated([
+              makeMerchant('m1', {
+                thumbnailUrl: 'https://example.com/store.jpg',
+                dailyRewardRate: '0.05000',
+              }),
+              makeMerchant('m2', {
+                thumbnailUrl: 'javascript:alert(1)',
+                dailyRewardRate: null,
+                packages: [
+                  {
+                    code: 'x',
+                    name: 'Package X',
+                    rate: '10.0000',
+                    isDefault: true,
+                  },
+                ],
+              }),
+            ]),
+      }),
+    );
+    renderPage();
+    const first = await screen.findByRole('button', { name: 'Merchant m1' });
+    expect(within(first).getByText('Food')).toBeVisible();
+    expect(within(first).getByText('0.05%')).toBeVisible();
+    const image = first.querySelector('img')!;
+    expect(image).toHaveAttribute('src', 'https://example.com/store.jpg');
+    fireEvent.error(image);
+    expect(first.querySelector('img')).toBeNull();
+    const second = screen.getByRole('button', { name: 'Merchant m2' });
+    expect(second.querySelector('img')).toBeNull();
+    expect(
+      within(second).queryByText(/10\.00|daily ipoint rate/i),
+    ).not.toBeInTheDocument();
   });
 
   it('shows result count', async () => {

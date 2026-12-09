@@ -27,6 +27,10 @@ vi.mock('react-i18next', () => {
     'merchants.aboutUs': 'About Us',
     'merchants.gallery': 'Gallery',
     'merchants.promotion': 'Promotion',
+    'merchants.packages': 'Merchant packages',
+    'merchants.dailyReward': 'Daily iPoint rate',
+    'merchants.logoAlt': '{name} logo',
+    'merchants.bannerAlt': '{name} banner',
     'merchants.operatingHours': 'Operating Hours',
     'merchants.unknownStatus': 'Unknown',
     'merchants.loadMerchantError': 'Failed to load merchant details',
@@ -85,7 +89,7 @@ function mockDetail(
       {
         code: 'pkg1',
         name: 'Standard',
-        rate: '5% cashback',
+        rate: '10.000000',
         isDefault: true,
       },
     ],
@@ -217,14 +221,17 @@ describe('MerchantDetailPage — state rendering', () => {
     });
   });
 
-  it('shows promotion section when packages exist', async () => {
+  it('labels the effective member rate separately from merchant package fees', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
     vi.spyOn(apiClient, 'get').mockResolvedValue({
-      data: mockDetail(),
+      data: mockDetail({ dailyRewardRate: '0.0500000000' }),
     });
     renderPage();
     await waitFor(() => {
       expect(screen.getByText('Standard')).toBeInTheDocument();
+      expect(screen.getByText('0.05%')).toBeVisible();
+      expect(screen.getByText('Daily iPoint rate')).toBeVisible();
+      expect(screen.queryByText(/10\.0|10%/)).not.toBeInTheDocument();
     });
   });
 
@@ -278,6 +285,47 @@ describe('MerchantDetailPage — state rendering', () => {
       expect(wazeLink).toHaveAttribute('target', '_blank');
       expect(wazeLink).toHaveAttribute('rel', 'noopener noreferrer');
     });
+  });
+
+  it('navigates by structured public street address when coordinates are missing', async () => {
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: mockDetail({
+        coordinates: null,
+        address: {
+          line_1: '12 Jalan & Co',
+          city: 'Kuala Lumpur',
+          postcode: '50000',
+          country_code: 'MY',
+        },
+      }),
+    });
+    renderPage();
+    const directions = await screen.findByRole('link', {
+      name: /get directions google maps/i,
+    });
+    const url = new URL(directions.getAttribute('href')!);
+    expect(url.origin).toBe('https://www.google.com');
+    expect(url.searchParams.get('destination')).toBe(
+      '12 Jalan & Co, 50000 Kuala Lumpur, MY',
+    );
+    expect(
+      screen.queryByRole('link', { name: 'Waze' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('[object Object]')).not.toBeInTheDocument();
+  });
+
+  it('omits directions for a city-only address with no coordinates', async () => {
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: mockDetail({
+        coordinates: null,
+        address: { city: 'Kuala Lumpur' },
+      }),
+    });
+    renderPage();
+    expect(await screen.findByText('Kuala Lumpur')).toBeVisible();
+    expect(
+      screen.queryByRole('link', { name: /get directions/i }),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -553,7 +601,7 @@ describe('MerchantDetailPage — accessibility', () => {
     });
   });
 
-  it('uses h2 for merchant name', async () => {
+  it('uses h1 for merchant name', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
     vi.spyOn(apiClient, 'get').mockResolvedValue({
       data: mockDetail(),
@@ -561,21 +609,21 @@ describe('MerchantDetailPage — accessibility', () => {
     renderPage();
     await waitFor(() => {
       const heading = screen.getByRole('heading', {
-        level: 2,
+        level: 1,
         name: 'Test Merchant',
       });
       expect(heading).toBeInTheDocument();
     });
   });
 
-  it('uses h3 for section titles', async () => {
+  it('uses h2 for section titles', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
     vi.spyOn(apiClient, 'get').mockResolvedValue({
       data: mockDetail(),
     });
     renderPage();
     await waitFor(() => {
-      const headings = screen.getAllByRole('heading', { level: 3 });
+      const headings = screen.getAllByRole('heading', { level: 2 });
       expect(headings.length).toBeGreaterThanOrEqual(2);
     });
   });

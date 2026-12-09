@@ -701,6 +701,276 @@
   flex-shrink: 0;
 }
 
+/* ---- Merchant discovery ---- */
+.ip-merchant-discovery,
+.ip-merchant-detail {
+  display: grid;
+  gap: var(--ip-space-1-5);
+  max-width: 52rem;
+  margin-inline: auto;
+}
+
+.ip-merchant-discovery > .ip-page-header {
+  margin-block: 0;
+}
+
+.ip-merchant-filters,
+.ip-merchant-discovery .ip-merchant-list {
+  display: grid;
+  gap: var(--ip-space-1);
+}
+
+.ip-merchant-filter-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ip-space-1);
+}
+
+.ip-merchant-filter-field {
+  min-width: 0;
+}
+
+.ip-merchant-result-count {
+  margin: 0;
+  color: var(--ip-color-text-muted);
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-merchant-discovery .ip-merchant-card {
+  display: grid;
+  grid-template-columns: clamp(4rem, 22vw, 6.25rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ip-space-1-5);
+  padding: var(--ip-space-1-5);
+  cursor: pointer;
+}
+
+.ip-merchant-discovery .ip-merchant-card:focus-visible {
+  outline: 2px solid var(--ip-color-primary-active);
+  outline-offset: 2px;
+}
+
+.ip-merchant-card__media,
+.ip-merchant-detail__logo-wrapper {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--ip-radius-sm);
+  background: var(--ip-color-primary-soft);
+  color: var(--ip-color-primary-active);
+}
+
+.ip-merchant-card__media img,
+.ip-merchant-detail__logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ip-merchant-card__info {
+  display: grid;
+  gap: var(--ip-space-0-5);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ip-merchant-card__name {
+  font-size: var(--ip-font-size-body);
+  line-height: var(--ip-line-heading);
+}
+
+.ip-merchant-card__branch,
+.ip-merchant-card__distance,
+.ip-merchant-card__action {
+  color: var(--ip-color-text-muted);
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-merchant-card__distance span,
+.ip-merchant-card__meta,
+.ip-merchant-detail__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ip-space-0-5);
+}
+
+.ip-merchant-card__reward {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ip-space-0-5);
+  color: var(--ip-color-primary-active);
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-merchant-card__reward strong,
+.ip-merchant-detail__reward strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.ip-merchant-card-skeleton__content,
+.ip-merchant-detail-skeleton,
+.ip-merchant-detail__info-grid {
+  display: grid;
+  gap: var(--ip-space-1);
+}
+
+/* ---- Merchant details ---- */
+.ip-merchant-detail > .ip-merchant-detail__back {
+  justify-self: start;
+  min-height: 44px;
+}
+
+.ip-merchant-detail > .ip-merchant-detail__header {
+  padding: 0;
+  overflow: hidden;
+}
+
+.ip-merchant-detail__banner {
+  aspect-ratio: 16 / 7;
+  overflow: hidden;
+  background: var(--ip-color-surface-muted);
+}
+
+.ip-merchant-detail__banner-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.ip-merchant-detail__header-content {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ip-space-1-5);
+  padding: var(--ip-space-2);
+}
+
+.ip-merchant-detail__title-section {
+  display: grid;
+  gap: var(--ip-space-0-5);
+  overflow-wrap: anywhere;
+}
+
+.ip-merchant-detail__name,
+.ip-merchant-detail__branch,
+.ip-merchant-detail__reward p,
+.ip-merchant-detail__about-text {
+  margin: 0;
+}
+
+.ip-merchant-detail__name {
+  font-size: var(--ip-font-size-h2);
+  line-height: var(--ip-line-heading);
+}
+
+.ip-merchant-detail__branch {
+  color: var(--ip-color-text-muted);
+}
+
+.ip-merchant-detail__reward {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ip-space-1);
+  padding: var(--ip-space-1-5) var(--ip-space-2);
+  background: var(--ip-color-primary-active);
+  color: var(--ip-color-white);
+}
+
+.ip-merchant-detail__reward > svg {
+  flex-shrink: 0;
+  margin-top: var(--ip-space-0-5);
+}
+
+.ip-merchant-detail__reward strong {
+  font-size: var(--ip-font-size-h3);
+}
+
+.ip-merchant-detail__reward p {
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-merchant-detail__section {
+  display: grid;
+  gap: var(--ip-space-1);
+}
+
+.ip-merchant-detail__section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--ip-space-1);
+  margin: 0;
+  font-size: var(--ip-font-size-body);
+}
+
+.ip-merchant-detail__info-item {
+  display: flex;
+  gap: var(--ip-space-1);
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+
+.ip-merchant-detail__info-item > svg {
+  flex-shrink: 0;
+  margin-top: var(--ip-space-0-5);
+  color: var(--ip-color-text-muted);
+}
+
+.ip-merchant-detail__direction-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ip-space-1);
+}
+
+.ip-merchant-detail__direction-buttons > a {
+  min-height: 44px;
+}
+
+.ip-merchant-detail .ip-merchant-detail__directions {
+  flex: 1 1 auto;
+  background: var(--ip-color-primary-active);
+  color: var(--ip-color-white);
+}
+
+.ip-merchant-detail__directions span {
+  font-size: var(--ip-font-size-caption);
+}
+
+.ip-merchant-detail__gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ip-space-1);
+}
+
+.ip-merchant-detail__gallery-item {
+  overflow: hidden;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--ip-radius-sm);
+  background: var(--ip-color-surface-muted);
+}
+
+.ip-merchant-detail__gallery-img,
+.ip-merchant-detail__gallery-fallback {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ip-merchant-detail__gallery-fallback {
+  display: grid;
+  place-items: center;
+  color: var(--ip-color-text-muted);
+}
+
+.ip-merchant-detail__hours-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ip-space-1);
+}
+
 /* ---- Settings Page ---- */
 .ip-settings-row {
   display: flex;

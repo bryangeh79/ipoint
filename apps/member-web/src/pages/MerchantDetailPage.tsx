@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   PageHeader,
   Card,
@@ -20,9 +20,15 @@ import {
   ArrowLeft,
   ImageOff,
   ExternalLink,
+  Navigation,
+  Tag,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
-import { useAbortController } from '../hooks/useAbortController';
+import {
+  formatDailyRewardRate,
+  formatMerchantAddress,
+  publicHttpUrl,
+} from '../utils/merchantPresentation';
 import type { MerchantDetailResponse } from '../api/types';
 
 type FetchState = 'loading' | 'success' | 'error';
@@ -30,8 +36,9 @@ type FetchState = 'loading' | 'success' | 'error';
 export function MerchantDetailPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const { id: merchantId } = useParams<{ id: string }>();
-  const abortController = useAbortController();
+  const pendingRequest = useRef<AbortController | null>(null);
 
   const [merchant, setMerchant] = useState<MerchantDetailResponse | null>(null);
   const [fetchState, setFetchState] = useState<FetchState>('loading');
@@ -41,6 +48,9 @@ export function MerchantDetailPage() {
 
   const fetchMerchant = useCallback(async () => {
     if (!merchantId) return;
+    pendingRequest.current?.abort();
+    const controller = new AbortController();
+    pendingRequest.current = controller;
     setFetchState('loading');
     setError(null);
     setNotFound(false);
@@ -48,12 +58,17 @@ export function MerchantDetailPage() {
     try {
       const response = await apiClient.get<MerchantDetailResponse>(
         `/members/merchants/${encodeURIComponent(merchantId)}`,
-        { signal: abortController.signal },
+        { signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       setMerchant(response.data);
       setFetchState('success');
     } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      )
+        return;
       const apiErr = err as { status?: number; body?: { code?: string } };
       if (apiErr.status === 404) {
         setNotFound(true);
@@ -63,10 +78,11 @@ export function MerchantDetailPage() {
         setFetchState('error');
       }
     }
-  }, [merchantId, abortController, t]);
+  }, [merchantId, t]);
 
   useEffect(() => {
     void fetchMerchant();
+    return () => pendingRequest.current?.abort();
   }, [fetchMerchant]);
 
   const handleImageError = useCallback((url: string) => {
@@ -74,34 +90,13 @@ export function MerchantDetailPage() {
   }, []);
 
   const handleBack = useCallback(() => {
-    void navigate('/merchants');
-  }, [navigate]);
-
-  const isExternalUrlSafe = useCallback((url: string | null): boolean => {
-    if (!url) return false;
-    try {
-      const parsed = new URL(url);
-      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-    } catch {
-      return false;
-    }
-  }, []);
-
-  const buildMapsUrl = useCallback(
-    (lat: number | null, lng: number | null): string | null => {
-      if (lat === null || lng === null) return null;
-      return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
-    },
-    [],
-  );
-
-  const buildWazeUrl = useCallback(
-    (lat: number | null, lng: number | null): string | null => {
-      if (lat === null || lng === null) return null;
-      return `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`;
-    },
-    [],
-  );
+    const state = location.state as { merchantListSearch?: unknown } | null;
+    const search =
+      typeof state?.merchantListSearch === 'string'
+        ? state.merchantListSearch
+        : '';
+    void navigate({ pathname: '/merchants', search });
+  }, [navigate, location.state]);
 
   const openNowBadge = () => {
     if (!merchant) return null;
@@ -189,109 +184,160 @@ export function MerchantDetailPage() {
 
   if (!merchant) return null;
 
-  const mapsUrl = buildMapsUrl(
-    merchant.coordinates?.latitude ?? null,
-    merchant.coordinates?.longitude ?? null,
+  const { text: address, destination: streetAddress } = formatMerchantAddress(
+    merchant.address,
   );
-  const wazeUrl = buildWazeUrl(
-    merchant.coordinates?.latitude ?? null,
-    merchant.coordinates?.longitude ?? null,
+  const { latitude, longitude } = merchant.coordinates ?? {};
+  const coordinates =
+    typeof latitude === 'number' &&
+    typeof longitude === 'number' &&
+    Math.abs(latitude) <= 90 &&
+    Math.abs(longitude) <= 180
+      ? `${latitude},${longitude}`
+      : null;
+  const destination = coordinates ?? streetAddress;
+  const mapsUrl = destination
+    ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`
+    : null;
+  const wazeUrl = coordinates
+    ? `https://waze.com/ul?ll=${encodeURIComponent(coordinates)}&navigate=yes`
+    : null;
+  const logo = publicHttpUrl(merchant.logoUrl);
+  const banner = publicHttpUrl(merchant.bannerUrl);
+  const hero = [
+    banner,
+    ...(merchant.gallery ?? []).map((image) => publicHttpUrl(image.url)),
+  ].find(
+    (image): image is string => image !== null && !brokenImages.has(image),
   );
-  const hasLogo = merchant.logoUrl && !brokenImages.has(merchant.logoUrl);
-  const hasBanner = merchant.bannerUrl && !brokenImages.has(merchant.bannerUrl);
+  const website = publicHttpUrl(merchant.website);
+  const rewardRate = formatDailyRewardRate(merchant.dailyRewardRate);
+  const categories = merchant.categories?.length
+    ? merchant.categories
+    : merchant.category
+      ? [merchant.category]
+      : [];
+  const branchName =
+    merchant.branchName !== merchant.displayName ? merchant.branchName : '';
 
   return (
-    <>
-      <PageHeader
-        title={merchant.displayName}
-        actions={
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleBack}
-            aria-label={t('merchants.backToMerchants')}
-          >
-            <ArrowLeft size={18} />
-          </Button>
-        }
-      />
-
-      {/* Banner */}
-      {hasBanner && (
-        <div className="ip-merchant-detail__banner">
-          <img
-            src={merchant.bannerUrl!}
-            alt={`${merchant.displayName} banner`}
-            className="ip-merchant-detail__banner-img"
-            onError={() => handleImageError(merchant.bannerUrl!)}
-          />
-        </div>
-      )}
-
-      <div
-        className="ip-merchant-detail"
-        role="region"
-        aria-label={merchant.displayName}
+    <div
+      className="ip-merchant-detail"
+      role="region"
+      aria-label={merchant.displayName}
+    >
+      <Button
+        className="ip-merchant-detail__back"
+        variant="ghost"
+        onClick={handleBack}
       >
-        {/* Main info */}
-        <Card className="ip-merchant-detail__header">
-          <div className="ip-merchant-detail__header-content">
-            <div className="ip-merchant-detail__logo-wrapper">
-              {hasLogo ? (
-                <img
-                  src={merchant.logoUrl!}
-                  alt={`${merchant.displayName} logo`}
-                  className="ip-merchant-detail__logo"
-                  onError={() => handleImageError(merchant.logoUrl!)}
-                />
-              ) : (
-                <div
-                  className="ip-merchant-detail__logo-fallback"
-                  aria-hidden="true"
-                >
-                  <Store size={32} />
-                </div>
-              )}
-            </div>
-            <div className="ip-merchant-detail__title-section">
-              <h2 className="ip-merchant-detail__name">
-                {merchant.displayName}
-              </h2>
-              {merchant.branchName && (
-                <p className="ip-merchant-detail__branch">
-                  {merchant.branchName}
-                </p>
-              )}
-              <div className="ip-merchant-detail__badges">
-                {merchant.category && (
-                  <Badge tone="neutral">{merchant.category.name}</Badge>
-                )}
-                {openNowBadge()}
-                {merchant.isOnline && !merchant.isOffline && (
-                  <Badge tone="success">{t('merchants.statusOnline')}</Badge>
-                )}
-                {!merchant.isOnline && merchant.isOffline && (
-                  <Badge tone="neutral">{t('merchants.statusOffline')}</Badge>
-                )}
+        <ArrowLeft size={18} aria-hidden="true" />
+        {t('merchants.backToMerchants')}
+      </Button>
+      <Card className="ip-merchant-detail__header">
+        {hero && (
+          <div className="ip-merchant-detail__banner">
+            <img
+              src={hero}
+              alt={t('merchants.bannerAlt', { name: merchant.displayName })}
+              className="ip-merchant-detail__banner-img"
+              onError={() => handleImageError(hero)}
+            />
+          </div>
+        )}
+        <div className="ip-merchant-detail__header-content">
+          <div className="ip-merchant-detail__logo-wrapper">
+            {logo && !brokenImages.has(logo) ? (
+              <img
+                src={logo}
+                alt={t('merchants.logoAlt', { name: merchant.displayName })}
+                className="ip-merchant-detail__logo"
+                onError={() => handleImageError(logo)}
+              />
+            ) : (
+              <div
+                className="ip-merchant-detail__logo-fallback"
+                aria-hidden="true"
+              >
+                <Store size={32} />
               </div>
+            )}
+          </div>
+          <div className="ip-merchant-detail__title-section">
+            <h1 className="ip-merchant-detail__name">{merchant.displayName}</h1>
+            {branchName && (
+              <p className="ip-merchant-detail__branch">{branchName}</p>
+            )}
+            <div className="ip-merchant-detail__badges">
+              {categories.map((category) => (
+                <Badge key={category.id} tone="neutral">
+                  {category.name}
+                </Badge>
+              ))}
+              {openNowBadge()}
+              {merchant.isOnline && !merchant.isOffline && (
+                <Badge tone="success">{t('merchants.statusOnline')}</Badge>
+              )}
+              {!merchant.isOnline && merchant.isOffline && (
+                <Badge tone="neutral">{t('merchants.statusOffline')}</Badge>
+              )}
             </div>
           </div>
-        </Card>
-
-        {/* Contact info */}
-        <Card className="ip-merchant-detail__section">
-          <h3 className="ip-merchant-detail__section-title">
-            {t('merchants.address')}
-          </h3>
-          <div className="ip-merchant-detail__info-grid">
-            {/* Address */}
-            <div className="ip-merchant-detail__info-item">
-              <MapPin size={16} aria-hidden="true" />
-              <span>
-                {String(merchant.address ?? t('merchants.noAddress'))}
-              </span>
+        </div>
+        {rewardRate && (
+          <div className="ip-merchant-detail__reward">
+            <Tag size={20} aria-hidden="true" />
+            <div>
+              <strong>{rewardRate}</strong>{' '}
+              <span>{t('merchants.dailyReward')}</span>
+              <p>{t('merchants.rewardConditions')}</p>
             </div>
+          </div>
+        )}
+      </Card>
 
+      <Card className="ip-merchant-detail__section ip-merchant-detail__location">
+        <h2 className="ip-merchant-detail__section-title">
+          {t('merchants.address')}
+        </h2>
+        <div className="ip-merchant-detail__info-grid">
+          <div className="ip-merchant-detail__info-item">
+            <MapPin size={16} aria-hidden="true" />
+            <span>{address || t('merchants.noAddress')}</span>
+          </div>
+        </div>
+        {mapsUrl && (
+          <div className="ip-merchant-detail__direction-buttons">
+            <a
+              href={mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ip-button ip-button--primary ip-button--md ip-merchant-detail__directions"
+            >
+              <Navigation size={17} aria-hidden="true" />
+              {t('merchants.getDirections')}{' '}
+              <span>{t('merchants.googleMaps')}</span>
+            </a>
+            {wazeUrl && (
+              <a
+                href={wazeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ip-button ip-button--secondary ip-button--md"
+              >
+                {t('merchants.waze')}
+              </a>
+            )}
+          </div>
+        )}
+      </Card>
+
+      {(merchant.phone || website || merchant.email) && (
+        <Card className="ip-merchant-detail__section">
+          <h2 className="ip-merchant-detail__section-title">
+            {t('merchants.contact')}
+          </h2>
+          <div className="ip-merchant-detail__info-grid">
             {/* Phone */}
             {merchant.phone && (
               <div className="ip-merchant-detail__info-item">
@@ -306,11 +352,11 @@ export function MerchantDetailPage() {
             )}
 
             {/* Website */}
-            {merchant.website && isExternalUrlSafe(merchant.website) && (
+            {website && (
               <div className="ip-merchant-detail__info-item">
                 <Globe size={16} aria-hidden="true" />
                 <a
-                  href={merchant.website}
+                  href={website}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="ip-merchant-detail__link"
@@ -335,77 +381,49 @@ export function MerchantDetailPage() {
             )}
           </div>
         </Card>
+      )}
 
-        {/* Directions */}
-        {(mapsUrl || wazeUrl) && (
-          <Card className="ip-merchant-detail__section">
-            <h3 className="ip-merchant-detail__section-title">
-              {t('merchants.getDirections')}
-            </h3>
-            <div className="ip-merchant-detail__direction-buttons">
-              {mapsUrl && (
-                <a
-                  href={mapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="ip-button ip-button--secondary ip-button--md"
-                >
-                  {t('merchants.googleMaps')}
-                </a>
-              )}
-              {wazeUrl && (
-                <a
-                  href={wazeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="ip-button ip-button--secondary ip-button--md"
-                >
-                  {t('merchants.waze')}
-                </a>
-              )}
-            </div>
-          </Card>
-        )}
-
-        {/* Operating Hours */}
-        {Boolean(merchant.businessHours) && (
-          <Card className="ip-merchant-detail__section">
-            <h3 className="ip-merchant-detail__section-title">
-              <Clock size={16} aria-hidden="true" />
-              {t('merchants.operatingHours')}
-            </h3>
-            <MerchantBusinessHours hours={merchant.businessHours} />
-          </Card>
-        )}
-
-        {/* About Us */}
+      {/* Operating Hours */}
+      {Boolean(merchant.businessHours) && (
         <Card className="ip-merchant-detail__section">
-          <h3 className="ip-merchant-detail__section-title">
-            {t('merchants.aboutUs')}
-          </h3>
-          <p className="ip-merchant-detail__about-text">
-            {merchant.aboutUs || t('merchants.noAbout')}
-          </p>
+          <h2 className="ip-merchant-detail__section-title">
+            <Clock size={16} aria-hidden="true" />
+            {t('merchants.operatingHours')}
+          </h2>
+          <MerchantBusinessHours hours={merchant.businessHours} />
         </Card>
+      )}
 
-        {/* Gallery */}
-        {merchant.gallery && merchant.gallery.length > 0 && (
-          <Card className="ip-merchant-detail__section">
-            <h3 className="ip-merchant-detail__section-title">
-              {t('merchants.gallery')}
-            </h3>
-            <div className="ip-merchant-detail__gallery">
-              {merchant.gallery.map((item, idx) => (
+      {/* About Us */}
+      <Card className="ip-merchant-detail__section">
+        <h2 className="ip-merchant-detail__section-title">
+          {t('merchants.aboutUs')}
+        </h2>
+        <p className="ip-merchant-detail__about-text">
+          {merchant.aboutUs || t('merchants.noAbout')}
+        </p>
+      </Card>
+
+      {/* Gallery */}
+      {merchant.gallery && merchant.gallery.length > 0 && (
+        <Card className="ip-merchant-detail__section">
+          <h2 className="ip-merchant-detail__section-title">
+            {t('merchants.gallery')}
+          </h2>
+          <div className="ip-merchant-detail__gallery">
+            {merchant.gallery.map((item, idx) => {
+              const image = publicHttpUrl(item.url);
+              return (
                 <div
                   key={`${item.url}-${idx}`}
                   className="ip-merchant-detail__gallery-item"
                 >
-                  {!brokenImages.has(item.url) ? (
+                  {image && !brokenImages.has(image) ? (
                     <img
-                      src={item.url}
+                      src={image}
                       alt={`${merchant.displayName} photo ${idx + 1}`}
                       className="ip-merchant-detail__gallery-img"
-                      onError={() => handleImageError(item.url)}
+                      onError={() => handleImageError(image)}
                       loading="lazy"
                     />
                   ) : (
@@ -417,33 +435,30 @@ export function MerchantDetailPage() {
                     </div>
                   )}
                 </div>
-              ))}
-            </div>
-          </Card>
-        )}
+              );
+            })}
+          </div>
+        </Card>
+      )}
 
-        {/* Packages / service info (display only) */}
-        {merchant.packages && merchant.packages.length > 0 && (
-          <Card className="ip-merchant-detail__section">
-            <h3 className="ip-merchant-detail__section-title">
-              {t('merchants.promotion')}
-            </h3>
-            <div className="ip-merchant-detail__packages">
-              {merchant.packages.map((pkg) => (
-                <div key={pkg.code} className="ip-merchant-detail__package">
-                  <span className="ip-merchant-detail__package-name">
-                    {pkg.name}
-                  </span>
-                  <Badge tone={pkg.isDefault ? 'success' : 'neutral'}>
-                    {pkg.rate}
-                  </Badge>
-                </div>
-              ))}
-            </div>
-          </Card>
-        )}
-      </div>
-    </>
+      {/* Packages / service info (display only) */}
+      {merchant.packages && merchant.packages.length > 0 && (
+        <Card className="ip-merchant-detail__section">
+          <h2 className="ip-merchant-detail__section-title">
+            {t('merchants.packages')}
+          </h2>
+          <div className="ip-merchant-detail__packages">
+            {merchant.packages.map((pkg) => (
+              <div key={pkg.code} className="ip-merchant-detail__package">
+                <span className="ip-merchant-detail__package-name">
+                  {pkg.name}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+    </div>
   );
 }
 
