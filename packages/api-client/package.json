@@ -11,6 +11,9 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },
+  "dependencies": {
+    "@ipoint/types": "workspace:*"
+  },
   "devDependencies": {
     "vitest": "4.0.14"
   }

@@ -78,7 +78,10 @@ describe.skipIf(!databaseUrl)('Merchant API integration', () => {
 
   beforeAll(async () => {
     vi.stubEnv('DATABASE_URL', databaseUrl ?? '');
-    vi.stubEnv('REDIS_URL', 'redis://localhost:6379');
+    vi.stubEnv(
+      'REDIS_URL',
+      process.env['REDIS_URL'] ?? 'redis://localhost:6379',
+    );
     vi.stubEnv(
       'AUTH_OTP_PEPPER',
       'merchant-integration-otp-pepper-32-characters',
@@ -477,7 +480,16 @@ describe.skipIf(!databaseUrl)('Merchant API integration', () => {
       .set('authorization', `Bearer ${merchantToken}`)
       .set('x-market-id', marketId)
       .set('idempotency-key', randomUUID())
-      .send({ application_data: { registration_number: 'TEST-001' } })
+      .send({
+        application_data: {
+          registration_number: 'TEST-001',
+          industry_classification: {
+            primary: 'food-drink',
+            subcategory: 'coffee',
+            secondary: [],
+          },
+        },
+      })
       .expect(201);
     const review = await supertest(server)
       .post(

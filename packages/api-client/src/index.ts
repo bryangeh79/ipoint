@@ -22,6 +22,11 @@
 /*  Types                                                             */
 /* ------------------------------------------------------------------ */
 
+import type {
+  MerchantApplicationActivity,
+  MerchantBusinessMode,
+} from '@ipoint/types';
+
 export interface AuthTokens {
   accessToken: string;
   refreshToken?: string;
@@ -1692,10 +1697,12 @@ export interface AdminMerchantBranchDetailDto {
     application_id: string;
     status: string;
     operational_status: string;
+    default_business_mode?: MerchantBusinessMode;
     submissions: Array<{
       id: string;
       version: number;
       submitted_at: string;
+      activity?: MerchantApplicationActivity;
     }>;
     reviews: Array<{
       id: string;

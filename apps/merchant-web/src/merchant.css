@@ -77,6 +77,29 @@
   align-items: start;
 }
 
+.merchant-application-card .merchant-panel,
+.merchant-application-activity {
+  display: grid;
+  gap: var(--ip-space-3);
+}
+
+.merchant-application-card .merchant-panel {
+  min-width: 0;
+  justify-items: stretch;
+}
+
+.merchant-application-activity {
+  overflow-wrap: anywhere;
+}
+
+.merchant-application-activity dt {
+  font-weight: 600;
+}
+
+.merchant-application-activity dd {
+  margin: 0;
+}
+
 .merchant-section-heading {
   display: flex;
   align-items: center;

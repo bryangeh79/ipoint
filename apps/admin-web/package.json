@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@ipoint/api-client": "workspace:*",
+    "@ipoint/types": "workspace:*",
     "@ipoint/ui": "workspace:*",
     "@ipoint/design-tokens": "workspace:*",
     "react": "19.2.1",

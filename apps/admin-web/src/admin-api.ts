@@ -26,12 +26,10 @@ export const adminApi = new AdminApiClient(operationsApi);
 
 /**
  * P7-S5B selected-market Admin Merchant Operations client.
- * Self-contained addition; the market is validated server-side against the
- * Current Admin Market on every request.
+ * Uses the signed-in admin session. The market is validated server-side
+ * against the Current Admin Market on every request.
  */
-export const adminMerchantApi = new AdminMerchantApiClient(
-  new ApiClient(apiBaseUrl),
-);
+export const adminMerchantApi = new AdminMerchantApiClient(operationsApi);
 
 /**
  * P7-S5C selected-market Admin KYC review + privacy client.

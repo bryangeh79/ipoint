@@ -14,6 +14,7 @@ import {
   Table,
   Textarea,
 } from '@ipoint/ui';
+import { merchantActivityFields } from '@ipoint/types';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { adminMerchantApi } from './admin-api.js';
@@ -263,6 +264,7 @@ function ProfileCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
 
 function ApplicationCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
   const application = detail.application;
+  const fields = merchantActivityFields(application.submissions[0]?.activity);
   return (
     <Card className="admin-merchant-section">
       <h2>Application</h2>
@@ -270,6 +272,19 @@ function ApplicationCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
         Status {merchantApplicationStatusLabel(application.status)}. Review
         history is immutable owner evidence.
       </p>
+      {fields.length > 0 ? (
+        <dl
+          className="admin-merchant-definition"
+          aria-label="Submitted business activity"
+        >
+          {fields.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
       {application.reviews.length === 0 ? (
         <p className="admin-merchant-empty-inline">
           No review has been recorded for this application.

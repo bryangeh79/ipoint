@@ -55,6 +55,7 @@ export interface WalletBalance {
 }
 
 export * from './agent-activation.js';
+export * from './merchant-industry.js';
 export * from './referral.js';
 export * from './redemption.js';
 export * from './redemption.js';

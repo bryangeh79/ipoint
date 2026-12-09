@@ -1,5 +1,10 @@
 import { createIdempotencyKey, describeApiError } from '@ipoint/api-client';
 import {
+  merchantActivityFields,
+  type MerchantApplicationActivity,
+  type MerchantBusinessMode,
+} from '@ipoint/types';
+import {
   ArrowLeft,
   ChevronRight,
   CircleCheck,
@@ -40,6 +45,7 @@ import {
 
 import { api, merchantTransactionApi } from './api/client';
 import { money, trimAmount } from './amount';
+import { MerchantIndustryFields } from './merchant-industry-fields';
 import { useMerchantMobile } from './mobile';
 import { TransactionsPage } from './transactions-page';
 
@@ -971,10 +977,16 @@ function ProfilePage({ context }: { context: MerchantContext }) {
   );
 }
 
+type ApplicationView = JsonRecord & {
+  status: string;
+  default_business_mode?: MerchantBusinessMode;
+  submissions: Array<{ activity?: MerchantApplicationActivity }>;
+};
+
 function VerificationPage({ context }: { context: MerchantContext }) {
   const resource = useLiveResource(
     async () => ({
-      application: await api.request<JsonRecord>(
+      application: await api.request<ApplicationView>(
         `/merchant/branches/${context.branchId}/application`,
         { marketId: context.marketId },
       ),
@@ -1009,47 +1021,62 @@ function VerificationPage({ context }: { context: MerchantContext }) {
           {error ? <ErrorAlert error={error} /> : null}
           {notice ? <Alert tone="success">{notice}</Alert> : null}
           <div className="merchant-two-column">
-            <Card>
+            <Card className="merchant-application-card">
               <SectionHeading
                 title={`Application · ${nestedStatus(data.application)}`}
               />
-              <JsonDetails value={data.application} />
-              <LiveForm
-                submitLabel="Submit application"
-                onSubmit={(form) =>
-                  submit(async () => {
-                    await api.request(
-                      `/merchant/branches/${context.branchId}/application/submit`,
-                      {
-                        method: 'POST',
-                        marketId: context.marketId,
-                        idempotencyKey: createIdempotencyKey(),
-                        body: {
-                          application_data: {
-                            registration_number: text(
-                              form,
-                              'registrationNumber',
-                            ),
-                            business_activity: text(form, 'businessActivity'),
+              <ApplicationActivity application={data.application} />
+              {['DRAFT', 'RESUBMISSION_REQUIRED'].includes(
+                data.application.status,
+              ) ? (
+                <LiveForm
+                  submitLabel="Submit application"
+                  onSubmit={(form) =>
+                    submit(async () => {
+                      await api.request(
+                        `/merchant/branches/${context.branchId}/application/submit`,
+                        {
+                          method: 'POST',
+                          marketId: context.marketId,
+                          idempotencyKey: createIdempotencyKey(),
+                          body: {
+                            application_data: {
+                              registration_number: text(
+                                form,
+                                'registrationNumber',
+                              ),
+                              industry_classification: {
+                                primary: text(form, 'primaryIndustry'),
+                                subcategory:
+                                  text(form, 'industrySubcategory') ||
+                                  undefined,
+                                secondary: form
+                                  .getAll('secondaryIndustry')
+                                  .filter(Boolean),
+                                other_activity:
+                                  text(form, 'otherActivity') || undefined,
+                              },
+                              business_mode:
+                                text(form, 'businessMode') || undefined,
+                            },
                           },
                         },
-                      },
-                    );
-                    setNotice('Application submitted.');
-                  })
-                }
-              >
-                <Field
-                  name="registrationNumber"
-                  label="Registration number"
-                  required
-                />
-                <Field
-                  name="businessActivity"
-                  label="Business activity"
-                  required
-                />
-              </LiveForm>
+                      );
+                      setNotice('Application submitted.');
+                    })
+                  }
+                >
+                  <Field
+                    name="registrationNumber"
+                    label="Registration number"
+                    required
+                  />
+                  <MerchantIndustryFields
+                    activity={data.application.submissions[0]?.activity}
+                    defaultMode={data.application.default_business_mode}
+                  />
+                </LiveForm>
+              ) : null}
             </Card>
             <Card>
               <SectionHeading title={`KYC · ${nestedStatus(data.kyc)}`} />
@@ -1649,6 +1676,44 @@ function LiveCard({ title, value }: { title: string; value: string }) {
     </Card>
   );
 }
+function ApplicationActivity({
+  application,
+}: {
+  application: ApplicationView;
+}) {
+  const {
+    submissions,
+    default_business_mode: _defaultMode,
+    ...details
+  } = application;
+  const fields = merchantActivityFields(submissions[0]?.activity);
+  return (
+    <>
+      {fields.length > 0 ? (
+        <dl
+          className="merchant-application-activity"
+          aria-label="Submitted business activity"
+        >
+          {fields.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      <JsonDetails
+        value={{
+          ...details,
+          submissions: submissions.map(
+            ({ activity: _activity, ...submission }) => submission,
+          ),
+        }}
+      />
+    </>
+  );
+}
+
 function JsonDetails({ value }: { value: unknown }) {
   return (
     <pre className="merchant-live-json">{JSON.stringify(value, null, 2)}</pre>

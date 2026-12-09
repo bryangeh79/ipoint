@@ -9,6 +9,11 @@
  * (the Phase 1 owner exposes no admin package-history read surface).
  */
 
+import type {
+  MerchantApplicationActivity,
+  MerchantBusinessMode,
+} from '@ipoint/types';
+
 /** Owner `MerchantService.getProfile` output (passthrough). */
 export interface AdminMerchantProfileDto {
   branch_id: string;
@@ -37,10 +42,12 @@ export interface AdminMerchantApplicationDetailDto {
   application_id: string;
   status: string;
   operational_status: string;
+  default_business_mode?: MerchantBusinessMode;
   submissions: Array<{
     id: string;
     version: number;
     submitted_at: Date | string;
+    activity?: MerchantApplicationActivity;
   }>;
   reviews: Array<{
     id: string;

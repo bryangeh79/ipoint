@@ -21,6 +21,7 @@ import {
   memberMarketPreferences,
   merchantAccountAccess,
   merchantApplications,
+  merchantApplicationSubmissions,
   merchantBranches,
   merchantGroups,
   mcpAccounts,
@@ -887,6 +888,235 @@ async function adminLogin(page: Page) {
     page.getByRole('link', { name: 'Dashboard', exact: true }),
   ).toBeVisible();
 }
+
+test('merchant industry application persists from phone registration to authorized review', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const run = randomUUID().slice(0, 8);
+  const email = `uat-industry-${run}@example.com`;
+  const name = `UAT Industry Application ${run}`;
+  const registration = 'UAT-INDUSTRY-001';
+  const openApplication = async () => {
+    await page.getByRole('link', { name: 'More', exact: true }).click();
+    await page.getByRole('button', { name: 'KYC Verification' }).click();
+  };
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(merchantWeb);
+  await page.getByRole('button', { name: 'Register', exact: true }).click();
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(merchantPassword);
+  await page.getByLabel('Business display name').fill(name);
+  await page.getByLabel('Market ID').fill(primaryMarketId);
+  await page.getByRole('button', { name: 'Issue email OTP' }).click();
+  await page.getByRole('button', { name: 'Verify OTP and register' }).click();
+  await openApplication();
+
+  const form = page.locator('form').filter({
+    has: page.getByRole('button', {
+      name: 'Submit application',
+      exact: true,
+    }),
+  });
+  const primary = form.getByLabel('Primary industry');
+  const subcategory = form.getByLabel('Industry subcategory');
+  const secondary1 = form.getByLabel(/Secondary industry 1/);
+  const secondary2 = form.getByLabel(/Secondary industry 2/);
+  const mode = form.getByLabel(/Business mode/);
+  await expect(primary.locator('option')).toHaveCount(26);
+  await expect(primary.locator('option').nth(1)).toHaveAttribute(
+    'value',
+    'food-drink',
+  );
+  await expect(primary.locator('option').nth(25)).toHaveAttribute(
+    'value',
+    'other',
+  );
+  await expect(primary).toHaveJSProperty('required', true);
+  await primary.selectOption('food-drink');
+  await subcategory.selectOption('coffee');
+  await mode.selectOption('both');
+  await secondary1.selectOption('pets');
+  await expect(
+    secondary2.locator('option[value="pets"], option[value="food-drink"]'),
+  ).toHaveCount(0);
+  await primary.selectOption('grocery-fresh');
+  await expect(subcategory).toHaveValue('');
+  await expect(subcategory.locator('option[value="coffee"]')).toHaveCount(0);
+  await expect(subcategory.locator('option[value="grocery"]')).toHaveCount(1);
+  await expect(mode).toHaveValue('both');
+  await primary.selectOption('other');
+  await expect(subcategory).toHaveCount(0);
+  const other = form.getByLabel('Other business activity');
+  await form.getByLabel('Registration number').fill(registration);
+  await other.fill('   ');
+  await form.getByRole('button', { name: 'Submit application' }).click();
+  expect(
+    await other.evaluate((input: HTMLInputElement) => input.validity.valid),
+  ).toBe(false);
+  await primary.selectOption('food-drink');
+  await subcategory.selectOption('coffee');
+  await secondary2.selectOption('other');
+  await other.fill('Synthetic equipment lending');
+  await expect(form.locator('select[name="secondaryIndustry"]')).toHaveCount(2);
+  await expect(form.locator('select[name="businessMode"] option')).toHaveCount(
+    4,
+  );
+  await expect(
+    form.evaluate((element) => element.scrollWidth <= element.clientWidth),
+  ).resolves.toBe(true);
+  await form.evaluate((element) => {
+    window.scrollBy(0, element.getBoundingClientRect().top - 74);
+  });
+  await page.screenshot({
+    path: test.info().outputPath('merchant-industry-phone.png'),
+  });
+
+  const [branch] = await database.db
+    .select({ id: merchantBranches.id })
+    .from(merchantBranches)
+    .where(eq(merchantBranches.name, name));
+  expect(branch?.id).toBeTruthy();
+  const applicationPath = `${apiBase}/merchant/branches/${branch.id}/application`;
+  const tokenFor = async (accountEmail: string, password: string) => {
+    const response = await request.post(`${apiBase}/auth/login`, {
+      data: { email: accountEmail, password },
+    });
+    expect(response.status()).toBe(200);
+    return (await response.json()).accessToken as string;
+  };
+  const token = await tokenFor(email, merchantPassword);
+  const headers = {
+    authorization: `Bearer ${token}`,
+    'x-market-id': primaryMarketId,
+  };
+  for (const classification of [
+    undefined,
+    { primary: 'other', secondary: [], other_activity: '  ' },
+    { primary: 'food-drink', subcategory: 'grocery', secondary: [] },
+    { primary: 'food-drink', subcategory: 'coffee', secondary: ['food-drink'] },
+    {
+      primary: 'food-drink',
+      subcategory: 'coffee',
+      secondary: ['pets', 'pets'],
+    },
+    {
+      primary: 'food-drink',
+      subcategory: 'coffee',
+      secondary: ['pets', 'education-training', 'finance-insurance'],
+    },
+  ]) {
+    const response = await request.post(`${applicationPath}/submit`, {
+      headers: { ...headers, 'idempotency-key': randomUUID() },
+      data: {
+        application_data: {
+          registration_number: registration,
+          industry_classification: classification,
+        },
+      },
+    });
+    expect(response.status()).toBe(400);
+  }
+  const wrongOwnerToken = await tokenFor(merchantEmail, merchantPassword);
+  expect(
+    (
+      await request.get(applicationPath, {
+        headers: { ...headers, authorization: `Bearer ${wrongOwnerToken}` },
+      })
+    ).status(),
+  ).toBe(403);
+  expect(
+    (
+      await request.get(applicationPath, {
+        headers: { ...headers, 'x-market-id': randomUUID() },
+      })
+    ).status(),
+  ).toBe(403);
+
+  await form.getByRole('button', { name: 'Submit application' }).click();
+  const submitted = page.locator('[aria-label="Submitted business activity"]');
+  await expect(submitted).toContainText('Synthetic equipment lending');
+  await expect(form).toHaveCount(0);
+  await page.reload();
+  await page.getByLabel('Login email').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(merchantPassword);
+  await expect(page.getByLabel('Branch ID')).toHaveValue(branch.id);
+  await page.getByRole('button', { name: 'Login', exact: true }).click();
+  await openApplication();
+  await expect(submitted).toContainText('Pet Supplies and Services, Other');
+  await expect(submitted).toContainText('Physical and online');
+  const [application] = await database.db
+    .select({ id: merchantApplications.id })
+    .from(merchantApplications)
+    .where(eq(merchantApplications.merchantBranchId, branch.id));
+  const snapshots = await database.db
+    .select({ data: merchantApplicationSubmissions.submittedData })
+    .from(merchantApplicationSubmissions)
+    .where(
+      eq(merchantApplicationSubmissions.merchantApplicationId, application.id),
+    );
+  expect(snapshots).toMatchObject([
+    {
+      data: {
+        application_data: {
+          registration_number: registration,
+          industry_classification: {
+            primary: 'food-drink',
+            subcategory: 'coffee',
+            secondary: ['pets', 'other'],
+            other_activity: 'Synthetic equipment lending',
+          },
+          business_mode: 'both',
+        },
+      },
+    },
+  ]);
+  const [legacy] = await database.db
+    .insert(merchantApplications)
+    .values({ merchantBranchId, status: 'SUBMITTED' })
+    .onConflictDoUpdate({
+      target: merchantApplications.merchantBranchId,
+      set: { status: 'SUBMITTED' },
+    })
+    .returning({ id: merchantApplications.id });
+  await database.db.insert(merchantApplicationSubmissions).values({
+    merchantApplicationId: legacy.id,
+    submissionVersion: 1,
+    submittedData: {
+      application_data: { business_activity: 'Legacy synthetic coffee stall' },
+    },
+  });
+  const legacyResponse = await request.get(
+    `${apiBase}/merchant/branches/${merchantBranchId}/application`,
+    {
+      headers: { ...headers, authorization: `Bearer ${wrongOwnerToken}` },
+    },
+  );
+  expect(legacyResponse.status()).toBe(200);
+  expect((await legacyResponse.json()).submissions[0].activity).toEqual({
+    business_activity: 'Legacy synthetic coffee stall',
+  });
+
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await adminLogin(page);
+  await page.getByRole('link', { name: 'Merchants', exact: true }).click();
+  await page.getByRole('tab', { name: 'Applications' }).click();
+  await page.getByRole('link', { name, exact: true }).click();
+  await expect(submitted).toContainText('Food and Beverage');
+  await expect(submitted).toContainText('Synthetic equipment lending');
+  await page
+    .getByRole('link', { name: 'Merchants', exact: true })
+    .first()
+    .click();
+  await page.getByRole('tab', { name: 'Applications' }).click();
+  await page
+    .getByRole('link', { name: 'UAT Browser Coffee', exact: true })
+    .and(page.locator(`a[href$="/merchants/${merchantBranchId}"]`))
+    .click();
+  await expect(submitted).toContainText('Legacy synthetic coffee stall');
+  await expect(submitted).not.toContainText('Primary industry');
+});
 
 test('BW-A: admin login (MFA) + shell + all P8 admin surfaces (U-16/17/18/19/20)', async ({
   page,

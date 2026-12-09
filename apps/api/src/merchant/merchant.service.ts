@@ -31,12 +31,13 @@ import type { RequestActor } from '../auth/auth.types.js';
 import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from '../platform-access/audit.service.js';
 import { MarketService } from '../platform-access/market.service.js';
-import type {
-  MerchantApplicationQueueDto,
-  MerchantListDto,
-  MerchantStatusActionDto,
-  ReviewMerchantApplicationDto,
-  SubmitMerchantApplicationDto,
+import {
+  readMerchantApplicationActivity,
+  type MerchantApplicationQueueDto,
+  type MerchantListDto,
+  type MerchantStatusActionDto,
+  type ReviewMerchantApplicationDto,
+  type SubmitMerchantApplicationDto,
 } from './dto/application.dto.js';
 import type {
   AddGalleryEntryDto,
@@ -796,6 +797,8 @@ export class MerchantService {
       .select({
         application: merchantApplications,
         branchStatus: merchantBranches.status,
+        isOnline: merchantBranches.isOnline,
+        isOffline: merchantBranches.isOffline,
       })
       .from(merchantApplications)
       .innerJoin(
@@ -812,6 +815,7 @@ export class MerchantService {
           id: merchantApplicationSubmissions.id,
           version: merchantApplicationSubmissions.submissionVersion,
           submitted_at: merchantApplicationSubmissions.submittedAt,
+          snapshot: merchantApplicationSubmissions.submittedData,
         })
         .from(merchantApplicationSubmissions)
         .where(
@@ -841,7 +845,17 @@ export class MerchantService {
       application_id: current.application.id,
       status: current.application.status,
       operational_status: current.branchStatus,
-      submissions,
+      default_business_mode: current.isOnline
+        ? current.isOffline
+          ? ('both' as const)
+          : ('online' as const)
+        : current.isOffline
+          ? ('in_store' as const)
+          : undefined,
+      submissions: submissions.map(({ snapshot, ...submission }) => ({
+        ...submission,
+        activity: readMerchantApplicationActivity(snapshot),
+      })),
       reviews,
     };
   }
