@@ -1,4 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
 import jsQR from 'jsqr';
 import {
   expect,
@@ -16,6 +20,7 @@ import {
   members,
   memberMarketPreferences,
   merchantAccountAccess,
+  merchantApplications,
   merchantBranches,
   merchantGroups,
   mcpAccounts,
@@ -72,6 +77,9 @@ const databaseUrl =
   process.env.E2E_DATABASE_URL ??
   'postgresql://ipoint:ipoint-local-only@127.0.0.1:55432/ipoint_p8s8_browser';
 const database = createDatabase(databaseUrl);
+const multiCash =
+  /^\/ipoint_p8s8_multicash_[a-z0-9_]+$/.test(new URL(databaseUrl).pathname) &&
+  ['127.0.0.1', 'localhost'].includes(new URL(databaseUrl).hostname);
 
 let primaryMarketId = '';
 let admin: {
@@ -87,6 +95,7 @@ let memberPublicId = '';
 let merchantBranchId = '';
 let merchantPublicId = '';
 let merchantEmail = '';
+let merchantMcpAccountId = '';
 const merchantPassword = 'Merchant-UAT-Password-123!';
 let redemptionItemId = '';
 let pickupLocationId = '';
@@ -236,8 +245,6 @@ async function seedMember(api: APIRequestContext) {
     memberId: string;
     publicMemberId: string;
   };
-  memberEmail = email;
-  memberPublicId = completeBody.publicMemberId;
   // Redemption requires KYC Level 2 (frozen contract L-19) — fixture.
   await database.pool.query(
     `UPDATE members SET kyc_level = 'LEVEL_2' WHERE id = $1`,
@@ -251,6 +258,7 @@ async function seedMember(api: APIRequestContext) {
     isCurrent: true,
     sortOrder: 0,
   });
+  return { email, ...completeBody };
 }
 
 async function seedMerchant() {
@@ -303,13 +311,18 @@ async function seedMerchant() {
   await database.db.insert(merchantProfiles).values({
     merchantBranchId,
   });
+  if (multiCash)
+    await database.db.insert(merchantApplications).values({
+      merchantBranchId,
+      status: 'APPROVED',
+    });
   const mcpRows = await database.db
     .insert(mcpAccounts)
     .values({
       merchantBranchId,
       marketId: primaryMarketId,
-      totalBalance: '5000',
-      availableBalance: '5000',
+      totalBalance: multiCash ? '0' : '5000',
+      availableBalance: multiCash ? '0' : '5000',
       status: 'ACTIVE',
     })
     .returning({ id: mcpAccounts.id });
@@ -347,7 +360,22 @@ async function seedMerchant() {
     marketId: primaryMarketId,
     createdBy: admin.adminUserId,
   });
-  void mcpRows;
+  merchantMcpAccountId = mcpRows[0]!.id;
+  if (multiCash) {
+    await database.pool.query(
+      `SELECT entry_id FROM append_mcp_ledger_entry(
+        $1::uuid, 'MANUAL_CREDIT'::mcp_entry_type, 'CREDIT'::mcp_direction,
+        5000, 5000, 5000, 'QA_FIXTURE', $2::text, $3, $4,
+        'SYSTEM', NULL, 'SYNTHETIC_OPENING_BALANCE', now(), NULL, '{}'::jsonb
+      )`,
+      [
+        merchantMcpAccountId,
+        merchantBranchId,
+        `multicash-opening:${merchantBranchId}`,
+        createHash('sha256').update(merchantBranchId).digest('hex'),
+      ],
+    );
+  }
 }
 
 async function seedRedemption() {
@@ -453,7 +481,9 @@ test.beforeAll(async ({ request }) => {
   admin = await createAdminAccount('UAT Browser Admin');
   await grantSuperAdmin(admin, primaryMarketId);
   mfaSecret = await enrollMfa(request, admin);
-  await seedMember(request);
+  const primary = await seedMember(request);
+  memberEmail = primary.email;
+  memberPublicId = primary.publicMemberId;
   await seedMerchant();
   await seedRedemption();
   // Member wallet fixture for the wallet read surface.
@@ -1275,3 +1305,592 @@ test('DELIVERY merchant requests full corrections and revisits their status', as
     );
   }
 });
+
+const multiCashTest = multiCash ? test : test.skip;
+multiCashTest(
+  'MULTICASH synthetic members, phone sales and MCP reconciliation',
+  async ({ browser, page, request }, info) => {
+    test.setTimeout(180000);
+
+    const members = await Promise.all([
+      seedMember(request),
+      seedMember(request),
+      seedMember(request),
+    ]);
+    const memberPages: Page[] = [];
+    const cases = [
+      { code: 'MC-01', member: 0, cents: 1995n },
+      { code: 'MC-02', member: 1, cents: 3746n },
+      { code: 'MC-03', member: 2, cents: 504n },
+      { code: 'MC-04', member: 0, cents: 12345n },
+    ];
+    const evidence: Record<string, unknown> = { rows: [] as object[] };
+    const rows = evidence.rows as object[];
+    const numbers: string[] = [];
+    const memberPending = [0n, 0n, 0n];
+    let balance = 500000n;
+
+    const fixed = (units: bigint, scale: number) => {
+      const digits = units.toString().padStart(scale + 1, '0');
+      return digits.slice(0, -scale) + '.' + digits.slice(-scale);
+    };
+    const trim = (numeric: string) =>
+      numeric.replace(/(\.\d*?[1-9])0+$/u, '$1').replace(/\.0+$/u, '');
+    const units = (value: string | null, scale: number) => {
+      if (value === null || !/^\d+(\.\d+)?$/.test(value))
+        throw new Error('Expected an unsigned decimal.');
+      const [whole, fraction = ''] = value.split('.');
+      const fractional = fraction.padEnd(scale, '0');
+      if (/[1-9]/.test(fractional.slice(scale)))
+        throw new Error('Unexpected fractional precision.');
+      return BigInt(whole + fractional.slice(0, scale));
+    };
+    const click = (name: string, surface = page) =>
+      surface.getByRole('button', { name, exact: true }).first().click();
+    const tab = (name: string, surface = page) =>
+      surface.getByRole('link', { name, exact: true }).first().click();
+    const mcpBalance = async () => {
+      const result = await database.pool.query<{
+        available: string;
+        total: string;
+      }>(
+        'SELECT available_balance::text AS available, total_balance::text AS total FROM mcp_accounts WHERE id = $1',
+        [merchantMcpAccountId],
+      );
+      return result.rows[0]!;
+    };
+    const saleCount = async () => {
+      const result = await database.pool.query<{ count: string }>(
+        'SELECT count(*)::text FROM transactions WHERE merchant_branch_id = $1',
+        [merchantBranchId],
+      );
+      return result.rows[0]!.count;
+    };
+    const readWallet = async (index: number, reversed = 0n) => {
+      const memberPage = memberPages[index]!;
+      await tab('Wallet', memberPage);
+      const card = memberPage.getByTestId('wallet-balance-card');
+      const pending = card
+        .locator('dt')
+        .filter({ hasText: /^Pending$/ })
+        .locator('+ dd');
+      const reversedValue = card
+        .locator('dt')
+        .filter({ hasText: /^Reversed$/ })
+        .locator('+ dd');
+      await expect
+        .soft(pending)
+        .toHaveText(trim(fixed(memberPending[index]!, 10)));
+      await expect.soft(reversedValue).toHaveText(trim(fixed(reversed, 10)));
+      await expect
+        .soft(card.locator('.ip-member-wallet-card__balance strong'))
+        .toHaveText('0 iPoint');
+      const result = await database.pool.query<{
+        pending: string;
+        available: string;
+        reversed: string;
+      }>(
+        `SELECT pending_balance::text AS pending, available_balance::text AS available, reversed_balance::text AS reversed
+         FROM member_wallet_accounts WHERE member_id = $1 AND market_id = $2`,
+        [members[index]!.memberId, primaryMarketId],
+      );
+      const actual = result.rows[0]!;
+      expect.soft(units(actual.pending, 10)).toBe(memberPending[index]!);
+      expect.soft(units(actual.available, 10)).toBe(0n);
+      expect.soft(units(actual.reversed, 10)).toBe(reversed);
+      return actual;
+    };
+    async function memberQr(index: number) {
+      const memberPage = memberPages[index]!;
+      await memberPage
+        .getByRole('button', { name: /^(Generate a new code|Refresh)$/ })
+        .click();
+      const svg = memberPage.locator('.ip-qr-page svg[role="img"]');
+      await expect(svg).toBeVisible();
+      const pixels = await svg.evaluate(async (node) => {
+        const image = new Image();
+        image.src =
+          'data:image/svg+xml;charset=utf-8,' +
+          encodeURIComponent(new XMLSerializer().serializeToString(node));
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 480;
+        const ctx = canvas.getContext('2d')!;
+        ctx.drawImage(image, 0, 0, 480, 480);
+        return Array.from(ctx.getImageData(0, 0, 480, 480).data);
+      });
+      const code = jsQR(Uint8ClampedArray.from(pixels), 480, 480);
+      if (!code) throw new Error('Synthetic member QR did not decode.');
+      return code.data;
+    }
+    async function openAmount(amount: string, token: string, note: string) {
+      for (const key of amount) await click(key);
+      await expect(
+        page.getByLabel('Enter Amount', { exact: true }),
+      ).toHaveValue(amount);
+      await click('Scan Member QR');
+      await page.getByLabel('Member QR token').fill(token);
+      if (note) {
+        await page.getByText('Add note', { exact: true }).click();
+        await page.getByLabel('Note (optional)').fill(note);
+      }
+    }
+
+    try {
+      for (const member of members) {
+        const context = await browser.newContext({
+          viewport: { width: 390, height: 844 },
+        });
+        const memberPage = await context.newPage();
+        memberPages.push(memberPage);
+        await memberPage.goto(memberWeb + '/login');
+        await memberPage
+          .getByLabel('Email', { exact: true })
+          .fill(member.email);
+        await memberPage
+          .getByLabel('Password', { exact: true })
+          .fill(memberPassword);
+        await memberPage.locator('button[type="submit"]').click();
+        await click('Show my QR', memberPage);
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(merchantWeb + '/');
+      await page.getByLabel('Login email', { exact: true }).fill(merchantEmail);
+      await page.getByLabel('Password', { exact: true }).fill(merchantPassword);
+      await page
+        .getByLabel('Branch ID', { exact: true })
+        .fill(merchantBranchId);
+      await page.getByLabel('Market ID', { exact: true }).fill(primaryMarketId);
+      await click('Login');
+      await expect(
+        page.getByText('MCP Balance', { exact: true }),
+      ).toBeVisible();
+      await tab('Transaction');
+
+      for (const [idx, order] of cases.entries()) {
+        const token = await memberQr(order.member);
+        const amount = fixed(order.cents, 2);
+        // Fixture: 10% MCP fee rounded half-up to online MYR cents, 0.05%
+        // first reward in 10-place iPoint units. All assertions use integers.
+        const fee = (order.cents + 5n) / 10n;
+        const points = order.cents * 50000n;
+        const expectedBalance = balance - fee;
+        await click('New transaction');
+        await openAmount(amount, token, idx === 0 ? '' : order.code);
+        if (idx === 0) {
+          await click('Back to amount');
+          await expect(page.getByLabel('Enter Amount')).toHaveValue(amount);
+          await click('Scan Member QR');
+          await page.getByLabel('Member QR token').fill(token);
+          await click('Preview transaction');
+          await expect(
+            page.getByTestId('transaction-preview-quote'),
+          ).toBeVisible();
+          await click('Start over');
+          expect(await saleCount()).toBe('0');
+          expect(units((await mcpBalance()).available, 2)).toBe(balance);
+          evidence.cancelled =
+            'PASS: back retained amount, discarded quote created no sale or debit';
+          await openAmount(amount, token, order.code);
+        }
+        if (idx === 2) {
+          await page.context().setOffline(true);
+          try {
+            await click('Preview transaction');
+            await expect(page.getByRole('alert')).toBeVisible();
+            expect(await saleCount()).toBe(String(idx));
+          } finally {
+            await page.context().setOffline(false);
+          }
+          evidence.offlinePreview =
+            'PASS: visible error, no sale, same screen retried online';
+        }
+        const quoted = page.waitForResponse(
+          (response) =>
+            response.url() === apiBase + '/merchant/transactions/preview' &&
+            response.request().method() === 'POST',
+        );
+        await click('Preview transaction');
+        const response = await quoted;
+        expect(response.status()).toBe(201);
+        const preview = await response.json();
+        const quote = page.getByTestId('transaction-preview-quote');
+        await expect(quote).toBeVisible();
+        const rewardHeading = quote
+          .locator('section')
+          .filter({
+            has: page.getByText('Expected daily reward', { exact: true }),
+          })
+          .getByRole('heading');
+        const visibleReward = await rewardHeading.innerText();
+        await expect.soft(quote).toContainText(`MYR ${trim(amount)}`);
+        expect.soft(units(preview.amount, 2)).toBe(order.cents);
+        expect.soft(units(preview.serviceFeeRate, 2)).toBe(1000n);
+        expect.soft(units(preview.estimatedMcpDebit, 2)).toBe(fee);
+        expect.soft(units(preview.currentMcpBalance, 2)).toBe(balance);
+        expect
+          .soft(units(preview.estimatedMcpBalanceAfter, 2))
+          .toBe(expectedBalance);
+        expect.soft(units(preview.expectedDailyRewardAmount, 10)).toBe(points);
+        expect.soft(units(preview.rewardCap, 10)).toBe(10000000000000n);
+        expect.soft(preview.transactionMarket.code).toBe('MY');
+
+        const confirm = page.getByTestId('transaction-confirm');
+        const confirmPath =
+          /\/api\/v1\/merchant\/transactions\/[^/]+\/confirm$/;
+        const observedKeys: (string | undefined)[] = [];
+        const observe = (outgoing: import('@playwright/test').Request) => {
+          if (outgoing.method() === 'POST' && confirmPath.test(outgoing.url()))
+            observedKeys.push(outgoing.headers()['idempotency-key']);
+        };
+        page.on('request', observe);
+        try {
+          if (idx === 1) {
+            await page.route(
+              confirmPath,
+              async (route) => {
+                const upstream = await route.fetch();
+                expect(upstream.status()).toBe(201);
+                await route.abort('connectionreset');
+              },
+              { times: 1 },
+            );
+            await confirm.click();
+            await expect(page.getByRole('alert')).toBeVisible();
+            expect(await saleCount()).toBe(String(idx + 1));
+            await confirm.click();
+          } else if (idx === 0) {
+            await confirm.dblclick();
+          } else {
+            await confirm.click();
+          }
+          await expect(page.getByTestId('transaction-receipt')).toBeVisible();
+        } finally {
+          page.off('request', observe);
+        }
+        expect(await saleCount()).toBe(String(idx + 1));
+        const receipt = page.getByTestId('transaction-receipt');
+        const number = await receipt
+          .locator('dt')
+          .filter({ hasText: /^Transaction number$/ })
+          .locator('+ dd')
+          .innerText();
+        numbers.push(number);
+        await expect
+          .soft(
+            receipt.getByText(`MYR ${trim(amount)}`, { exact: true }).first(),
+          )
+          .toBeVisible();
+        const posted = (
+          await database.pool.query<{
+            amount: string;
+            fee: string;
+            debit: string;
+            post_balance: string;
+            wallet_delta: string;
+            debit_rows: number;
+            point_rows: number;
+            owner_matches: boolean;
+            plan_status: string;
+          }>(
+            `SELECT t.purchase_amount::text AS amount, f.amount::text AS fee,
+           d.amount::text AS debit, d.balance_after::text AS post_balance,
+           w.amount::text AS wallet_delta, (t.member_id = $2::uuid) AS owner_matches,
+           p.status::text AS plan_status,
+           (SELECT count(*)::int FROM transaction_mcp_debits WHERE transaction_id=t.id) AS debit_rows,
+           (SELECT count(*)::int FROM member_wallet_entries WHERE reference_type='TRANSACTION' AND reference_id=t.id::text) AS point_rows
+         FROM transactions t JOIN transaction_mcp_debits d ON d.transaction_id=t.id
+         JOIN transaction_service_fees f ON f.transaction_id=t.id
+         JOIN member_wallet_entries w ON w.reference_type='TRANSACTION' AND w.reference_id=t.id::text
+         JOIN reward_plans p ON p.source_type='TRANSACTION' AND p.source_id=t.id
+         WHERE t.transaction_number=$1::bigint AND t.merchant_branch_id=$3`,
+            [number, members[order.member]!.memberId, merchantBranchId],
+          )
+        ).rows[0]!;
+        expect.soft(units(posted.amount, 2)).toBe(order.cents);
+        expect.soft(units(posted.fee, 2)).toBe(fee);
+        expect.soft(units(posted.debit, 2)).toBe(fee);
+        expect.soft(units(posted.post_balance, 2)).toBe(expectedBalance);
+        expect.soft(units(posted.wallet_delta, 10)).toBe(points);
+        expect.soft(posted).toMatchObject({
+          debit_rows: 1,
+          point_rows: 1,
+          owner_matches: true,
+          plan_status: 'SCHEDULED',
+        });
+        if (idx === 0) {
+          expect.soft(observedKeys).toHaveLength(1);
+          evidence.doubleClick = {
+            requests: observedKeys.length,
+            debitRows: posted.debit_rows,
+            pointRows: posted.point_rows,
+          };
+        }
+        if (idx === 1) {
+          expect.soft(observedKeys).toHaveLength(2);
+          expect.soft(observedKeys[0]).toBeTruthy();
+          expect.soft(observedKeys[1]).toBe(observedKeys[0]);
+          evidence.responseLoss = {
+            requests: observedKeys.length,
+            sameKey: observedKeys[0] === observedKeys[1],
+            debitRows: posted.debit_rows,
+            pointRows: posted.point_rows,
+          };
+        }
+        rows.push({
+          order: order.code,
+          member: ['A', 'B', 'C'][order.member],
+          expected: {
+            amount,
+            feeRate: '10%',
+            fee: fixed(fee, 2),
+            balance: fixed(expectedBalance, 2),
+            points: fixed(points, 10),
+          },
+          quote: {
+            amount: preview.amount,
+            feeRate: preview.serviceFeeRate,
+            fee: preview.estimatedMcpDebit,
+            balance: preview.estimatedMcpBalanceAfter,
+            points: preview.expectedDailyRewardAmount,
+            visibleReward,
+          },
+          posted,
+          confirmRequests: observedKeys.length,
+        });
+        balance = expectedBalance;
+        memberPending[order.member] = memberPending[order.member]! + points;
+        await page.getByTestId('transaction-back-to-history').click();
+        await expect(
+          page.getByRole('button', {
+            name: `View receipt ${number}`,
+            exact: true,
+          }),
+        ).toHaveCount(1);
+      }
+
+      evidence.walletBefore = await Promise.all(
+        members.map((_, index) => readWallet(index)),
+      );
+      await tab('Wallet');
+      await expect(page.locator('.merchant-wallet-balance')).toContainText(
+        `${trim(fixed(balance, 2))} MCP`,
+      );
+      await tab('Transaction');
+      const refunded = numbers[1]!;
+      await click(`View receipt ${refunded}`);
+      await click('Transaction requests');
+      await page.getByLabel('Request type').selectOption('refund');
+      await page.getByLabel('Reason code').fill('CUSTOMER_REQUEST');
+      await page.getByLabel('Reason note (optional)').fill('MULTICASH-02');
+      await click('Submit refund request');
+      await expect(
+        page.getByRole('heading', { name: 'REFUND · REQUESTED' }),
+      ).toBeVisible();
+      expect(units((await mcpBalance()).available, 2)).toBe(balance);
+      const refundWallet = await database.pool.query<{ pending: string }>(
+        'SELECT pending_balance::text AS pending FROM member_wallet_accounts WHERE member_id=$1 AND market_id=$2',
+        [members[1]!.memberId, primaryMarketId],
+      );
+      expect(units(refundWallet.rows[0]!.pending, 10)).toBe(memberPending[1]!);
+      const executor = resolve(
+        'tests/e2e/support/run-multicash-correction.mts',
+      );
+      const fromApi = createRequire(resolve('apps/api/package.json'));
+      const executed = execFileSync(
+        process.execPath,
+        [
+          fromApi.resolve('tsx/cli'),
+          '--tsconfig',
+          resolve('apps/api/tsconfig.json'),
+          executor,
+          refunded,
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            DATABASE_URL: databaseUrl,
+            REDIS_URL: process.env.E2E_REDIS_URL,
+            AUTH_OTP_PEPPER: 'playwright-multicash-otp-pepper-fixture',
+            NODE_ENV: 'test',
+            LOG_LEVEL: 'silent',
+          },
+        },
+      );
+      expect(executed).toContain('REFUNDED and replay matched');
+      const refundPoints = memberPending[1]!;
+      memberPending[1] = 0n;
+      balance += 375n;
+      await click('Refresh request status');
+      await expect(
+        page.getByRole('heading', { name: 'REFUND · EXECUTED' }),
+      ).toBeVisible();
+      await expect(
+        page
+          .getByTestId('transaction-receipt')
+          .getByText('REFUNDED', { exact: true }),
+      ).toBeVisible();
+      await page.getByTestId('transaction-back-to-history').click();
+      const corrected = page.getByRole('button', {
+        name: `View receipt ${refunded}`,
+        exact: true,
+      });
+      await expect(corrected).toContainText('REFUNDED');
+      await tab('Wallet');
+      await expect(page.locator('.merchant-wallet-balance')).toContainText(
+        `${trim(fixed(balance, 2))} MCP`,
+      );
+      await tab('Home', memberPages[1]);
+      evidence.walletAfterRefund = await readWallet(1, refundPoints);
+      const refund = (
+        await database.pool.query(
+          `SELECT r.status::text AS request_status, t.status::text AS transaction_status, p.status::text AS plan_status,
+         l.amount::text AS mcp_credit, l.direction::text AS mcp_direction,
+         w.amount::text AS points_reversed, w.entry_type::text AS point_entry,
+         (SELECT count(*)::int FROM correction_executions WHERE transaction_id=t.id) AS execution_rows
+       FROM transactions t JOIN correction_requests r ON r.transaction_id=t.id
+       JOIN correction_executions e ON e.correction_request_id=r.id
+       JOIN mcp_ledger_entries l ON l.id=e.mcp_ledger_entry_id
+       JOIN member_wallet_entries w ON w.id=e.wallet_ledger_entry_id JOIN reward_plans p ON p.id=e.reward_plan_id
+       WHERE t.transaction_number=$1::bigint AND t.merchant_branch_id=$2`,
+          [refunded, merchantBranchId],
+        )
+      ).rows[0];
+      expect.soft(refund).toMatchObject({
+        request_status: 'EXECUTED',
+        transaction_status: 'REFUNDED',
+        plan_status: 'REVERSED',
+        mcp_direction: 'CREDIT',
+        point_entry: 'COMPENSATION',
+        execution_rows: 1,
+      });
+      expect.soft(units(refund.mcp_credit, 2)).toBe(375n);
+      expect.soft(units(refund.points_reversed, 10)).toBe(refundPoints);
+      evidence.refund = refund;
+
+      const summary = (
+        await database.pool.query(
+          `SELECT count(*)::int AS original_count,
+          count(*) FILTER (WHERE status='CONFIRMED')::int AS net_count,
+          sum(purchase_amount)::text AS gross,
+          sum(purchase_amount) FILTER (WHERE status='CONFIRMED')::text AS net,
+          sum(f.amount)::text AS gross_fees,
+          sum(f.amount) FILTER (WHERE status='CONFIRMED')::text AS net_fees,
+          sum(daily_reward_amount) FILTER (WHERE status='CONFIRMED')::text AS net_points
+        FROM transactions t JOIN transaction_service_fees f ON f.transaction_id=t.id WHERE t.merchant_branch_id=$1`,
+          [merchantBranchId],
+        )
+      ).rows[0];
+      expect.soft(summary).toMatchObject({ original_count: 4, net_count: 3 });
+      expect.soft(units(summary.gross, 2)).toBe(18590n);
+      expect.soft(units(summary.net, 2)).toBe(14844n);
+      expect.soft(units(summary.gross_fees, 2)).toBe(1860n);
+      expect.soft(units(summary.net_fees, 2)).toBe(1485n);
+      expect.soft(units(summary.net_points, 10)).toBe(742200000n);
+      const finalMcp = await mcpBalance();
+      expect.soft(units(finalMcp.available, 2)).toBe(balance);
+      expect.soft(units(finalMcp.total, 2)).toBe(balance);
+      evidence.summary = { ...summary, ...finalMcp };
+
+      const adminPage = await (await browser.newContext()).newPage();
+      try {
+        await adminLogin(adminPage);
+        await adminPage
+          .getByRole('navigation', { name: 'Admin navigation', exact: true })
+          .getByText('Reconciliation', { exact: true })
+          .click();
+        const work = adminPage.locator('.ops-space');
+        for (const kind of ['MCP', 'IPOINT']) {
+          const create = work.locator('form').filter({
+            has: adminPage.getByRole('button', {
+              name: 'Create run',
+              exact: true,
+            }),
+          });
+          if (!(await create.isVisible())) {
+            await work
+              .getByText('New reconciliation run', { exact: true })
+              .click();
+          }
+          await create.getByLabel('Reconciliation type').selectOption(kind);
+          await create
+            .getByLabel('Start (local time)')
+            .fill('2025-01-01T00:00');
+          await create.getByLabel('End (local time)').fill('2031-01-01T00:00');
+          await create
+            .getByLabel('Reason', { exact: true })
+            .fill('Synthetic multi-member checkout reconciliation');
+          await create
+            .getByRole('button', { name: 'Create run', exact: true })
+            .click();
+          const latest = work.locator('tbody tr').first();
+          await latest.getByRole('button').click();
+          await work
+            .getByRole('button', { name: 'Execute run', exact: true })
+            .click();
+          const result = work.getByRole('heading', {
+            name: kind === 'MCP' ? 'Evidence (2)' : 'Evidence (5)',
+            exact: true,
+          });
+          await expect(result).toBeVisible();
+          evidence[`admin${kind}`] = await result.innerText();
+          await work
+            .getByRole('button', { name: 'Back to runs', exact: true })
+            .click();
+        }
+        const reconciliation = (
+          await database.pool.query(
+            `SELECT kind::text, status::text, matched_count, mismatched_count, exception_count,
+          expected_total::text, actual_total::text, difference_total::text
+         FROM reconciliation_runs WHERE market_id=$1 ORDER BY kind`,
+            [primaryMarketId],
+          )
+        ).rows;
+        evidence.reconciliation = reconciliation;
+        expect.soft(reconciliation).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              kind: 'MCP',
+              status: 'COMPLETED',
+              matched_count: 2,
+              mismatched_count: 0,
+              exception_count: 0,
+            }),
+            expect.objectContaining({
+              kind: 'IPOINT',
+              status: 'COMPLETED',
+              matched_count: 5,
+              mismatched_count: 0,
+              exception_count: 0,
+            }),
+          ]),
+        );
+        evidence.reconciliationMismatches = (
+          await database.pool.query(
+            `SELECT r.kind::text, i.reference_type, i.status::text, i.expected_amount::text,
+            i.actual_amount::text, i.difference_amount::text, w.entry_type::text,
+            w.balance_before::text, w.balance_after::text
+          FROM reconciliation_run_items i JOIN reconciliation_runs r ON r.id=i.run_id
+          LEFT JOIN member_wallet_entries w ON i.reference_type='wallet_entry' AND w.id::text=i.reference_id
+         WHERE r.market_id=$1 AND i.status='MISMATCHED'`,
+            [primaryMarketId],
+          )
+        ).rows;
+      } finally {
+        await adminPage.context().close();
+      }
+    } finally {
+      const evidencePath = info.outputPath('multicash-evidence.json');
+      await mkdir(dirname(evidencePath), { recursive: true });
+      await writeFile(evidencePath, JSON.stringify(evidence, null, 2));
+      await info.attach('multicash-evidence', {
+        path: evidencePath,
+        contentType: 'application/json',
+      });
+      await Promise.all(
+        memberPages.map((surface) => surface.context().close()),
+      );
+    }
+  },
+);
