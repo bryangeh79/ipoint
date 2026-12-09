@@ -79,7 +79,35 @@
 }
 
 .ip-member-public-layout__brand {
-  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: var(--ip-space-1);
+}
+
+.ip-member-public-layout__logo {
+  position: relative;
+  overflow: hidden;
+  width: 8rem;
+  aspect-ratio: 2.55;
+  border-radius: var(--ip-radius-sm);
+  background: var(--ip-color-white);
+}
+
+.ip-member-public-layout__logo img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: block;
+  width: 125%;
+  max-width: none;
+  height: auto;
+  translate: -50% -50%;
+}
+
+.ip-member-public-layout__label {
+  color: var(--ip-color-text-muted);
+  font-size: var(--ip-font-size-body-sm);
+  font-weight: 600;
 }
 
 .ip-member-public-layout__card {
@@ -88,6 +116,220 @@
   border-radius: var(--ip-radius-md);
   background: var(--ip-color-surface);
   box-shadow: var(--ip-shadow-card);
+}
+
+/* Member sign-in */
+.ip-member-public-layout--login {
+  align-items: flex-start;
+  padding: clamp(1.5rem, 7vh, 4rem) clamp(0.875rem, 4vw, 2.5rem);
+  background: radial-gradient(
+    ellipse at 25% 0,
+    color-mix(
+      in srgb,
+      var(--ip-color-primary-soft) 60%,
+      var(--ip-color-canvas)
+    ),
+    var(--ip-color-canvas) 65%
+  );
+}
+
+.ip-member-public-layout--login .ip-member-public-layout__container {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  max-width: 29rem;
+  overflow: hidden;
+  border: 1px solid var(--ip-color-border);
+  border-radius: var(--ip-radius-lg);
+  background: var(--ip-color-surface);
+  box-shadow: var(--ip-shadow-card);
+}
+
+.ip-member-public-layout--login .ip-member-public-layout__brand {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  align-content: center;
+  justify-items: start;
+  gap: var(--ip-space-1-5);
+  padding: var(--ip-space-3);
+  background: linear-gradient(
+    135deg,
+    color-mix(
+      in srgb,
+      var(--ip-color-primary-active) 75%,
+      var(--ip-color-text)
+    ),
+    var(--ip-color-primary-active)
+  );
+  color: var(--ip-color-white);
+}
+
+.ip-member-public-layout--login .ip-member-public-layout__brand::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: auto -6rem -9rem auto;
+  width: 18rem;
+  aspect-ratio: 1;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1.2rem color-mix(in srgb, currentColor 55%, transparent),
+    0 0 0 2.5rem color-mix(in srgb, currentColor 30%, transparent);
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.ip-member-public-layout--login .ip-member-public-layout__logo {
+  width: clamp(8.5rem, 37vw, 10rem);
+}
+
+.ip-member-public-layout__intro {
+  display: grid;
+  gap: var(--ip-space-0-5);
+  max-width: 34ch;
+}
+
+.ip-member-public-layout__intro p {
+  margin: 0;
+}
+
+.ip-member-public-layout__intro p:first-child {
+  font-size: clamp(1.375rem, 4vw, 2.25rem);
+  font-weight: 750;
+  line-height: var(--ip-line-tight);
+}
+
+.ip-member-public-layout__intro p + p {
+  color: color-mix(
+    in srgb,
+    var(--ip-color-white) 88%,
+    var(--ip-color-primary-active)
+  );
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-member-public-layout--login .ip-member-public-layout__card {
+  min-width: 0;
+  padding: var(--ip-space-3);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.ip-member-login__title {
+  margin: 0 0 var(--ip-space-2);
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  letter-spacing: -0.02em;
+  line-height: var(--ip-line-tight);
+}
+
+.ip-member-login__form {
+  display: grid;
+  gap: var(--ip-space-1-5);
+}
+
+.ip-member-login__form .ip-input {
+  width: 100%;
+  min-height: 50px;
+  font-size: var(--ip-font-size-body);
+}
+
+.ip-member-login__password {
+  position: relative;
+  min-width: 0;
+}
+
+.ip-member-login__password .ip-input {
+  padding-inline-end: 3.25rem;
+}
+
+.ip-member-login__password-toggle {
+  position: absolute;
+  inset-inline-end: 3px;
+  top: 50%;
+  translate: 0 -50%;
+}
+
+.ip-member-login__recovery,
+.ip-member-login__register a {
+  display: inline-flex;
+  align-items: center;
+  color: color-mix(
+    in srgb,
+    var(--ip-color-primary-active) 60%,
+    var(--ip-color-text)
+  );
+  font-size: var(--ip-font-size-body-sm);
+  font-weight: 650;
+  text-underline-offset: 0.2em;
+}
+
+.ip-member-login__recovery {
+  justify-self: end;
+  margin-block-start: calc(var(--ip-space-1) * -1);
+}
+
+.ip-member-login__form .ip-member-login__submit {
+  min-height: 50px;
+  background: var(--ip-color-primary-active);
+}
+
+.ip-member-login__form .ip-member-login__submit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ip-color-primary-active) 86%, black);
+}
+
+.ip-member-login__register {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  column-gap: var(--ip-space-1);
+  margin-top: var(--ip-space-2);
+  border-top: 1px solid var(--ip-color-border);
+  padding-block-start: var(--ip-space-0-5);
+  color: var(--ip-color-text-muted);
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-member-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--ip-space-1);
+  color: var(--ip-color-text);
+  font-size: var(--ip-font-size-body-sm);
+  font-weight: 700;
+}
+
+.ip-member-brand img {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: var(--ip-radius-sm);
+}
+
+@media (min-width: 48rem) {
+  .ip-member-public-layout--login {
+    align-items: center;
+  }
+
+  .ip-member-public-layout--login .ip-member-public-layout__container {
+    max-width: 58rem;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
+  }
+
+  .ip-member-public-layout--login .ip-member-public-layout__brand,
+  .ip-member-public-layout--login .ip-member-public-layout__card {
+    padding: clamp(2rem, 4.5vw, 4rem);
+  }
+
+  .ip-member-public-layout--login .ip-member-public-layout__brand {
+    gap: var(--ip-space-4);
+  }
+
+  .ip-member-public-layout--login .ip-member-public-layout__logo {
+    width: 11.5rem;
+  }
 }
 
 /* Wallet "Coming Soon" state */
@@ -551,7 +793,12 @@
 }
 
 @media (max-width: 335px) {
-  body:has(.ip-member-team, .ip-member-profile, .ip-merchant-discovery) {
+  body:has(
+    .ip-member-team,
+    .ip-member-profile,
+    .ip-merchant-discovery,
+    .ip-member-public-layout--login
+  ) {
     min-width: 0;
   }
 }

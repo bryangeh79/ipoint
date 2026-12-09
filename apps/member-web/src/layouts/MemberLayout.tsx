@@ -19,6 +19,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import { useAuth } from '../auth/useAuth';
+import memberIcon from '../assets/ipoint-icon.png';
 
 interface MemberLayoutProps {
   children: ReactNode;
@@ -105,9 +106,9 @@ export function MemberLayout({ children }: MemberLayoutProps) {
       topBar={
         <TopBar
           brand={
-            <span className="ip-wordmark">
-              <span aria-hidden="true">i</span>Point{' '}
-              <small>{t('app.name')}</small>
+            <span className="ip-member-brand">
+              <img src={memberIcon} alt="" width={36} height={36} />
+              <span>{t('app.name')}</span>
             </span>
           }
           onMenuClick={() => setDrawerOpen(true)}

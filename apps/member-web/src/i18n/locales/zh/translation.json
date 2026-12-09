@@ -17,6 +17,10 @@
   },
   "auth": {
     "login": "登录",
+    "memberPortal": "会员中心",
+    "memberIntro": "找商户、出示会员码、查积分和回馈。",
+    "showPassword": "显示密码",
+    "hidePassword": "隐藏密码",
     "register": "注册",
     "registerTitle": "创建 iPoint 账户",
     "logout": "退出登录",

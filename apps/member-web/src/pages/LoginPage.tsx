@@ -7,7 +7,8 @@ import {
 } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Button, Input, FormField, Alert } from '@ipoint/ui';
+import { Button, Input, FormField, Alert, IconButton } from '@ipoint/ui';
+import { ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { ApiError } from '@ipoint/api-client';
 import { isValidEmail } from '../utils/validation';
 import { validateReturnUrl } from '../utils/url';
@@ -43,6 +44,7 @@ export function LoginPage() {
     globalError: null,
     errorTitle: null,
   });
+  const [passwordVisible, setPasswordVisible] = useState(false);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -200,8 +202,8 @@ export function LoginPage() {
   const isSubmitting = state.kind === 'submitting';
 
   return (
-    <PublicLayout>
-      <h1 className="ip-page-header__title">{t('auth.login')}</h1>
+    <PublicLayout variant="login">
+      <h1 className="ip-member-login__title">{t('auth.login')}</h1>
 
       {/* Error */}
       {state.kind === 'error' && (
@@ -218,7 +220,11 @@ export function LoginPage() {
         </Alert>
       )}
 
-      <form onSubmit={handleSubmit} noValidate>
+      <form
+        className="ip-member-login__form"
+        onSubmit={handleSubmit}
+        noValidate
+      >
         {/* Email */}
         <FormField
           label={t('auth.email')}
@@ -230,6 +236,8 @@ export function LoginPage() {
             id="login-email"
             type="email"
             autoComplete="email"
+            autoCapitalize="none"
+            spellCheck={false}
             placeholder={t('auth.emailPlaceholder')}
             error={!!state.fieldErrors.email}
             disabled={isSubmitting}
@@ -243,16 +251,41 @@ export function LoginPage() {
           htmlFor="login-password"
           error={state.fieldErrors.password}
         >
-          <Input
-            ref={passwordRef}
-            id="login-password"
-            type="password"
-            autoComplete="current-password"
-            error={!!state.fieldErrors.password}
-            disabled={isSubmitting}
-            required
-          />
+          <div className="ip-member-login__password">
+            <Input
+              ref={passwordRef}
+              id="login-password"
+              type={passwordVisible ? 'text' : 'password'}
+              autoComplete="current-password"
+              autoCapitalize="none"
+              spellCheck={false}
+              error={!!state.fieldErrors.password}
+              disabled={isSubmitting}
+              required
+            />
+            <IconButton
+              className="ip-member-login__password-toggle"
+              type="button"
+              label={t(
+                passwordVisible ? 'auth.hidePassword' : 'auth.showPassword',
+              )}
+              icon={
+                passwordVisible ? (
+                  <EyeOff size={19} aria-hidden="true" />
+                ) : (
+                  <Eye size={19} aria-hidden="true" />
+                )
+              }
+              aria-controls="login-password"
+              disabled={isSubmitting}
+              onClick={() => setPasswordVisible((visible) => !visible)}
+            />
+          </div>
         </FormField>
+
+        <Link className="ip-member-login__recovery" to="/forgot-password">
+          {t('auth.forgotPassword')}
+        </Link>
 
         {/* Submit */}
         <Button
@@ -262,22 +295,16 @@ export function LoginPage() {
           loading={isSubmitting}
           loadingLabel={t('auth.loginSubmitting')}
           disabled={isSubmitting}
-          className="ip-mt-3"
+          className="ip-member-login__submit"
         >
           {t('auth.loginButton')}
+          <ArrowRight size={17} aria-hidden="true" />
         </Button>
       </form>
 
       {/* Links */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          marginTop: 'var(--ip-space-2)',
-          fontSize: 'var(--ip-font-size-body-sm)',
-        }}
-      >
-        <Link to="/forgot-password">{t('auth.forgotPassword')}</Link>
+      <div className="ip-member-login__register">
+        <span>{t('auth.noAccount')}</span>
         <Link to="/register">{t('auth.register')}</Link>
       </div>
     </PublicLayout>

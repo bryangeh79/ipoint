@@ -17,6 +17,10 @@
   },
   "auth": {
     "login": "Log In",
+    "memberPortal": "Member portal",
+    "memberIntro": "Find merchants, show your member code, and check your points and rewards.",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
     "register": "Create Account",
     "registerTitle": "Create your iPoint account",
     "logout": "Log Out",

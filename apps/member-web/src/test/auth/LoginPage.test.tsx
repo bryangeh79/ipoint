@@ -13,6 +13,8 @@ vi.mock('react-i18next', () => ({
     t: (key: string) => {
       const translations: Record<string, string> = {
         'auth.login': 'Log In',
+        'auth.showPassword': 'Show password',
+        'auth.hidePassword': 'Hide password',
         'auth.email': 'Email',
         'auth.password': 'Password',
         'auth.forgotPassword': 'Forgot Password?',
@@ -81,6 +83,27 @@ describe('LoginPage', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('renders the iPoint wordmark and toggles password visibility without submitting', async () => {
+    const signIn = vi.spyOn(client, 'login');
+    renderLoginPage(client);
+
+    expect(screen.getByRole('img', { name: 'iPoint' })).toHaveAttribute(
+      'src',
+      expect.stringContaining('ipoint-wordmark.png'),
+    );
+    const password = screen.getByLabelText('Password', { exact: true });
+    await user.type(password, 'examplePassword123');
+    expect(password).toHaveAttribute('type', 'password');
+
+    await user.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(password).toHaveAttribute('type', 'text');
+    expect(password).toHaveValue('examplePassword123');
+
+    await user.click(screen.getByRole('button', { name: 'Hide password' }));
+    expect(password).toHaveAttribute('type', 'password');
+    expect(signIn).not.toHaveBeenCalled();
   });
 
   describe('form validation', () => {
