@@ -218,6 +218,51 @@ describe('TransactionsPage', () => {
     expect(screen.getByText('No transactions yet')).toBeInTheDocument();
   });
 
+  it('enters an exact amount, selects an eligible profile and previews after the QR step on phones', async () => {
+    mocks.api.request.mockResolvedValueOnce({
+      items: [
+        {
+          assignment_id: 'standard',
+          name: 'Standard',
+          status: 'ACTIVE',
+          version_status: 'ACTIVE',
+          version_rate: '10.00',
+        },
+        {
+          assignment_id: 'premium',
+          name: 'Premium',
+          status: 'ACTIVE',
+          version_status: 'ACTIVE',
+          version_rate: '15.00',
+        },
+      ],
+    });
+    render(<TransactionsPage context={CONTEXT} mobile startCheckout />);
+    expect(screen.queryByLabelText('Member QR token')).not.toBeInTheDocument();
+    for (const key of ['1', '2', '0', '.', '5', '0']) {
+      await user.click(screen.getByRole('button', { name: key }));
+    }
+    const scan = screen.getByRole('button', { name: 'Scan Member QR' });
+    expect(scan).toBeDisabled();
+    await user.click(
+      await screen.findByRole('radio', { name: 'Standard (10%)' }),
+    );
+    await user.click(scan);
+    await user.type(screen.getByLabelText('Member QR token'), 'test-qr');
+    await user.click(
+      screen.getByRole('button', { name: 'Preview transaction' }),
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'Review transaction' }),
+    ).toBeInTheDocument();
+    expect(previewMock).toHaveBeenCalledWith(
+      { amount: '120.50', memberQrToken: 'test-qr', packageId: 'standard' },
+      CONTEXT.marketId,
+      expect.any(String),
+    );
+    expect(confirmMock).not.toHaveBeenCalled();
+  });
+
   it('shows the market gate on a 403 market error', async () => {
     listMock.mockRejectedValue(
       new ApiError(403, {

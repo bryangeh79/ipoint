@@ -708,73 +708,96 @@ test('BW-M4: member redemption catalog + order + OBS-01 quote race (U-12, real A
 // Merchant-web critical journey (U-04)
 // ---------------------------------------------------------------------------
 
-test('BW-MC1: merchant login + transaction preview/confirm/receipt/history (U-04)', async ({
-  page,
-}) => {
-  await page.goto(`${memberWeb}/login`);
-  await page.getByLabel('Email').fill(memberEmail);
-  await page.getByLabel('Password').fill(memberPassword);
-  await page.locator('button[type="submit"]').click();
-  await page.getByRole('button', { name: 'Show my QR', exact: true }).click();
-  await page.getByRole('button', { name: 'Generate a new code' }).click();
-  const image = page.locator('.ip-qr-page svg[role="img"]');
-  await expect(image).toBeVisible();
-  // Decode the displayed QR pixels just as a checkout scanner would.
-  const pixels = await image.evaluate(async (svg) => {
-    const img = new Image();
-    img.src =
-      'data:image/svg+xml;charset=utf-8,' +
-      encodeURIComponent(new XMLSerializer().serializeToString(svg));
-    await img.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 480;
-    const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(img, 0, 0, 480, 480);
-    return Array.from(ctx.getImageData(0, 0, 480, 480).data);
+for (const phone of [false, true]) {
+  test(`BW-MC1: merchant login + transaction preview/confirm/receipt/history (U-04) [${phone ? 'phone' : 'desktop'}]`, async ({
+    page,
+  }) => {
+    await page.goto(`${memberWeb}/login`);
+    await page.getByLabel('Email').fill(memberEmail);
+    await page.getByLabel('Password', { exact: true }).fill(memberPassword);
+    await page.locator('button[type="submit"]').click();
+    await page.getByRole('button', { name: 'Show my QR', exact: true }).click();
+    await page
+      .getByRole('button', { name: /^(Generate a new code|Refresh)$/ })
+      .click();
+    const image = page.locator('.ip-qr-page svg[role="img"]');
+    await expect(image).toBeVisible();
+    // Decode the displayed QR pixels just as a checkout scanner would.
+    const pixels = await image.evaluate(async (svg) => {
+      const img = new Image();
+      img.src =
+        'data:image/svg+xml;charset=utf-8,' +
+        encodeURIComponent(new XMLSerializer().serializeToString(svg));
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 480;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(img, 0, 0, 480, 480);
+      return Array.from(ctx.getImageData(0, 0, 480, 480).data);
+    });
+    const scan = jsQR(Uint8ClampedArray.from(pixels), 480, 480);
+    if (!scan) throw new Error('Member code could not be scanned.');
+    if (phone) await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${merchantWeb}/`);
+    if (!phone)
+      await page.getByRole('button', { name: 'Open account access' }).click();
+    await page.getByLabel('Login email').first().fill(merchantEmail);
+    await page.getByLabel('Password').first().fill(merchantPassword);
+    await page.getByLabel('Branch ID').first().fill(merchantBranchId);
+    await page.getByLabel('Market ID').first().fill(primaryMarketId);
+    await page.getByRole('button', { name: 'Login' }).click();
+    if (!phone)
+      await expect(page.getByText('Live API', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Account access' }),
+    ).toHaveCount(0);
+    const transactionTab = page.getByRole('link', {
+      name: phone ? 'Transaction' : 'Transactions',
+      exact: true,
+    });
+    await expect(transactionTab).toBeVisible({
+      timeout: 20_000,
+    });
+    await transactionTab.click();
+    await page.getByRole('button', { name: 'New transaction' }).first().click();
+    if (phone) {
+      for (const digit of ['1', '0', '0', '.', '0', '0']) {
+        await page.getByRole('button', { name: digit, exact: true }).click();
+      }
+      await page
+        .getByRole('button', { name: 'Scan Member QR', exact: true })
+        .click();
+    } else {
+      await page.getByLabel('Amount', { exact: true }).fill('100.00');
+    }
+    await page.getByLabel('Member QR token').fill(scan.data);
+    await page.getByRole('button', { name: 'Preview transaction' }).click();
+    await page.getByRole('button', { name: 'Confirm transaction' }).click();
+    const receipt = page.getByTestId('transaction-receipt');
+    await expect(receipt).toContainText('CONFIRMED');
+    await expect(
+      receipt.getByText('MYR 100', { exact: true }).first(),
+    ).toBeVisible();
+    const number = await receipt
+      .locator('dt')
+      .filter({ hasText: /^Transaction number$/ })
+      .locator('+ dd')
+      .innerText();
+    await page.screenshot({
+      path: test.info().outputPath('first-sale-receipt.png'),
+    });
+    await page.getByTestId('transaction-back-to-history').click();
+    const receiptButton = phone ? `View receipt ${number}` : 'View receipt';
+    const row = page.getByTestId('transaction-history-row').filter({
+      has: phone
+        ? page.getByRole('button', { name: receiptButton, exact: true })
+        : page.getByRole('cell', { name: number, exact: true }),
+    });
+    await expect(row).toHaveCount(1);
+    await row.getByRole('button', { name: receiptButton, exact: true }).click();
+    await expect(receipt).toContainText(number);
   });
-  const scan = jsQR(Uint8ClampedArray.from(pixels), 480, 480);
-  if (!scan) throw new Error('Member code could not be scanned.');
-  await page.goto(`${merchantWeb}/`);
-  await page.getByRole('button', { name: 'Open account access' }).click();
-  await page.getByLabel('Login email').first().fill(merchantEmail);
-  await page.getByLabel('Password').first().fill(merchantPassword);
-  await page.getByLabel('Branch ID').first().fill(merchantPublicId);
-  await page.getByLabel('Market ID').first().fill(primaryMarketId);
-  await page.getByRole('button', { name: 'Login' }).click();
-  await expect(page.getByText('Live API', { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole('heading', { name: 'Account access' }),
-  ).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Transactions' })).toBeVisible({
-    timeout: 20_000,
-  });
-  await page.getByRole('link', { name: 'Transactions' }).click();
-  await page.getByRole('button', { name: 'New transaction' }).first().click();
-  await page.getByLabel('Amount', { exact: true }).fill('100.00');
-  await page.getByLabel('Member QR token').fill(scan.data);
-  await page.getByRole('button', { name: 'Preview transaction' }).click();
-  await page.getByRole('button', { name: 'Confirm transaction' }).click();
-  const receipt = page.getByTestId('transaction-receipt');
-  await expect(receipt).toContainText('CONFIRMED');
-  await expect(
-    receipt.getByText('MYR 100', { exact: true }).first(),
-  ).toBeVisible();
-  const number = await receipt
-    .locator('dt')
-    .filter({ hasText: /^Transaction number$/ })
-    .locator('+ dd')
-    .innerText();
-  await page.screenshot({
-    path: test.info().outputPath('first-sale-receipt.png'),
-  });
-  await page.getByTestId('transaction-back-to-history').click();
-  const row = page
-    .getByTestId('transaction-history-row')
-    .filter({ hasText: number });
-  await expect(row).toHaveCount(1);
-  await row.getByRole('button', { name: 'View receipt' }).click();
-  await expect(receipt).toContainText(number);
-});
+}
 
 // ---------------------------------------------------------------------------
 // Admin-web critical journeys (U-16, U-18, U-19, U-20)
@@ -1096,11 +1119,9 @@ test('DELIVERY admin reconciliation and risk investigation from navigation', asy
   await nav.getByText('Reconciliation', { exact: true }).click();
   const auth = (await firstRead).headers().authorization;
   await work.getByText('New reconciliation run', { exact: true }).click();
-  const create = work
-    .locator('form')
-    .filter({
-      has: page.getByRole('button', { name: 'Create run', exact: true }),
-    });
+  const create = work.locator('form').filter({
+    has: page.getByRole('button', { name: 'Create run', exact: true }),
+  });
   await create.getByLabel('Reconciliation type').selectOption('MCP');
   await create.getByLabel('Start (local time)').fill('2025-01-01T00:00');
   await create.getByLabel('End (local time)').fill('2031-01-01T00:00');
@@ -1198,22 +1219,18 @@ test('DELIVERY merchant requests full corrections and revisits their status', as
     numbers.push(await createDeliverySale(request, session));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(merchantWeb + '/');
-  await page.getByRole('button', { name: 'Open account access' }).click();
   await page.getByLabel('Login email').first().fill(merchantEmail);
   await page.getByLabel('Password').first().fill(merchantPassword);
-  await page.getByLabel('Branch ID').first().fill(merchantPublicId);
+  await page.getByLabel('Branch ID').first().fill(merchantBranchId);
   await page.getByLabel('Market ID').first().fill(primaryMarketId);
   await page.getByRole('button', { name: 'Login' }).click();
-  await expect(page.getByText('Live API', { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole('heading', { name: 'Account access' }),
-  ).toHaveCount(0);
-  await page.getByRole('link', { name: 'Transactions', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome Back' })).toHaveCount(
+    0,
+  );
+  await page.getByRole('link', { name: 'Transaction', exact: true }).click();
   const open = async (number: string) => {
     await page
-      .getByTestId('transaction-history-row')
-      .filter({ has: page.getByRole('cell', { name: number, exact: true }) })
-      .getByRole('button', { name: 'View receipt' })
+      .getByRole('button', { name: `View receipt ${number}`, exact: true })
       .click();
     await page
       .getByRole('button', { name: 'Transaction requests', exact: true })

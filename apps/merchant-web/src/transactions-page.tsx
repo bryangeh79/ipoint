@@ -16,7 +16,6 @@ import {
   createIdempotencyKey,
   describeApiError,
   type MerchantTransactionListPageDto,
-  type MerchantTransactionListItemDto,
   type MerchantTransactionPreviewDto,
   type MerchantTransactionReceiptDto,
 } from '@ipoint/api-client';
@@ -31,6 +30,7 @@ import {
 import { merchantTransactionApi } from './api/client';
 import { money, trimAmount } from './amount';
 import { TransactionRequests } from './transaction-requests';
+import { MobileCheckout } from './mobile-checkout';
 
 interface MerchantContext {
   branchId: string;
@@ -56,8 +56,18 @@ const HISTORY_PAGE_SIZE = 20;
  * so "create another transaction" always begins with a fresh key.
  * Double submission is prevented by disabling the in-flight buttons.
  */
-export function TransactionsPage({ context }: { context: MerchantContext }) {
-  const [view, setView] = useState<TransactionsView>({ name: 'history' });
+export function TransactionsPage({
+  context,
+  mobile = false,
+  startCheckout = false,
+}: {
+  context: MerchantContext;
+  mobile?: boolean;
+  startCheckout?: boolean;
+}) {
+  const [view, setView] = useState<TransactionsView>(
+    startCheckout ? { name: 'form' } : { name: 'history' },
+  );
   const [error, setError] = useState<unknown>();
   const [notice, setNotice] = useState('');
   const [attemptKey, setAttemptKey] = useState<string>();
@@ -83,7 +93,10 @@ export function TransactionsPage({ context }: { context: MerchantContext }) {
     setHistoryLoading(true);
     setHistoryError(undefined);
     merchantTransactionApi
-      .list({ limit: HISTORY_PAGE_SIZE })
+      .list({
+        limit: HISTORY_PAGE_SIZE,
+        ...(mobile ? { branchId: context.branchId } : {}),
+      })
       .then((page) => {
         if (active) setHistory(page);
       })
@@ -96,7 +109,7 @@ export function TransactionsPage({ context }: { context: MerchantContext }) {
     return () => {
       active = false;
     };
-  }, [historyVersion]);
+  }, [historyVersion, mobile, context.branchId]);
 
   const loadMore = async () => {
     if (!history?.nextCursor || loadingMore) return;
@@ -106,6 +119,7 @@ export function TransactionsPage({ context }: { context: MerchantContext }) {
       const page = await merchantTransactionApi.list({
         limit: HISTORY_PAGE_SIZE,
         cursor: history.nextCursor,
+        ...(mobile ? { branchId: context.branchId } : {}),
       });
       setHistory((current) =>
         current ? { ...page, items: [...current.items, ...page.items] } : page,
@@ -131,11 +145,13 @@ export function TransactionsPage({ context }: { context: MerchantContext }) {
     const key = attemptKey ?? createIdempotencyKey();
     setAttemptKey(key);
     const note = text(data, 'note');
+    const packageId = text(data, 'packageId');
     try {
       const preview = await merchantTransactionApi.preview(
         {
           amount: text(data, 'amount'),
           memberQrToken: text(data, 'memberQrToken'),
+          ...(packageId ? { packageId } : {}),
           ...(note ? { transactionNote: note } : {}),
         },
         context.marketId,
@@ -193,6 +209,7 @@ export function TransactionsPage({ context }: { context: MerchantContext }) {
       {view.name === 'history' ? (
         <HistoryView
           context={context}
+          mobile={mobile}
           history={history}
           loading={historyLoading}
           error={historyError}
@@ -205,13 +222,22 @@ export function TransactionsPage({ context }: { context: MerchantContext }) {
         />
       ) : null}
       {view.name === 'form' ? (
-        <FormView
-          context={context}
-          error={error}
-          notice={notice}
-          onSubmit={submitPreview}
-          onBack={() => setView({ name: 'history' })}
-        />
+        mobile ? (
+          <MobileCheckout
+            context={context}
+            error={error ? <ErrorAlert error={error} /> : null}
+            onSubmit={submitPreview}
+            onBack={() => setView({ name: 'history' })}
+          />
+        ) : (
+          <FormView
+            context={context}
+            error={error}
+            notice={notice}
+            onSubmit={submitPreview}
+            onBack={() => setView({ name: 'history' })}
+          />
+        )
       ) : null}
       {view.name === 'preview' ? (
         <PreviewView
@@ -240,6 +266,7 @@ export function TransactionsPage({ context }: { context: MerchantContext }) {
 
 function HistoryView(props: {
   context: MerchantContext;
+  mobile: boolean;
   history?: MerchantTransactionListPageDto;
   loading: boolean;
   error?: unknown;
@@ -253,9 +280,13 @@ function HistoryView(props: {
   return (
     <>
       <PageHeader
-        eyebrow={`Branch ${props.context.branchId}`}
+        eyebrow={props.mobile ? undefined : `Branch ${props.context.branchId}`}
         title="Transactions"
-        description="Confirmed transaction history from the live transaction API; create a new transaction to preview and confirm."
+        description={
+          props.mobile
+            ? undefined
+            : 'Confirmed transaction history from the live transaction API; create a new transaction to preview and confirm.'
+        }
         actions={
           <>
             <Button variant="secondary" onClick={props.onReload}>
@@ -281,47 +312,79 @@ function HistoryView(props: {
           />
         ) : (
           <Card>
-            <Table>
-              <thead>
-                <tr>
-                  <th>Transaction #</th>
-                  <th>Time</th>
-                  <th>Member</th>
-                  <th>Amount</th>
-                  <th>Status</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
+            {props.mobile ? (
+              <ul className="merchant-mobile-history">
                 {props.history.items.map((item) => (
-                  <tr
+                  <li
                     key={item.transactionNumber}
                     data-testid="transaction-history-row"
                   >
-                    <td>{item.transactionNumber}</td>
-                    <td>{formatTimestamp(item.transactionTime)}</td>
-                    <td>{item.member.maskedReference}</td>
-                    <td>{money(item.currency, item.purchaseAmount)}</td>
-                    <td>
-                      <Badge>
-                        {item.currentTransactionStatus ?? item.status}
-                      </Badge>
-                    </td>
-                    <td>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() =>
-                          props.onOpenReceipt(item.transactionNumber)
-                        }
-                      >
-                        View receipt
-                      </Button>
-                    </td>
-                  </tr>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        props.onOpenReceipt(item.transactionNumber)
+                      }
+                      aria-label={`View receipt ${item.transactionNumber}`}
+                    >
+                      <span>
+                        <strong>
+                          {money(item.currency, item.purchaseAmount)}
+                        </strong>
+                        <small>{formatTimestamp(item.transactionTime)}</small>
+                      </span>
+                      <span>
+                        <Badge>
+                          {item.currentTransactionStatus ?? item.status}
+                        </Badge>
+                        <small>#{item.transactionNumber}</small>
+                      </span>
+                    </button>
+                  </li>
                 ))}
-              </tbody>
-            </Table>
+              </ul>
+            ) : (
+              <Table>
+                <thead>
+                  <tr>
+                    <th>Transaction #</th>
+                    <th>Time</th>
+                    <th>Member</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {props.history.items.map((item) => (
+                    <tr
+                      key={item.transactionNumber}
+                      data-testid="transaction-history-row"
+                    >
+                      <td>{item.transactionNumber}</td>
+                      <td>{formatTimestamp(item.transactionTime)}</td>
+                      <td>{item.member.maskedReference}</td>
+                      <td>{money(item.currency, item.purchaseAmount)}</td>
+                      <td>
+                        <Badge>
+                          {item.currentTransactionStatus ?? item.status}
+                        </Badge>
+                      </td>
+                      <td>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            props.onOpenReceipt(item.transactionNumber)
+                          }
+                        >
+                          View receipt
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            )}
             {props.history.nextCursor ? (
               <div>
                 <Button

@@ -65,20 +65,20 @@ describe('MerchantApp navigation', () => {
     listMock.mockResolvedValue({ items: [], nextCursor: null });
     // Overview is the default page; give it minimal live data so the
     // default render does not crash.
-    requestMock.mockImplementation(async (path: string) => {
+    requestMock.mockImplementation((path: string) => {
       if (path.endsWith('/profile')) {
-        return { display_name: 'Branch 1' };
+        return Promise.resolve({ display_name: 'Branch 1' });
       }
       if (path.endsWith('/application')) {
-        return { status: 'PENDING' };
+        return Promise.resolve({ status: 'PENDING' });
       }
       if (path.endsWith('/kyc')) {
-        return { status: 'NOT_STARTED' };
+        return Promise.resolve({ status: 'NOT_STARTED' });
       }
       if (path.endsWith('/packages')) {
-        return { items: [] };
+        return Promise.resolve({ items: [] });
       }
-      return { available_balance: '0' };
+      return Promise.resolve({ available_balance: '0' });
     });
   });
 
@@ -87,16 +87,19 @@ describe('MerchantApp navigation', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows Transactions in both the side and bottom navigation', () => {
+  it('preserves desktop navigation and arranges the five merchant mobile tabs', async () => {
     render(<MerchantApp />);
-    // The mobile bottom nav is display:none on desktop widths, so its
-    // links are not role-visible; assert membership via text (both the
-    // side nav link and the bottom nav link render the label).
-    expect(screen.getAllByText('Transactions')).toHaveLength(2);
+    await screen.findByText('MCP available');
     const side = screen.getByRole('navigation', {
       name: 'Merchant navigation',
     });
     expect(within(side).getByText('Transactions')).toBeInTheDocument();
+    const bottom = screen.getByLabelText('Merchant mobile navigation');
+    expect(
+      within(bottom)
+        .getAllByRole('link', { hidden: true })
+        .map((tab) => tab.textContent),
+    ).toEqual(['Home', 'Transaction', 'Wallet', 'Ads', 'More']);
   });
 
   it('navigates to the Transactions page and loads history', async () => {

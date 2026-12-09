@@ -1,5 +1,17 @@
 import { createIdempotencyKey, describeApiError } from '@ipoint/api-client';
 import {
+  ArrowLeft,
+  ChevronRight,
+  CircleCheck,
+  Eye,
+  EyeOff,
+  House,
+  Megaphone,
+  MoreHorizontal,
+  ScanLine,
+  Wallet,
+} from 'lucide-react';
+import {
   Alert,
   AppShell,
   Badge,
@@ -26,7 +38,9 @@ import {
   type ReactNode,
 } from 'react';
 
-import { api } from './api/client';
+import { api, merchantTransactionApi } from './api/client';
+import { money, trimAmount } from './amount';
+import { useMerchantMobile } from './mobile';
 import { TransactionsPage } from './transactions-page';
 
 type MerchantPage =
@@ -36,7 +50,9 @@ type MerchantPage =
   | 'verification'
   | 'packages'
   | 'transactions'
-  | 'mcp';
+  | 'mcp'
+  | 'ads'
+  | 'more';
 type JsonRecord = Record<string, unknown>;
 interface MerchantContext {
   branchId: string;
@@ -53,9 +69,18 @@ const navigation: ReadonlyArray<NavigationItem> = [
   { id: 'transactions', label: 'Transactions' },
   { id: 'mcp', label: 'MCP' },
 ];
+const mobileNavigation: ReadonlyArray<NavigationItem> = [
+  { id: 'overview', label: 'Home', icon: <House size={20} /> },
+  { id: 'transactions', label: 'Transaction', icon: <ScanLine size={20} /> },
+  { id: 'mcp', label: 'Wallet', icon: <Wallet size={20} /> },
+  { id: 'ads', label: 'Ads', icon: <Megaphone size={20} /> },
+  { id: 'more', label: 'More', icon: <MoreHorizontal size={20} /> },
+].map((item) => ({ ...item, href: `#${item.id}` }));
 
 export function MerchantApp() {
+  const mobile = useMerchantMobile();
   const [page, setPage] = useState<MerchantPage>('overview');
+  const [startCheckout, setStartCheckout] = useState(false);
   const [sessionVersion, setSessionVersion] = useState(0);
   const [context, setContextState] = useState<MerchantContext | undefined>(
     readContext,
@@ -83,18 +108,27 @@ export function MerchantApp() {
     window.localStorage.setItem(contextKey, JSON.stringify(value));
     setContextState(value);
   };
-  const navigate = (item: NavigationItem) => setPage(item.id as MerchantPage);
+  const openPage = (next: MerchantPage) => {
+    setStartCheckout(false);
+    setPage(next);
+    if (api.tokens) setSessionExpired(false);
+  };
+  const navigate = (item: NavigationItem) => openPage(item.id as MerchantPage);
+  const signInScreen =
+    mobile && (!api.tokens || page === 'access') && !forcedState;
 
   return (
     <AppShell
-      className="merchant-app"
+      className={`merchant-app${signInScreen ? ' merchant-app--access' : ''}`}
       topBar={
         <TopBar
           brand={<Wordmark />}
           actions={
-            <Badge tone={api.tokens ? 'success' : 'warning'}>
-              {api.tokens ? 'Live API' : 'Sign in'}
-            </Badge>
+            !mobile ? (
+              <Badge tone={api.tokens ? 'success' : 'warning'}>
+                {api.tokens ? 'Live API' : 'Sign in'}
+              </Badge>
+            ) : undefined
           }
         />
       }
@@ -107,12 +141,18 @@ export function MerchantApp() {
         />
       }
       bottomNavigation={
-        <BottomNavigation
-          items={items.filter((item) => item.id !== 'access')}
-          activeId={page}
-          onNavigate={navigate}
-          label="Merchant mobile navigation"
-        />
+        api.tokens && !signInScreen ? (
+          <BottomNavigation
+            items={mobileNavigation}
+            activeId={
+              ['profile', 'verification', 'packages'].includes(page)
+                ? 'more'
+                : page
+            }
+            onNavigate={navigate}
+            label="Merchant mobile navigation"
+          />
+        ) : undefined
       }
     >
       {sessionExpired ? (
@@ -124,11 +164,17 @@ export function MerchantApp() {
         <ForcedState state={forcedState} />
       ) : (
         <MerchantPageView
-          key={`${page}-${sessionVersion}`}
+          key={`${page}-${sessionVersion}-${startCheckout}`}
           page={page}
           context={context}
+          mobile={mobile}
+          startCheckout={startCheckout}
           onContext={updateContext}
-          onNavigate={setPage}
+          onNavigate={openPage}
+          onCheckout={() => {
+            setStartCheckout(true);
+            setPage('transactions');
+          }}
         />
       )}
     </AppShell>
@@ -138,10 +184,14 @@ export function MerchantApp() {
 function MerchantPageView(props: {
   page: MerchantPage;
   context?: MerchantContext;
+  mobile: boolean;
+  startCheckout: boolean;
   onContext: (context: MerchantContext) => void;
   onNavigate: (page: MerchantPage) => void;
+  onCheckout: () => void;
 }) {
-  if (props.page === 'access') return <AccessPage {...props} />;
+  if (props.page === 'access' || (props.mobile && !api.tokens))
+    return <AccessPage {...props} />;
   if (!api.tokens)
     return <SignInRequired onSignIn={() => props.onNavigate('access')} />;
   if (!props.context) return <ContextRequired onSave={props.onContext} />;
@@ -153,19 +203,44 @@ function MerchantPageView(props: {
     case 'packages':
       return <PackagesPage context={props.context} />;
     case 'transactions':
-      return <TransactionsPage context={props.context} />;
+      return (
+        <TransactionsPage
+          context={props.context}
+          mobile={props.mobile}
+          startCheckout={props.startCheckout}
+        />
+      );
     case 'mcp':
-      return <McpPage context={props.context} />;
+      return <McpPage context={props.context} mobile={props.mobile} />;
+    case 'ads':
+      return (
+        <EmptyState
+          title="Advertising Center"
+          description="Merchant ad creation and performance are unavailable in this version."
+        />
+      );
+    case 'more':
+      return <MerchantMore onNavigate={props.onNavigate} />;
     default:
-      return <OverviewPage context={props.context} />;
+      return (
+        <OverviewPage
+          context={props.context}
+          mobile={props.mobile}
+          onNavigate={props.onNavigate}
+          onCheckout={props.onCheckout}
+        />
+      );
   }
 }
 
 function AccessPage(props: {
   context?: MerchantContext;
+  mobile: boolean;
   onContext: (context: MerchantContext) => void;
   onNavigate: (page: MerchantPage) => void;
 }) {
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<unknown>();
   const [notice, setNotice] = useState('');
   const [otp, setOtp] = useState<{ id: string; code: string }>();
@@ -181,233 +256,374 @@ function AccessPage(props: {
   };
   return (
     <>
-      <PageHeader
-        eyebrow="Secure merchant access"
-        title="Account access"
-        description="Registration, OTP verification, login, refresh, and password recovery use the live Auth API."
-      />
+      {props.mobile ? (
+        <header className="merchant-access-header">
+          {mode !== 'login' || api.tokens ? (
+            <button
+              type="button"
+              className="merchant-back"
+              aria-label="Back"
+              onClick={() => {
+                setError(undefined);
+                setNotice('');
+                if (mode === 'login') props.onNavigate('more');
+                else setMode('login');
+              }}
+            >
+              <ArrowLeft size={20} />
+            </button>
+          ) : null}
+          <Wordmark />
+          <h1>
+            {mode === 'login'
+              ? 'Welcome Back'
+              : mode === 'register'
+                ? 'Create Account'
+                : 'Reset Password'}
+          </h1>
+          {mode === 'login' ? <p>Login to your account</p> : null}
+        </header>
+      ) : (
+        <PageHeader
+          eyebrow="Secure merchant access"
+          title="Account access"
+          description="Registration, OTP verification, login, refresh, and password recovery use the live Auth API."
+        />
+      )}
       {error ? <ErrorAlert error={error} /> : null}
       {notice ? (
         <Alert tone="success" title="Request completed">
           {notice}
         </Alert>
       ) : null}
-      <div className="merchant-two-column">
-        <Card>
-          <SectionHeading title="Login" />
-          <LiveForm
-            submitLabel="Login"
-            onSubmit={(data) =>
-              run(async () => {
-                await api.login(text(data, 'email'), text(data, 'password'));
-                props.onContext({
-                  branchId: text(data, 'branchId'),
-                  marketId: text(data, 'marketId'),
-                });
-                props.onNavigate('overview');
-              })
-            }
-          >
-            <Field name="email" label="Login email" type="email" required />
-            <Field
-              name="password"
-              label="Password"
-              type="password"
-              required
-              minLength={12}
-            />
-            <Field
-              name="branchId"
-              label="Branch ID"
-              required
-              defaultValue={props.context?.branchId}
-            />
-            <Field
-              name="marketId"
-              label="Market ID"
-              required
-              defaultValue={props.context?.marketId}
-            />
-          </LiveForm>
-          {api.tokens ? (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                api.clearSession();
-                setNotice('Signed out locally.');
-              }}
+      <div
+        className={
+          props.mobile ? 'merchant-access-forms' : 'merchant-two-column'
+        }
+      >
+        {!props.mobile || mode === 'login' ? (
+          <Card>
+            {!props.mobile ? <SectionHeading title="Login" /> : null}
+            <LiveForm
+              submitLabel="Login"
+              onSubmit={(data) =>
+                run(async () => {
+                  await api.login(text(data, 'email'), text(data, 'password'));
+                  props.onContext({
+                    branchId: text(data, 'branchId'),
+                    marketId: text(data, 'marketId'),
+                  });
+                  props.onNavigate('overview');
+                })
+              }
             >
-              Sign out
-            </Button>
-          ) : null}
-        </Card>
-        <Card>
-          <SectionHeading title="Register merchant" />
-          <LiveForm
-            submitLabel={otp ? 'Verify OTP and register' : 'Issue email OTP'}
-            onSubmit={(data) =>
-              run(async () => {
-                const email = text(data, 'email');
-                if (!otp) {
-                  const issued = await api.request<{
-                    otp_id: string;
-                    development_code?: string;
-                  }>('/auth/otp/issue', {
-                    method: 'POST',
-                    anonymous: true,
-                    body: { destination: email, purpose: 'EMAIL_VERIFICATION' },
-                  });
-                  setOtp({
-                    id: issued.otp_id,
-                    code: issued.development_code ?? '',
-                  });
-                  setNotice(
-                    'OTP issued. Enter the delivered code and submit again.',
-                  );
-                  return;
-                }
-                const code = text(data, 'otpCode') || otp.code;
-                await api.request('/auth/otp/verify', {
-                  method: 'POST',
-                  anonymous: true,
-                  body: { otp_id: otp.id, code },
-                });
-                const registered = await api.request<{ branch_id: string }>(
-                  '/merchant/register',
-                  {
-                    method: 'POST',
-                    anonymous: true,
-                    idempotencyKey: createIdempotencyKey(),
-                    body: {
-                      email,
-                      password: text(data, 'password'),
-                      otp_id: otp.id,
-                      otp_code: code,
-                      market_id: text(data, 'marketId'),
-                      account_country: text(data, 'country'),
-                      channel: text(data, 'channel'),
-                      display_name: text(data, 'displayName'),
-                      phone: text(data, 'phone') || undefined,
-                      terms_version: text(data, 'termsVersion'),
-                      locale: 'en-MY',
-                    },
-                  },
-                );
-                props.onContext({
-                  branchId: registered.branch_id,
-                  marketId: text(data, 'marketId'),
-                });
-                await api.login(email, text(data, 'password'));
-                setNotice('Merchant registered and authenticated.');
-                props.onNavigate('profile');
-              })
-            }
-          >
-            <Field name="email" label="Email" type="email" required />
-            <Field
-              name="password"
-              label="Password"
-              type="password"
-              required
-              minLength={12}
-            />
-            <Field name="displayName" label="Business display name" required />
-            <Field name="phone" label="Phone" />
-            <Field name="marketId" label="Market ID" required />
-            <Field
-              name="country"
-              label="Account country"
-              defaultValue="MY"
-              required
-              maxLength={2}
-            />
-            <Field name="channel" label="Channel" defaultValue="web" required />
-            <Field
-              name="termsVersion"
-              label="Terms version"
-              defaultValue="merchant-terms-v1"
-              required
-            />
-            {otp ? (
-              <Field
-                name="otpCode"
-                label="OTP code"
-                defaultValue={otp.code}
-                required
-              />
-            ) : null}
-          </LiveForm>
-        </Card>
-        <Card>
-          <SectionHeading title="Password reset" />
-          <LiveForm
-            submitLabel={
-              resetOtp ? 'Verify and reset password' : 'Issue reset OTP'
-            }
-            onSubmit={(data) =>
-              run(async () => {
-                const email = text(data, 'email');
-                if (!resetOtp) {
-                  const issued = await api.request<{
-                    otp_id: string;
-                    development_code?: string;
-                  }>('/auth/otp/issue', {
-                    method: 'POST',
-                    anonymous: true,
-                    body: { destination: email, purpose: 'PASSWORD_RESET' },
-                  });
-                  setResetOtp({
-                    id: issued.otp_id,
-                    code: issued.development_code ?? '',
-                  });
-                  setNotice('Password reset OTP issued.');
-                  return;
-                }
-                const code = text(data, 'otpCode') || resetOtp.code;
-                await api.request('/auth/otp/verify', {
-                  method: 'POST',
-                  anonymous: true,
-                  body: { otp_id: resetOtp.id, code },
-                });
-                await api.request('/auth/password/reset', {
-                  method: 'POST',
-                  anonymous: true,
-                  body: {
-                    otp_id: resetOtp.id,
-                    new_password: text(data, 'newPassword'),
-                  },
-                });
-                setNotice('Password reset completed.');
-                setResetOtp(undefined);
-              })
-            }
-          >
-            <Field name="email" label="Login email" type="email" required />
-            {resetOtp ? (
-              <>
+              <Field name="email" label="Login email" type="email" required />
+              {props.mobile ? (
+                <FormField label="Password" htmlFor="merchant-login-password">
+                  <div className="merchant-password-control">
+                    <Input
+                      id="merchant-login-password"
+                      name="password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      required
+                      minLength={12}
+                    />
+                    <button
+                      type="button"
+                      className="merchant-back"
+                      aria-label={
+                        showPassword ? 'Hide password' : 'Show password'
+                      }
+                      aria-controls="merchant-login-password"
+                      onClick={() => setShowPassword(!showPassword)}
+                    >
+                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                </FormField>
+              ) : (
                 <Field
-                  name="otpCode"
-                  label="OTP code"
-                  defaultValue={resetOtp.code}
-                  required
-                />
-                <Field
-                  name="newPassword"
-                  label="New password"
+                  name="password"
+                  label="Password"
                   type="password"
                   required
                   minLength={12}
                 />
-              </>
+              )}
+              <div className="merchant-login-context">
+                {props.mobile ? <p>Store access</p> : null}
+                <Field
+                  name="branchId"
+                  label="Branch ID"
+                  required
+                  defaultValue={props.context?.branchId}
+                />
+                <Field
+                  name="marketId"
+                  label="Market ID"
+                  required
+                  defaultValue={props.context?.marketId}
+                />
+              </div>
+              {props.mobile ? (
+                <button
+                  type="button"
+                  className="merchant-text-action merchant-forgot"
+                  onClick={() => setMode('reset')}
+                >
+                  Forgot Password?
+                </button>
+              ) : null}
+            </LiveForm>
+            {props.mobile ? (
+              <p className="merchant-register-link">
+                Don’t have an account?{' '}
+                <button
+                  type="button"
+                  className="merchant-text-action"
+                  onClick={() => setMode('register')}
+                >
+                  Register
+                </button>
+              </p>
             ) : null}
-          </LiveForm>
-        </Card>
+            {api.tokens ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  api.clearSession();
+                  setNotice('Signed out locally.');
+                }}
+              >
+                Sign out
+              </Button>
+            ) : null}
+          </Card>
+        ) : null}
+        {!props.mobile || mode === 'register' ? (
+          <Card>
+            {!props.mobile ? (
+              <SectionHeading title="Register merchant" />
+            ) : null}
+            <LiveForm
+              submitLabel={otp ? 'Verify OTP and register' : 'Issue email OTP'}
+              onSubmit={(data) =>
+                run(async () => {
+                  const email = text(data, 'email');
+                  if (!otp) {
+                    const issued = await api.request<{
+                      otp_id: string;
+                      development_code?: string;
+                    }>('/auth/otp/issue', {
+                      method: 'POST',
+                      anonymous: true,
+                      body: {
+                        destination: email,
+                        purpose: 'EMAIL_VERIFICATION',
+                      },
+                    });
+                    setOtp({
+                      id: issued.otp_id,
+                      code: issued.development_code ?? '',
+                    });
+                    setNotice(
+                      'OTP issued. Enter the delivered code and submit again.',
+                    );
+                    return;
+                  }
+                  const code = text(data, 'otpCode') || otp.code;
+                  await api.request('/auth/otp/verify', {
+                    method: 'POST',
+                    anonymous: true,
+                    body: { otp_id: otp.id, code },
+                  });
+                  const registered = await api.request<{ branch_id: string }>(
+                    '/merchant/register',
+                    {
+                      method: 'POST',
+                      anonymous: true,
+                      idempotencyKey: createIdempotencyKey(),
+                      body: {
+                        email,
+                        password: text(data, 'password'),
+                        otp_id: otp.id,
+                        otp_code: code,
+                        market_id: text(data, 'marketId'),
+                        account_country: text(data, 'country'),
+                        channel: text(data, 'channel'),
+                        display_name: text(data, 'displayName'),
+                        phone: text(data, 'phone') || undefined,
+                        terms_version: text(data, 'termsVersion'),
+                        locale: 'en-MY',
+                      },
+                    },
+                  );
+                  props.onContext({
+                    branchId: registered.branch_id,
+                    marketId: text(data, 'marketId'),
+                  });
+                  await api.login(email, text(data, 'password'));
+                  setNotice('Merchant registered and authenticated.');
+                  props.onNavigate('profile');
+                })
+              }
+            >
+              <Field name="email" label="Email" type="email" required />
+              <Field
+                name="password"
+                label="Password"
+                type="password"
+                required
+                minLength={12}
+              />
+              <Field
+                name="displayName"
+                label="Business display name"
+                required
+              />
+              <Field name="phone" label="Phone" />
+              <Field name="marketId" label="Market ID" required />
+              <Field
+                name="country"
+                label="Account country"
+                defaultValue="MY"
+                required
+                maxLength={2}
+              />
+              <Field
+                name="channel"
+                label="Channel"
+                defaultValue="web"
+                required
+              />
+              <Field
+                name="termsVersion"
+                label="Terms version"
+                defaultValue="merchant-terms-v1"
+                required
+              />
+              {otp ? (
+                <Field
+                  name="otpCode"
+                  label="OTP code"
+                  defaultValue={otp.code}
+                  required
+                />
+              ) : null}
+            </LiveForm>
+          </Card>
+        ) : null}
+        {!props.mobile || mode === 'reset' ? (
+          <Card>
+            {!props.mobile ? <SectionHeading title="Password reset" /> : null}
+            <LiveForm
+              submitLabel={
+                resetOtp ? 'Verify and reset password' : 'Issue reset OTP'
+              }
+              onSubmit={(data) =>
+                run(async () => {
+                  const email = text(data, 'email');
+                  if (!resetOtp) {
+                    const issued = await api.request<{
+                      otp_id: string;
+                      development_code?: string;
+                    }>('/auth/otp/issue', {
+                      method: 'POST',
+                      anonymous: true,
+                      body: { destination: email, purpose: 'PASSWORD_RESET' },
+                    });
+                    setResetOtp({
+                      id: issued.otp_id,
+                      code: issued.development_code ?? '',
+                    });
+                    setNotice('Password reset OTP issued.');
+                    return;
+                  }
+                  const code = text(data, 'otpCode') || resetOtp.code;
+                  await api.request('/auth/otp/verify', {
+                    method: 'POST',
+                    anonymous: true,
+                    body: { otp_id: resetOtp.id, code },
+                  });
+                  await api.request('/auth/password/reset', {
+                    method: 'POST',
+                    anonymous: true,
+                    body: {
+                      otp_id: resetOtp.id,
+                      new_password: text(data, 'newPassword'),
+                    },
+                  });
+                  setNotice('Password reset completed.');
+                  setResetOtp(undefined);
+                })
+              }
+            >
+              <Field name="email" label="Login email" type="email" required />
+              {resetOtp ? (
+                <>
+                  <Field
+                    name="otpCode"
+                    label="OTP code"
+                    defaultValue={resetOtp.code}
+                    required
+                  />
+                  <Field
+                    name="newPassword"
+                    label="New password"
+                    type="password"
+                    required
+                    minLength={12}
+                  />
+                </>
+              ) : null}
+            </LiveForm>
+          </Card>
+        ) : null}
       </div>
     </>
   );
 }
 
-function OverviewPage({ context }: { context: MerchantContext }) {
+function MerchantMore({
+  onNavigate,
+}: {
+  onNavigate: (page: MerchantPage) => void;
+}) {
+  const sections: Array<{ page: MerchantPage; label: string }> = [
+    { page: 'profile', label: 'Merchant Profile' },
+    { page: 'verification', label: 'KYC Verification' },
+    { page: 'packages', label: 'Service Fee Profiles' },
+    { page: 'access', label: 'Account Access' },
+  ];
+  return (
+    <section className="merchant-phone-section">
+      <PageHeader title="More" />
+      <Card className="merchant-more">
+        {sections.map(({ page, label }) => (
+          <button type="button" key={page} onClick={() => onNavigate(page)}>
+            {label}
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
+        ))}
+      </Card>
+    </section>
+  );
+}
+
+function OverviewPage({
+  context,
+  mobile,
+  onNavigate,
+  onCheckout,
+}: {
+  context: MerchantContext;
+  mobile: boolean;
+  onNavigate: (page: MerchantPage) => void;
+  onCheckout: () => void;
+}) {
   const resource = useLiveResource(async () => {
     const options = { marketId: context.marketId };
     const [profile, application, kyc, packages, mcp] = await Promise.all([
@@ -439,48 +655,193 @@ function OverviewPage({ context }: { context: MerchantContext }) {
       resource={resource}
       emptyMessage="No merchant branch data is available."
     >
-      {(data) => (
-        <>
-          <PageHeader
-            eyebrow={`Branch ${context.branchId}`}
-            title={display(
-              data.profile.display_name ?? data.profile.name,
-              'Merchant overview',
-            )}
-            description="Live onboarding, package, and MCP state from PostgreSQL-backed APIs."
-            actions={
-              <Button variant="secondary" onClick={resource.reload}>
-                Refresh
-              </Button>
-            }
+      {(data) =>
+        mobile ? (
+          <MobileOverview
+            context={context}
+            {...data}
+            onNavigate={onNavigate}
+            onCheckout={onCheckout}
+            onRefresh={resource.reload}
           />
-          <div className="merchant-stat-grid">
-            <LiveCard
-              title="Operational status"
-              value={display(
-                data.application.operational_status ??
-                  data.profile.operational_status ??
-                  data.profile.status,
-                'Pending',
-              ).replaceAll('_', ' ')}
+        ) : (
+          <>
+            <PageHeader
+              eyebrow={`Branch ${context.branchId}`}
+              title={display(
+                data.profile.display_name ?? data.profile.name,
+                'Merchant overview',
+              )}
+              description="Live onboarding, package, and MCP state from PostgreSQL-backed APIs."
+              actions={
+                <Button variant="secondary" onClick={resource.reload}>
+                  Refresh
+                </Button>
+              }
             />
-            <LiveCard
-              title="Application"
-              value={nestedStatus(data.application)}
-            />
-            <LiveCard title="KYC" value={nestedStatus(data.kyc)} />
-            <LiveCard
-              title="MCP available"
-              value={display(data.mcp.available_balance, '0')}
-            />
-          </div>
-          <Card>
-            <SectionHeading title="Activation evidence" />
-            <JsonDetails value={data} />
-          </Card>
-        </>
-      )}
+            <div className="merchant-stat-grid">
+              <LiveCard
+                title="Operational status"
+                value={display(
+                  data.application.operational_status ??
+                    data.profile.operational_status ??
+                    data.profile.status,
+                  'Pending',
+                ).replaceAll('_', ' ')}
+              />
+              <LiveCard
+                title="Application"
+                value={nestedStatus(data.application)}
+              />
+              <LiveCard title="KYC" value={nestedStatus(data.kyc)} />
+              <LiveCard
+                title="MCP available"
+                value={display(data.mcp.available_balance, '0')}
+              />
+            </div>
+            <Card>
+              <SectionHeading title="Activation evidence" />
+              <JsonDetails value={data} />
+            </Card>
+          </>
+        )
+      }
     </ResourceBoundary>
+  );
+}
+
+function MobileOverview({
+  context,
+  profile,
+  application,
+  kyc,
+  mcp,
+  onNavigate,
+  onCheckout,
+  onRefresh,
+}: {
+  context: MerchantContext;
+  profile: JsonRecord;
+  application: JsonRecord;
+  kyc: JsonRecord;
+  mcp: JsonRecord;
+  onNavigate: (page: MerchantPage) => void;
+  onCheckout: () => void;
+  onRefresh: () => void;
+}) {
+  const recent = useLiveResource(
+    () => merchantTransactionApi.list({ branchId: context.branchId, limit: 3 }),
+    [context.branchId],
+  );
+  const status = display(
+    application.operational_status ?? profile.operational_status,
+    'Unknown',
+  );
+  const balance = display(mcp.available_balance);
+  const ready = status === 'ACTIVE';
+  return (
+    <div className="merchant-home">
+      <header className="merchant-home-title">
+        <div>
+          <p>Merchant Dashboard</p>
+          <h1>
+            {display(
+              profile.display_name ?? profile.name,
+              recent.data?.items[0]?.merchant.branchName ?? 'Welcome Back',
+            )}
+          </h1>
+        </div>
+        <button
+          className="merchant-text-action"
+          type="button"
+          onClick={() => {
+            onRefresh();
+            recent.reload();
+          }}
+        >
+          Refresh
+        </button>
+      </header>
+      <Card
+        className={`merchant-health${ready ? ' merchant-health--active' : ''}`}
+      >
+        <div>
+          <p>Merchant Health</p>
+          <strong>{ready ? 'Active' : status.replaceAll('_', ' ')}</strong>
+          <small>
+            Application: {nestedStatus(application)} · KYC: {nestedStatus(kyc)}
+          </small>
+        </div>
+        {ready ? <CircleCheck size={25} aria-hidden="true" /> : null}
+      </Card>
+      <button
+        type="button"
+        className="merchant-home-balance"
+        onClick={() => onNavigate('mcp')}
+      >
+        <span>MCP Balance</span>
+        <strong>
+          {balance ? trimAmount(balance) : '—'} <small>MCP</small>
+        </strong>
+        <span>
+          Available balance <ChevronRight size={16} aria-hidden="true" />
+        </span>
+      </button>
+      <section aria-labelledby="merchant-quick-actions">
+        <h2 id="merchant-quick-actions">Quick Actions</h2>
+        <div className="merchant-quick-actions">
+          <button type="button" onClick={onCheckout}>
+            <ScanLine aria-hidden="true" />
+            New Transaction
+          </button>
+          <button type="button" onClick={() => onNavigate('mcp')}>
+            <Wallet aria-hidden="true" />
+            Wallet
+          </button>
+          <button type="button" onClick={() => onNavigate('ads')}>
+            <Megaphone aria-hidden="true" />
+            Ads
+          </button>
+          <button type="button" onClick={() => onNavigate('more')}>
+            <MoreHorizontal aria-hidden="true" />
+            More
+          </button>
+        </div>
+      </section>
+      <section aria-labelledby="merchant-recent-transactions">
+        <div className="merchant-home-section-heading">
+          <h2 id="merchant-recent-transactions">Recent Transactions</h2>
+          <button
+            type="button"
+            className="merchant-text-action"
+            onClick={() => onNavigate('transactions')}
+          >
+            View all
+          </button>
+        </div>
+        <ResourceBoundary resource={recent}>
+          {({ items }) =>
+            items.length ? (
+              <ul className="merchant-recent-sales">
+                {items.map((item) => (
+                  <li key={item.transactionNumber}>
+                    <div>
+                      <strong>
+                        {money(item.currency, item.purchaseAmount)}
+                      </strong>
+                      <small>#{item.transactionNumber}</small>
+                    </div>
+                    <span>{item.currentTransactionStatus ?? item.status}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="merchant-muted">No transactions yet.</p>
+            )
+          }
+        </ResourceBoundary>
+      </section>
+    </div>
   );
 }
 
@@ -862,9 +1223,18 @@ function PackagesPage({ context }: { context: MerchantContext }) {
               </thead>
               <tbody>
                 {data.items.map((item) => (
-                  <tr key={String(item.id)}>
-                    <td>{String(item.name ?? item.code ?? item.id)}</td>
-                    <td>{display(item.rate)}%</td>
+                  <tr key={String(item.assignment_id ?? item.id)}>
+                    <td>
+                      {display(item.name ?? item.code, 'Special service fee')}
+                    </td>
+                    <td>
+                      {trimAmount(
+                        display(
+                          item.version_rate ?? item.special_rate ?? item.rate,
+                        ),
+                      )}
+                      %
+                    </td>
                     <td>
                       <Badge>{String(item.status)}</Badge>
                     </td>
@@ -875,7 +1245,7 @@ function PackagesPage({ context }: { context: MerchantContext }) {
                         variant="secondary"
                         onClick={() =>
                           action(
-                            `/merchant/branches/${context.branchId}/packages/assignments/${String(item.id)}/${String(item.status).toUpperCase() === 'PAUSED' ? 'resume' : 'pause'}`,
+                            `/merchant/branches/${context.branchId}/packages/assignments/${String(item.assignment_id ?? item.id)}/${String(item.status).toUpperCase() === 'PAUSED' ? 'resume' : 'pause'}`,
                             'PATCH',
                           )
                         }
@@ -914,7 +1284,13 @@ function PackagesPage({ context }: { context: MerchantContext }) {
   );
 }
 
-function McpPage({ context }: { context: MerchantContext }) {
+function McpPage({
+  context,
+  mobile,
+}: {
+  context: MerchantContext;
+  mobile: boolean;
+}) {
   const resource = useLiveResource(
     async () => ({
       summary: await api.request<JsonRecord>(
@@ -935,46 +1311,97 @@ function McpPage({ context }: { context: MerchantContext }) {
       {(data) => (
         <>
           <PageHeader
-            eyebrow="Append-only merchant credit"
-            title="MCP account"
-            description="Balances and entries load from the immutable MCP ledger."
+            eyebrow={mobile ? undefined : 'Append-only merchant credit'}
+            title={mobile ? 'MCP Wallet' : 'MCP account'}
+            description={
+              mobile
+                ? undefined
+                : 'Balances and entries load from the immutable MCP ledger.'
+            }
           />
           {error ? <ErrorAlert error={error} /> : null}
           {notice ? <Alert tone="success">{notice}</Alert> : null}
-          <div className="merchant-stat-grid">
-            <LiveCard
-              title="Available"
-              value={display(data.summary.available_balance, '0')}
-            />
-            <LiveCard
-              title="Total"
-              value={display(data.summary.total_balance, '0')}
-            />
-            <LiveCard title="Status" value={display(data.summary.status)} />
-          </div>
+          {mobile ? (
+            <Card className="merchant-wallet-balance">
+              <div>Available MCP</div>
+              <strong>
+                {trimAmount(display(data.summary.available_balance)) || '—'}{' '}
+                <small>MCP</small>
+              </strong>
+              <div>
+                Account status: {display(data.summary.status, 'Unknown')}
+              </div>
+            </Card>
+          ) : (
+            <div className="merchant-stat-grid">
+              <LiveCard
+                title="Available"
+                value={display(data.summary.available_balance, '0')}
+              />
+              <LiveCard
+                title="Total"
+                value={display(data.summary.total_balance, '0')}
+              />
+              <LiveCard title="Status" value={display(data.summary.status)} />
+            </div>
+          )}
           <Card>
-            <Table>
-              <thead>
-                <tr>
-                  <th>Sequence</th>
-                  <th>Type</th>
-                  <th>Direction</th>
-                  <th>Amount</th>
-                  <th>Time</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.ledger.items.map((item) => (
-                  <tr key={String(item.id)}>
-                    <td>{String(item.sequence)}</td>
-                    <td>{String(item.entryType ?? item.entry_type)}</td>
-                    <td>{String(item.direction)}</td>
-                    <td>{String(item.amount)}</td>
-                    <td>{String(item.createdAt ?? item.created_at)}</td>
+            {mobile ? (
+              <>
+                <SectionHeading title="MCP History" />
+                {data.ledger.items.length ? (
+                  <ul className="merchant-recent-sales">
+                    {data.ledger.items.map((item) => (
+                      <li key={String(item.id)}>
+                        <div>
+                          <strong>
+                            {display(
+                              item.entryType ?? item.entry_type,
+                            ).replaceAll('_', ' ')}
+                          </strong>
+                          <small>
+                            {display(item.createdAt ?? item.created_at)}
+                          </small>
+                        </div>
+                        <strong>
+                          {item.direction === 'DEBIT'
+                            ? '−'
+                            : item.direction === 'CREDIT'
+                              ? '+'
+                              : ''}
+                          {trimAmount(display(item.amount))} MCP
+                        </strong>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="merchant-muted">No MCP entries yet.</p>
+                )}
+              </>
+            ) : (
+              <Table>
+                <thead>
+                  <tr>
+                    <th>Sequence</th>
+                    <th>Type</th>
+                    <th>Direction</th>
+                    <th>Amount</th>
+                    <th>Time</th>
                   </tr>
-                ))}
-              </tbody>
-            </Table>
+                </thead>
+                <tbody>
+                  {data.ledger.items.map((item) => (
+                    <tr key={String(item.id)}>
+                      <td>{String(item.sequence)}</td>
+                      <td>{String(item.entryType ?? item.entry_type)}</td>
+                      <td>{String(item.direction)}</td>
+                      <td>{String(item.amount)}</td>
+                      <td>{String(item.createdAt ?? item.created_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            )}
           </Card>
           <div className="merchant-two-column">
             <Card>
