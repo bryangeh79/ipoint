@@ -55,3 +55,11 @@ Pass when exactly one result is returned, its amount and currency match the rece
 ## Desktop rehearsal evidence
 
 On 2026-12-07 the BW-MC1 browser scenario passed on checkout revision `1b799e2a` using disposable PostgreSQL. The receipt opened again from merchant history. The query above returned one CONFIRMED MYR 100 transaction, a MYR 10 MCP debit and 1 in every count column. The field tester should record the actual site's receipt number, quoted fee and device observations in the blank form above.
+
+## Merchant phone-sized browser rehearsal, 2026-12-09
+
+Checkout `1873db01` served the merchant build on the Wi-Fi interface and reused the running member preview's loopback API and isolated PostgreSQL 17 database. Chromium at 390 × 844 signed in through that LAN origin as the existing test store's primary owner (HTTP 200). The branch was active in MY and the retained test receipt used MYR. Transaction history and receipt detail each returned HTTP 200. The retained MYR 100 receipt showed CONFIRMED, and the New transaction form opened without page-level horizontal overflow. This rehearsal stopped at the form and created no sale. The merchant web suite passed 24 tests with an existing React `act` warning.
+
+The account form's Branch ID requires the branch UUID for the profile, application, KYC, packages and MCP endpoints. A public merchant identifier caused all five reads to return HTTP 500. With the fixture's UUID, profile, KYC, packages and MCP returned HTTP 200. The application lookup returned HTTP 404 because the isolated fixture has no application row, and Overview presents that error for its combined request. Transactions remained usable from the mobile navigation.
+
+Bryan's physical phone access, checkout scanner input and a new field sale remain pending. The merchant form accepts scanner keyboard input or pasted QR token text.
