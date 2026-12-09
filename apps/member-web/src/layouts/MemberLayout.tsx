@@ -34,6 +34,14 @@ const NAV_ITEMS = [
   { id: 'profile', href: '/profile', icon: <User size={20} /> },
 ] as const;
 
+const BOTTOM_NAV_IDS = new Set([
+  'home',
+  'merchants',
+  'wallet',
+  'team',
+  'profile',
+]);
+
 export function MemberLayout({ children }: MemberLayoutProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -45,6 +53,7 @@ export function MemberLayout({ children }: MemberLayoutProps) {
     ...item,
     label: t(`nav.${item.id}`),
   }));
+  const bottomNavItems = navItems.filter((item) => BOTTOM_NAV_IDS.has(item.id));
 
   const activeSegment = location.pathname.split('/')[1] ?? 'home';
   const activeId =
@@ -108,7 +117,7 @@ export function MemberLayout({ children }: MemberLayoutProps) {
       sideNavigation={sideNav}
       bottomNavigation={
         <BottomNavigation
-          items={navItems}
+          items={bottomNavItems}
           activeId={activeId}
           onNavigate={(navItem) => {
             const found = navItems.find((n) => n.id === navItem.id);

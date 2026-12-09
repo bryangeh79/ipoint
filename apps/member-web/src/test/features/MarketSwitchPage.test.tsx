@@ -86,6 +86,26 @@ function renderMarketSwitchPage(client: ApiClient) {
   );
 }
 
+function canonicalMarkets(
+  markets: Array<{
+    id: string;
+    code: string;
+    name: string;
+    currency: string;
+    isActive: boolean;
+  }>,
+) {
+  const enabledMarkets = markets.map((market, index) => ({
+    id: market.id,
+    code: market.code,
+    name: market.name,
+    isEnabled: market.isActive,
+    isCurrent: index === 0,
+    sortOrder: index + 1,
+  }));
+  return { currentMarket: enabledMarkets[0]!, enabledMarkets };
+}
+
 describe('MarketSwitchPage', () => {
   let client: ApiClient;
   let user: ReturnType<typeof userEvent.setup>;
@@ -103,9 +123,9 @@ describe('MarketSwitchPage', () => {
     it('shows markets and current market', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/markets') {
+          if (path === '/members/me/market') {
             return {
-              data: [
+              data: canonicalMarkets([
                 {
                   id: 'm1',
                   code: 'MY',
@@ -127,11 +147,11 @@ describe('MarketSwitchPage', () => {
                   currency: 'VND',
                   isActive: false,
                 },
-              ],
+              ]),
               requestId: 'req-1',
             };
           }
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -163,9 +183,9 @@ describe('MarketSwitchPage', () => {
     it('shows coming soon badge for inactive markets', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/markets') {
+          if (path === '/members/me/market') {
             return {
-              data: [
+              data: canonicalMarkets([
                 {
                   id: 'm1',
                   code: 'MY',
@@ -180,11 +200,11 @@ describe('MarketSwitchPage', () => {
                   currency: 'VND',
                   isActive: false,
                 },
-              ],
+              ]),
               requestId: 'req-1',
             };
           }
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -212,9 +232,9 @@ describe('MarketSwitchPage', () => {
     it('switches market on button click', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/markets') {
+          if (path === '/members/me/market') {
             return {
-              data: [
+              data: canonicalMarkets([
                 {
                   id: 'm1',
                   code: 'MY',
@@ -229,11 +249,11 @@ describe('MarketSwitchPage', () => {
                   currency: 'SGD',
                   isActive: true,
                 },
-              ],
+              ]),
               requestId: 'req-1',
             };
           }
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -249,8 +269,16 @@ describe('MarketSwitchPage', () => {
         },
       );
 
-      (globalApiClient.post as ReturnType<typeof vi.fn>).mockResolvedValue({
-        data: { success: true },
+      (globalApiClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: canonicalMarkets([
+          {
+            id: 'm2',
+            code: 'SG',
+            name: 'Singapore',
+            currency: 'SGD',
+            isActive: true,
+          },
+        ]),
         requestId: 'req-3',
       });
 
@@ -263,9 +291,12 @@ describe('MarketSwitchPage', () => {
       await user.click(screen.getByText('Switch to Singapore'));
 
       await waitFor(() => {
-        expect(globalApiClient.post).toHaveBeenCalledWith('/markets/switch', {
-          marketCode: 'SG',
-        });
+        expect(globalApiClient.patch).toHaveBeenCalledWith(
+          '/members/me/market',
+          {
+            marketId: 'm2',
+          },
+        );
       });
     });
   });
@@ -274,9 +305,9 @@ describe('MarketSwitchPage', () => {
     it('shows error when market switch fails', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/markets') {
+          if (path === '/members/me/market') {
             return {
-              data: [
+              data: canonicalMarkets([
                 {
                   id: 'm1',
                   code: 'MY',
@@ -291,11 +322,11 @@ describe('MarketSwitchPage', () => {
                   currency: 'SGD',
                   isActive: true,
                 },
-              ],
+              ]),
               requestId: 'req-1',
             };
           }
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -311,7 +342,7 @@ describe('MarketSwitchPage', () => {
         },
       );
 
-      (globalApiClient.post as ReturnType<typeof vi.fn>).mockRejectedValue(
+      (globalApiClient.patch as ReturnType<typeof vi.fn>).mockRejectedValue(
         new ApiError(500, { message: 'Internal server error' }),
       );
 

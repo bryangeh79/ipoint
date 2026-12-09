@@ -113,6 +113,12 @@ function sideNav() {
   return screen.getByRole('navigation', { name: 'Primary navigation' });
 }
 
+function bottomNav() {
+  const nav = document.querySelector<HTMLElement>('.ip-bottom-navigation');
+  expect(nav).not.toBeNull();
+  return nav!;
+}
+
 describe('MemberLayout', () => {
   let user: ReturnType<typeof userEvent.setup>;
 
@@ -135,6 +141,19 @@ describe('MemberLayout', () => {
     expect(within(nav).getByText('My Team')).toBeInTheDocument();
     expect(within(nav).getByText('Redemption')).toBeInTheDocument();
     expect(within(nav).getByText('Profile')).toBeInTheDocument();
+  });
+
+  it('keeps mobile navigation focused on five primary destinations', () => {
+    renderLayout();
+    const nav = bottomNav();
+    expect(within(nav).getAllByRole('link', { hidden: true })).toHaveLength(5);
+    expect(within(nav).getByText('Home')).toBeInTheDocument();
+    expect(within(nav).getByText('Merchants')).toBeInTheDocument();
+    expect(within(nav).getByText('Wallet')).toBeInTheDocument();
+    expect(within(nav).getByText('My Team')).toBeInTheDocument();
+    expect(within(nav).getByText('Profile')).toBeInTheDocument();
+    expect(within(nav).queryByText('Rewards')).not.toBeInTheDocument();
+    expect(within(nav).queryByText('Redemption')).not.toBeInTheDocument();
   });
 
   it('navigates to the wallet page when the Wallet nav item is clicked', async () => {

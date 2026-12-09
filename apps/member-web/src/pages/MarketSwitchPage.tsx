@@ -9,14 +9,18 @@ interface Market {
   id: string;
   code: string;
   name: string;
-  currency: string;
-  isActive: boolean;
-  isCurrent?: boolean;
+  isEnabled: boolean;
+  isCurrent: boolean;
+  sortOrder: number;
 }
 
-interface ProfileInfo {
+interface MemberInfo {
   countryCode?: string;
-  marketCode?: string;
+}
+
+interface MemberMarketInfo {
+  currentMarket: Market;
+  enabledMarkets: Market[];
 }
 
 type FetchState = 'idle' | 'loading' | 'error' | 'success';
@@ -27,7 +31,7 @@ export function MarketSwitchPage() {
   const abortController = useAbortController();
 
   const [markets, setMarkets] = useState<Market[]>([]);
-  const [profile, setProfile] = useState<ProfileInfo | null>(null);
+  const [member, setMember] = useState<MemberInfo | null>(null);
   const [fetchState, setFetchState] = useState<FetchState>('idle');
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [switchState, setSwitchState] = useState<SwitchState>('idle');
@@ -40,30 +44,19 @@ export function MarketSwitchPage() {
     setFetchState('loading');
     setFetchError(null);
     try {
-      // Fetch both markets list and current profile in parallel
-      const [marketsRes, profileRes] = await Promise.all([
-        apiClient.get<{ data: Market[] }>('/markets', {
+      const [marketRes, memberRes] = await Promise.all([
+        apiClient.get<MemberMarketInfo>('/members/me/market', {
           signal: abortController.signal,
         }),
-        apiClient.get<{ data: ProfileInfo }>('/profile', {
+        apiClient.get<MemberInfo>('/members/me', {
           signal: abortController.signal,
         }),
       ]);
 
-      const marketsData = ((marketsRes.data as Record<string, unknown>)?.data ??
-        marketsRes.data) as Market[];
-      const profileData = ((profileRes.data as Record<string, unknown>)?.data ??
-        profileRes.data) as ProfileInfo;
-
-      setProfile(profileData);
-      setCurrentMarketCode(profileData.marketCode ?? null);
-
-      // Mark current market
-      const updatedMarkets = marketsData.map((m: Market) => ({
-        ...m,
-        isCurrent: m.code === profileData.marketCode,
-      }));
-      setMarkets(updatedMarkets);
+      const marketData = marketRes.data;
+      setMember(memberRes.data);
+      setCurrentMarketCode(marketData.currentMarket.code);
+      setMarkets(marketData.enabledMarkets);
       setFetchState('success');
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -77,13 +70,17 @@ export function MarketSwitchPage() {
   }, [fetchData]);
 
   const handleSwitch = useCallback(
-    async (marketCode: string) => {
+    async (marketId: string) => {
       if (switchState === 'switching') return;
       setSwitchState('switching');
       setSwitchError(null);
 
       try {
-        await apiClient.post('/markets/switch', { marketCode });
+        const response = await apiClient.patch<MemberMarketInfo>(
+          '/members/me/market',
+          { marketId },
+        );
+        const marketCode = response.data.currentMarket.code;
         setCurrentMarketCode(marketCode);
         setMarkets((prev) =>
           prev.map((m) => ({ ...m, isCurrent: m.code === marketCode })),
@@ -144,7 +141,7 @@ export function MarketSwitchPage() {
             <MapPin size={18} aria-hidden="true" />
             <span>
               <strong>{t('market.accountCountryLabel')}:</strong>{' '}
-              {profile?.countryCode || '—'}
+              {member?.countryCode || '—'}
             </span>
           </div>
           <div className="ip-market-info__item">
@@ -205,7 +202,7 @@ export function MarketSwitchPage() {
             .map((market) => (
               <div
                 key={market.id}
-                className={`ip-market-card ${!market.isActive ? 'ip-market-card--disabled' : ''}`}
+                className={`ip-market-card ${!market.isEnabled ? 'ip-market-card--disabled' : ''}`}
               >
                 <div className="ip-market-card__info">
                   <div className="ip-market-flag">
@@ -213,17 +210,17 @@ export function MarketSwitchPage() {
                   </div>
                   <div>
                     <strong>{market.name}</strong>
-                    <span className="ip-text-muted">{market.currency}</span>
+                    <span className="ip-text-muted">{market.code}</span>
                   </div>
                 </div>
                 <div className="ip-market-card__action">
-                  {market.isActive ? (
+                  {market.isEnabled ? (
                     <Button
                       variant="secondary"
                       size="sm"
                       loading={switchState === 'switching'}
                       disabled={switchState === 'switching'}
-                      onClick={() => handleSwitch(market.code)}
+                      onClick={() => handleSwitch(market.id)}
                     >
                       {t('market.switchTo', { market: market.name })}
                     </Button>

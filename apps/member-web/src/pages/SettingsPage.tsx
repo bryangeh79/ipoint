@@ -7,8 +7,15 @@ import { useAuth } from '../auth/useAuth';
 import { apiClient } from '../api/client';
 import { useAbortController } from '../hooks/useAbortController';
 
-interface ProfileInfo {
+interface MemberInfo {
   countryCode?: string;
+}
+
+interface MemberMarketInfo {
+  currentMarket: { code: string };
+}
+
+interface ProfileInfo extends MemberInfo {
   marketCode?: string;
 }
 
@@ -29,11 +36,18 @@ export function SettingsPage() {
     setFetchState('loading');
     setFetchError(null);
     try {
-      const response = await apiClient.get<{ data: ProfileInfo }>('/profile', {
-        signal: abortController.signal,
+      const [memberResponse, marketResponse] = await Promise.all([
+        apiClient.get<MemberInfo>('/members/me', {
+          signal: abortController.signal,
+        }),
+        apiClient.get<MemberMarketInfo>('/members/me/market', {
+          signal: abortController.signal,
+        }),
+      ]);
+      setProfile({
+        countryCode: memberResponse.data.countryCode,
+        marketCode: marketResponse.data.currentMarket.code,
       });
-      const data = response.data?.data ?? response.data;
-      setProfile(data);
       setFetchState('success');
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return;

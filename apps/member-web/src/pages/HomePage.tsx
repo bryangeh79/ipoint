@@ -35,6 +35,10 @@ interface ProfileData {
   createdAt: string;
 }
 
+interface MemberMarketData {
+  currentMarket?: { code: string };
+}
+
 type FetchState = 'idle' | 'loading' | 'error' | 'success';
 
 function QuickCard({
@@ -98,10 +102,22 @@ export function HomePage() {
     setFetchState('loading');
     setFetchError(null);
     try {
-      const response = await apiClient.get<ProfileData>('/members/me', {
-        signal: abortController.signal,
+      const [memberResponse, marketResponse] = await Promise.all([
+        apiClient.get<ProfileData>('/members/me', {
+          signal: abortController.signal,
+        }),
+        apiClient
+          .get<MemberMarketData>('/members/me/market', {
+            signal: abortController.signal,
+          })
+          .catch(() => null),
+      ]);
+      setProfile({
+        ...memberResponse.data,
+        marketCode:
+          marketResponse?.data.currentMarket?.code ??
+          memberResponse.data.marketCode,
       });
-      setProfile(response.data);
       setFetchState('success');
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return;

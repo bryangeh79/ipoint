@@ -95,8 +95,18 @@ function NavigationLink({
       aria-disabled={item.disabled || undefined}
       tabIndex={item.disabled ? -1 : 0}
       onClick={(event) => {
+        const isPlainLeftClick =
+          event.button === 0 &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.shiftKey &&
+          !event.altKey;
+
         if (!item.href || item.disabled) event.preventDefault();
-        if (!item.disabled) onNavigate?.(item);
+        if (!item.disabled && onNavigate && isPlainLeftClick) {
+          event.preventDefault();
+          onNavigate(item);
+        }
       }}
     >
       {item.icon ? <span aria-hidden="true">{item.icon}</span> : null}

@@ -58,6 +58,7 @@ import {
   AdminReportDetailDto,
   ApiClient,
   ApiError,
+  createIdempotencyKey,
   MerchantTransactionApiClient,
 } from './index.js';
 
@@ -93,7 +94,24 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+describe('createIdempotencyKey', () => {
+  it('falls back to an RFC 4122 version 4 UUID without randomUUID', () => {
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array) => {
+        bytes.set([
+          0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0xff, 0x99, 0xaa,
+          0xbb, 0xcc, 0xdd, 0xee, 0xff,
+        ]);
+        return bytes;
+      },
+    });
+
+    expect(createIdempotencyKey()).toBe('00112233-4455-4677-bf99-aabbccddeeff');
+  });
 });
 
 describe('ApiClient', () => {

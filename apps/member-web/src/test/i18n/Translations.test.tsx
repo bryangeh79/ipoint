@@ -71,6 +71,24 @@ describe('Translations — full key parity', () => {
   it('Total EN key count equals total ZH key count', () => {
     expect(enKeys.length).toBe(zhKeys.length);
   });
+
+  it('uses i18next double-brace interpolation in both locales', () => {
+    const legacyInterpolation = /(?<!\{)\{[a-zA-Z][a-zA-Z0-9_]*\}(?!\})/;
+    const invalid = [
+      ...Object.entries(flattenValues(en)).map(([key, value]) => ({
+        locale: 'en',
+        key,
+        value,
+      })),
+      ...Object.entries(flattenValues(zh)).map(([key, value]) => ({
+        locale: 'zh',
+        key,
+        value,
+      })),
+    ].filter(({ value }) => legacyInterpolation.test(value));
+
+    expect(invalid).toEqual([]);
+  });
 });
 
 // ===== KYC-SPECIFIC TRANSLATION PARITY =====

@@ -79,7 +79,7 @@ export function CountryChangePage() {
     setFetchError(null);
     try {
       const [profileRes, statusRes] = await Promise.all([
-        apiClient.get<{ data: ProfileInfo }>('/profile', {
+        apiClient.get<ProfileInfo>('/members/me', {
           signal: abortController.signal,
         }),
         apiClient
@@ -89,8 +89,7 @@ export function CountryChangePage() {
           .catch(() => ({ data: { data: { status: 'none' as const } } })),
       ]);
 
-      const profileData = ((profileRes.data as Record<string, unknown>)?.data ??
-        profileRes.data) as ProfileInfo;
+      const profileData = profileRes.data;
       const statusData = ((statusRes.data as Record<string, unknown>)?.data ??
         statusRes.data) as CountryChangeStatus;
 

@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { useState } from 'react';
@@ -155,6 +161,43 @@ describe('responsive application shell', () => {
     expect(
       screen.getByRole('navigation', { name: 'Mobile navigation' }),
     ).toBeInTheDocument();
+  });
+
+  it('keeps callback navigation inside the current document', () => {
+    const onNavigate = vi.fn();
+    render(
+      <BottomNavigation
+        items={[{ id: 'wallet', label: 'Wallet', href: '#wallet' }]}
+        activeId="home"
+        onNavigate={onNavigate}
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'Wallet' });
+    expect(fireEvent.click(link)).toBe(false);
+    expect(onNavigate).toHaveBeenCalledWith({
+      id: 'wallet',
+      label: 'Wallet',
+      href: '#wallet',
+    });
+  });
+
+  it('preserves modified-click native link behavior', () => {
+    const onNavigate = vi.fn();
+    render(
+      <BottomNavigation
+        items={[{ id: 'wallet', label: 'Wallet', href: '#wallet' }]}
+        activeId="home"
+        onNavigate={onNavigate}
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'Wallet' });
+    const event = createEvent.click(link, { ctrlKey: true, button: 0 });
+    fireEvent(link, event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(onNavigate).not.toHaveBeenCalled();
   });
 
   it('has no automatically detectable WCAG violations in the shell foundation', async () => {

@@ -213,6 +213,10 @@ describe('HomePage', () => {
       await waitFor(() => {
         expect(screen.getByText('Welcome, Jane')).toBeInTheDocument();
       });
+      expect(globalApiClient.get).toHaveBeenCalledWith(
+        '/members/me/market',
+        expect.any(Object),
+      );
     });
 
     it('shows Account Country and Current Market distinction', async () => {

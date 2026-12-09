@@ -29,6 +29,18 @@ interface ProfileData {
   createdAt: string;
 }
 
+interface MemberProfileData {
+  displayName: string | null;
+  name?: string | null;
+  phone: string | null;
+  birthDate: string | null;
+}
+
+interface MemberMarketData {
+  currentMarket?: { code: string };
+  marketCode?: string;
+}
+
 type FetchState = 'idle' | 'loading' | 'error' | 'success';
 
 function getKycBadgeTone(
@@ -107,12 +119,30 @@ export function ProfilePage() {
     setFetchState('loading');
     setFetchError(null);
     try {
-      const response = await apiClient.get<{ data: ProfileData }>('/profile', {
-        signal: abortController.signal,
+      const [memberResponse, profileResponse, marketResponse] =
+        await Promise.all([
+          apiClient.get<ProfileData>('/members/me', {
+            signal: abortController.signal,
+          }),
+          apiClient.get<MemberProfileData>('/members/me/profile', {
+            signal: abortController.signal,
+          }),
+          apiClient.get<MemberMarketData>('/members/me/market', {
+            signal: abortController.signal,
+          }),
+        ]);
+      setProfile({
+        ...memberResponse.data,
+        name:
+          profileResponse.data.displayName ??
+          profileResponse.data.name ??
+          memberResponse.data.name,
+        phone: profileResponse.data.phone ?? memberResponse.data.phone,
+        birthDate: profileResponse.data.birthDate ?? undefined,
+        marketCode:
+          marketResponse.data.currentMarket?.code ??
+          marketResponse.data.marketCode,
       });
-      // Handle both wrapped and unwrapped responses
-      const data = response.data?.data ?? response.data;
-      setProfile(data);
       setFetchState('success');
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return;

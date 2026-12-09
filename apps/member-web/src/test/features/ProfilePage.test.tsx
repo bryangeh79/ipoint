@@ -136,7 +136,13 @@ describe('ProfilePage', () => {
     it('shows profile fields when data loads', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (
+            [
+              '/members/me',
+              '/members/me/profile',
+              '/members/me/market',
+            ].includes(path)
+          ) {
             return {
               data: {
                 id: 'user-1',
@@ -166,6 +172,10 @@ describe('ProfilePage', () => {
       expect(screen.getByText('+60123456789')).toBeInTheDocument();
       expect(screen.getByText('MY')).toBeInTheDocument();
       expect(screen.getByText('SG')).toBeInTheDocument();
+      expect(globalApiClient.get).toHaveBeenCalledWith(
+        '/members/me/profile',
+        expect.any(Object),
+      );
       // Approved appears in both badge and field value; use badge context
       const profileHeader = screen
         .getByRole('heading', { name: /John Doe/ })
@@ -183,7 +193,13 @@ describe('ProfilePage', () => {
     it('shows placeholder for null fields', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (
+            [
+              '/members/me',
+              '/members/me/profile',
+              '/members/me/market',
+            ].includes(path)
+          ) {
             return {
               data: {
                 id: 'user-1',
@@ -240,7 +256,13 @@ describe('ProfilePage', () => {
     it('has an edit button linking to /profile/edit', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (
+            [
+              '/members/me',
+              '/members/me/profile',
+              '/members/me/market',
+            ].includes(path)
+          ) {
             return {
               data: {
                 id: 'user-1',
@@ -284,7 +306,7 @@ describe('ProfileEditPage', () => {
     it('pre-fills form fields from profile data', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (['/members/me', '/members/me/profile'].includes(path)) {
             return {
               data: {
                 id: 'user-1',
@@ -317,7 +339,7 @@ describe('ProfileEditPage', () => {
     it('shows error for empty display name', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (['/members/me', '/members/me/profile'].includes(path)) {
             return {
               data: {
                 id: 'user-1',
@@ -363,7 +385,7 @@ describe('ProfileEditPage', () => {
     it('submits successfully and redirects', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (['/members/me', '/members/me/profile'].includes(path)) {
             return {
               data: {
                 id: 'user-1',
@@ -396,7 +418,7 @@ describe('ProfileEditPage', () => {
 
       await waitFor(() => {
         expect(globalApiClient.patch).toHaveBeenCalledWith(
-          '/profile',
+          '/members/me/profile',
           expect.any(Object),
         );
       });

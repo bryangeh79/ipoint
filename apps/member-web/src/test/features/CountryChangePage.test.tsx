@@ -119,7 +119,7 @@ describe('CountryChangePage', () => {
     it('shows current country and target country dropdown', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -161,7 +161,7 @@ describe('CountryChangePage', () => {
     it('submits a country change request', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -224,7 +224,7 @@ describe('CountryChangePage', () => {
     it('prevents duplicate submit', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -290,7 +290,7 @@ describe('CountryChangePage', () => {
     it('shows pending status', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -328,7 +328,7 @@ describe('CountryChangePage', () => {
     it('shows approved status', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -363,7 +363,7 @@ describe('CountryChangePage', () => {
     it('shows rejected status', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',
@@ -418,7 +418,7 @@ describe('CountryChangePage', () => {
     it('shows error when submit fails', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (path === '/profile') {
+          if (path === '/members/me') {
             return {
               data: {
                 id: 'u1',

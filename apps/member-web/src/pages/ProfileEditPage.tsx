@@ -17,15 +17,15 @@ import { useAbortController } from '../hooks/useAbortController';
 import { isNonEmpty, isPhoneNumber } from '../utils/validation';
 
 interface ProfileData {
-  id: string;
+  displayName: string | null;
+  name?: string | null;
+  phone: string | null;
+  birthDate: string | null;
+  gender?: string | null;
+}
+
+interface MemberInfo {
   email: string;
-  name?: string;
-  phone?: string;
-  birthDate?: string;
-  gender?: string;
-  kycStatus: string;
-  countryCode?: string;
-  createdAt: string;
 }
 
 interface FieldErrors {
@@ -64,12 +64,17 @@ export function ProfileEditPage() {
     setFetchState('loading');
     setFetchError(null);
     try {
-      const response = await apiClient.get<{ data: ProfileData }>('/profile', {
-        signal: abortController.signal,
-      });
-      const data = response.data?.data ?? response.data;
-      setEmail(data.email ?? '');
-      setName(data.name ?? '');
+      const [profileResponse, memberResponse] = await Promise.all([
+        apiClient.get<ProfileData>('/members/me/profile', {
+          signal: abortController.signal,
+        }),
+        apiClient.get<MemberInfo>('/members/me', {
+          signal: abortController.signal,
+        }),
+      ]);
+      const data = profileResponse.data;
+      setEmail(memberResponse.data.email ?? '');
+      setName(data.displayName ?? data.name ?? '');
       setPhone(data.phone ?? '');
       setBirthDate(data.birthDate ?? '');
       setGender(data.gender ?? '');
@@ -149,8 +154,8 @@ export function ProfileEditPage() {
       setServerErrors({});
 
       try {
-        await apiClient.patch('/profile', {
-          name: name.trim(),
+        await apiClient.patch('/members/me/profile', {
+          displayName: name.trim(),
           phone: phone.trim() || undefined,
           birthDate: birthDate || undefined,
           gender: gender || undefined,

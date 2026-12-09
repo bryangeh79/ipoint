@@ -35,8 +35,14 @@ interface MarketInfo {
   id: string;
   code: string;
   name: string;
-  currency: string;
-  isActive: boolean;
+  currency?: string;
+  isEnabled: boolean;
+  isCurrent: boolean;
+  sortOrder: number;
+}
+
+interface MemberMarketInfo {
+  enabledMarkets: MarketInfo[];
 }
 
 type FetchState = 'idle' | 'loading' | 'error' | 'success';
@@ -80,12 +86,11 @@ export function WalletPage() {
 
   const loadMarkets = useCallback(async (): Promise<MarketInfo[]> => {
     try {
-      const response = await apiClient.get<{ data: MarketInfo[] }>('/markets', {
-        signal: abortController.signal,
-      });
-      const data = ((response.data as Record<string, unknown>)?.data ??
-        response.data) as MarketInfo[];
-      return data ?? [];
+      const response = await apiClient.get<MemberMarketInfo>(
+        '/members/me/market',
+        { signal: abortController.signal },
+      );
+      return response.data.enabledMarkets ?? [];
     } catch {
       // Markets are optional for balance display (currency/name enrichment).
       return [];

@@ -107,7 +107,9 @@ const MOCK_MARKETS = [
     code: 'MY',
     name: 'Malaysia',
     currency: 'MYR',
-    isActive: true,
+    isEnabled: true,
+    isCurrent: true,
+    sortOrder: 1,
   },
 ];
 
@@ -168,7 +170,7 @@ describe('WalletPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (mockedApiClient.get as ReturnType<typeof vi.fn>).mockResolvedValue({
-      data: MOCK_MARKETS,
+      data: { enabledMarkets: MOCK_MARKETS },
     });
     (mockedWalletApi.listWallets as ReturnType<typeof vi.fn>).mockResolvedValue(
       MOCK_WALLETS,
