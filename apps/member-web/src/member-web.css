@@ -169,78 +169,391 @@
   color: var(--ip-color-text-muted);
 }
 
-/* ---- Profile Page ---- */
-.ip-profile-skeleton {
+/* ---- Team and Profile ---- */
+.ip-member-team,
+.ip-member-profile {
   display: grid;
-  gap: var(--ip-space-3);
-  padding: var(--ip-space-2) 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ip-space-2);
+  width: min(100%, 44rem);
+  margin-inline: auto;
 }
 
-.ip-profile-header {
+.ip-member-team > .ip-page-header,
+.ip-member-profile > .ip-page-header {
+  margin-block: 0;
+}
+
+.ip-member-team h2,
+.ip-member-team p,
+.ip-member-profile h2 {
+  margin: 0;
+}
+
+.ip-member-team .ip-team-overview,
+.ip-member-profile .ip-profile-menu {
+  padding: 0;
+}
+
+.ip-team-overview {
+  overflow: hidden;
+}
+
+.ip-team-overview__hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  gap: var(--ip-space-1);
+  align-items: start;
+  padding: var(--ip-space-2);
+  background: var(--ip-color-primary-active);
+  color: var(--ip-color-white);
+}
+
+.ip-team-overview__hero::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -5rem -2rem auto auto;
+  width: 12rem;
+  aspect-ratio: 1;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 14px currentColor,
+    0 0 0 29px color-mix(in srgb, currentColor 45%, transparent);
+  opacity: 0.12;
+  pointer-events: none;
+}
+
+.ip-team-overview__hero > svg {
+  grid-area: 1 / 2 / 3;
+  box-sizing: content-box;
+  padding: var(--ip-space-1);
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: var(--ip-radius-md);
+}
+
+.ip-team-overview__hero h2,
+.ip-profile-hero__identity h2 {
+  font-size: var(--ip-font-size-h3);
+  overflow-wrap: anywhere;
+}
+
+.ip-team-overview__status {
   display: flex;
   align-items: center;
-  gap: var(--ip-space-3);
-  margin-bottom: var(--ip-space-4);
+  flex-wrap: wrap;
+  gap: var(--ip-space-0-5) var(--ip-space-1);
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-team-overview__body,
+.ip-team-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ip-space-1-5);
+}
+
+.ip-team-overview__body {
+  padding: var(--ip-space-1-5) var(--ip-space-2);
+}
+
+.ip-team-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ip-space-1);
+  margin: 0;
+}
+
+.ip-team-metrics > div {
+  display: grid;
+  align-content: start;
+  padding: var(--ip-space-1);
+  border: 1px solid var(--ip-color-border);
+  border-radius: var(--ip-radius-md);
+  background: var(--ip-color-canvas);
+}
+
+.ip-team-metrics dt,
+.ip-team-referrer,
+.ip-team-code__feedback {
+  color: var(--ip-color-text-muted);
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-team-metrics dd {
+  grid-row: 1;
+  margin: 0;
+  font-size: var(--ip-font-size-h3);
+  font-weight: 700;
+  color: var(--ip-color-primary-active);
+  font-variant-numeric: tabular-nums;
+}
+
+.ip-member-team .ip-team-section {
+  padding: var(--ip-space-2);
+}
+
+.ip-team-section h2 {
+  font-size: var(--ip-font-size-body);
+}
+
+.ip-team-code__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--ip-space-1);
+  padding: var(--ip-space-0-5);
+  border: 1px solid var(--ip-color-border);
+  border-radius: var(--ip-radius-md);
+  background: var(--ip-color-primary-soft);
+}
+
+.ip-team-code input {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 var(--ip-space-1);
+  border: 0;
+  border-radius: var(--ip-radius-sm);
+  background: transparent;
+  color: var(--ip-color-primary-active);
+  font: inherit;
+  font-size: var(--ip-font-size-body);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.ip-team-code button,
+.ip-team-pagination button {
+  min-height: 44px;
+}
+
+.ip-team-code .ip-button--primary {
+  background: var(--ip-color-primary-active);
+}
+
+.ip-team-code .ip-button--primary:hover {
+  background: color-mix(in srgb, var(--ip-color-primary-active) 88%, black);
+}
+
+.ip-team-code__feedback:not(:empty) {
+  display: block;
+  margin-top: var(--ip-space-0-5);
+}
+
+.ip-team-referrer,
+.ip-team-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ip-space-1);
+}
+
+.ip-team-referrer strong {
+  color: var(--ip-color-text);
+  overflow-wrap: anywhere;
+}
+
+.ip-team-records {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.ip-team-records li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ip-space-1);
+  padding: var(--ip-space-1) 0;
+  overflow-wrap: anywhere;
+}
+
+.ip-team-records li + li {
+  border-top: 1px solid var(--ip-color-border);
+}
+
+.ip-team-records li > div {
+  display: grid;
+  gap: var(--ip-space-0-5);
+  min-width: 0;
+}
+
+.ip-team-records small {
+  color: var(--ip-color-text-muted);
+}
+
+.ip-team-records__amount {
+  flex-shrink: 0;
+  justify-items: end;
+  align-content: start;
+}
+
+.ip-team-pagination {
+  justify-content: space-between;
+}
+
+.ip-team-empty {
+  padding: var(--ip-space-1) var(--ip-space-1-5);
+  border-radius: var(--ip-radius-md);
+  background: var(--ip-color-canvas);
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-member-profile .ip-profile-hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ip-space-1-5);
+  padding: var(--ip-space-2);
+  border-color: color-mix(
+    in srgb,
+    var(--ip-color-primary) 20%,
+    var(--ip-color-border)
+  );
+  background: linear-gradient(
+    115deg,
+    var(--ip-color-primary-soft),
+    var(--ip-color-surface) 75%
+  );
 }
 
 .ip-profile-avatar {
-  width: 56px;
-  height: 56px;
   display: grid;
   place-items: center;
-  border-radius: var(--ip-radius-round);
+  width: 3.5rem;
+  height: 3.5rem;
+  border: 2px solid var(--ip-color-white);
+  border-radius: 50%;
+  background: var(--ip-color-primary-active);
+  color: var(--ip-color-white);
+  font-size: var(--ip-font-size-h3);
+  font-weight: 700;
+}
+
+.ip-profile-hero__identity {
+  min-width: 0;
+}
+
+.ip-profile-hero__identity .ip-badge {
+  margin-top: var(--ip-space-0-5);
+}
+
+.ip-profile-hero__edit,
+.ip-profile-menu__row {
+  color: var(--ip-color-text);
+  text-decoration: none;
+}
+
+.ip-profile-hero__edit {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ip-space-0-5);
+  min-height: 44px;
+  padding-inline: var(--ip-space-1);
+  border: 1px solid var(--ip-color-border);
+  border-radius: var(--ip-radius-md);
+  background: var(--ip-color-surface);
+  color: var(--ip-color-primary-active);
+  font-size: var(--ip-font-size-body-sm);
+  font-weight: 650;
+}
+
+.ip-profile-menu__row {
+  display: flex;
+  align-items: center;
+  gap: var(--ip-space-1);
+  min-height: 3.5rem;
+  padding: var(--ip-space-1) var(--ip-space-2);
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.ip-profile-menu__row + .ip-profile-menu__row,
+.ip-profile-menu__details + .ip-profile-menu__row {
+  border-top: 1px solid var(--ip-color-border);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.ip-profile-menu__row::-webkit-details-marker {
+  display: none;
+}
+
+.ip-profile-menu__row:hover,
+.ip-profile-hero__edit:hover {
   background: var(--ip-color-primary-soft);
   color: var(--ip-color-primary-active);
 }
 
-.ip-profile-name {
-  margin: 0;
-  font-size: var(--ip-font-size-h3);
-  line-height: var(--ip-line-heading);
-}
-
-.ip-profile-fields {
-  display: grid;
-  gap: var(--ip-space-2);
-}
-
-.ip-profile-field {
-  display: flex;
-  align-items: center;
-  gap: var(--ip-space-2);
-  padding: var(--ip-space-1-5) 0;
-  border-bottom: 1px solid var(--ip-color-border);
-}
-
-.ip-profile-field:last-child {
-  border-bottom: 0;
-}
-
-.ip-profile-field__icon {
-  width: 32px;
+.ip-profile-menu__row > svg:last-child {
   flex-shrink: 0;
+  color: var(--ip-color-text-muted);
+}
+
+.ip-profile-menu__details[open] summary > svg:last-child {
+  transform: rotate(180deg);
+}
+
+.ip-profile-menu__icon {
   display: grid;
   place-items: center;
-  color: var(--ip-color-text-muted);
+  flex: 0 0 2.125rem;
+  height: 2.125rem;
+  border-radius: var(--ip-radius-md);
+  background: var(--ip-color-primary-soft);
+  color: var(--ip-color-primary-active);
 }
 
-.ip-profile-field__content {
+.ip-profile-menu__label {
+  flex: 1;
+  font-weight: 600;
+}
+
+.ip-profile-menu__value {
+  max-width: 35%;
+  color: var(--ip-color-text-muted);
+  font-size: var(--ip-font-size-body-sm);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.ip-profile-menu__information {
+  padding: 0 var(--ip-space-2) var(--ip-space-1-5);
+}
+
+.ip-profile-menu__information dl {
   display: grid;
-  gap: 2px;
-  min-width: 0;
+  gap: var(--ip-space-1);
+  margin: 0;
+  padding: var(--ip-space-1-5);
+  border-radius: var(--ip-radius-md);
+  background: var(--ip-color-canvas);
 }
 
-.ip-profile-field__label {
-  font-size: var(--ip-font-size-caption);
+.ip-profile-menu__information dt {
   color: var(--ip-color-text-muted);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: var(--ip-font-size-body-sm);
 }
 
-.ip-profile-field__value {
-  font-weight: 600;
-  word-break: break-word;
+.ip-profile-menu__information dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 40rem) {
+  .ip-team-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 335px) {
+  body:has(.ip-member-team, .ip-member-profile) {
+    min-width: 0;
+  }
 }
 
 /* ---- Profile Edit ---- */

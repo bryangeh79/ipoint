@@ -1,283 +1,242 @@
-import { useEffect, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { PageHeader, Card, Badge, Skeleton, Alert, Button } from '@ipoint/ui';
+import { Alert, Badge, Button, Card, PageHeader, Skeleton } from '@ipoint/ui';
 import {
-  User,
-  Mail,
-  Phone,
-  Calendar,
-  UserRound,
-  ShieldCheck,
-  MapPin,
+  ChevronDown,
+  ChevronRight,
   Globe,
   Pencil,
+  Settings,
+  ShieldCheck,
+  UserRound,
 } from 'lucide-react';
-import { apiClient } from '../api/client';
-import { useAbortController } from '../hooks/useAbortController';
+import { apiClient, memberTeamApi } from '../api/client';
 
-interface ProfileData {
-  id: string;
+interface MemberSelf {
   email: string;
-  name?: string;
-  phone?: string;
-  birthDate?: string;
-  gender?: string;
+  name: string | null;
+  phone: string | null;
+  countryCode: string;
   kycStatus: 'not_started' | 'pending' | 'approved' | 'rejected';
-  countryCode?: string;
-  marketCode?: string;
-  createdAt: string;
 }
 
-interface MemberProfileData {
+interface MemberProfile {
   displayName: string | null;
-  name?: string | null;
   phone: string | null;
   birthDate: string | null;
 }
 
-interface MemberMarketData {
-  currentMarket?: { code: string };
-  marketCode?: string;
+interface MemberMarket {
+  currentMarket: { code: string; name: string };
 }
 
-type FetchState = 'idle' | 'loading' | 'error' | 'success';
+const KYC_STATUS = {
+  approved: { tone: 'success', label: 'profile.kycApproved' },
+  pending: { tone: 'warning', label: 'profile.kycPending' },
+  rejected: { tone: 'error', label: 'profile.kycRejected' },
+  not_started: { tone: 'neutral', label: 'profile.kycNotStarted' },
+} as const;
 
-function getKycBadgeTone(
-  status: ProfileData['kycStatus'],
-): 'success' | 'warning' | 'error' | 'neutral' {
-  switch (status) {
-    case 'approved':
-      return 'success';
-    case 'pending':
-      return 'warning';
-    case 'rejected':
-      return 'error';
-    default:
-      return 'neutral';
-  }
-}
-
-function getKycLabel(
-  t: (key: string) => string,
-  status: ProfileData['kycStatus'],
-): string {
-  switch (status) {
-    case 'approved':
-      return t('profile.kycApproved');
-    case 'pending':
-      return t('profile.kycPending');
-    case 'rejected':
-      return t('profile.kycRejected');
-    default:
-      return t('profile.kycNotStarted');
-  }
-}
-
-function formatGender(gender?: string): string {
-  if (!gender || gender === 'unspecified') return '';
-  switch (gender.toLowerCase()) {
-    case 'male':
-      return 'Male';
-    case 'female':
-      return 'Female';
-    default:
-      return gender;
-  }
-}
-
-function ProfileField({
+function ProfileLink({
+  to,
   icon,
   label,
-  value,
+  children,
 }: {
-  icon: React.ReactNode;
+  to: string;
+  icon: ReactNode;
   label: string;
-  value?: string | null;
+  children?: ReactNode;
 }) {
   return (
-    <div className="ip-profile-field">
-      <div className="ip-profile-field__icon">{icon}</div>
-      <div className="ip-profile-field__content">
-        <span className="ip-profile-field__label">{label}</span>
-        <span className="ip-profile-field__value">{value || '—'}</span>
-      </div>
-    </div>
+    <Link to={to} className="ip-profile-menu__row">
+      <span className="ip-profile-menu__icon" aria-hidden="true">
+        {icon}
+      </span>
+      <span className="ip-profile-menu__label">{label}</span>
+      {children}
+      <ChevronRight size={17} aria-hidden="true" />
+    </Link>
   );
 }
 
 export function ProfilePage() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const abortController = useAbortController();
-
-  const [profile, setProfile] = useState<ProfileData | null>(null);
-  const [fetchState, setFetchState] = useState<FetchState>('idle');
-  const [fetchError, setFetchError] = useState<string | null>(null);
-
-  const fetchProfile = useCallback(async () => {
-    setFetchState('loading');
-    setFetchError(null);
-    try {
-      const [memberResponse, profileResponse, marketResponse] =
-        await Promise.all([
-          apiClient.get<ProfileData>('/members/me', {
-            signal: abortController.signal,
-          }),
-          apiClient.get<MemberProfileData>('/members/me/profile', {
-            signal: abortController.signal,
-          }),
-          apiClient.get<MemberMarketData>('/members/me/market', {
-            signal: abortController.signal,
-          }),
-        ]);
-      setProfile({
-        ...memberResponse.data,
-        name:
-          profileResponse.data.displayName ??
-          profileResponse.data.name ??
-          memberResponse.data.name,
-        phone: profileResponse.data.phone ?? memberResponse.data.phone,
-        birthDate: profileResponse.data.birthDate ?? undefined,
-        marketCode:
-          marketResponse.data.currentMarket?.code ??
-          marketResponse.data.marketCode,
-      });
-      setFetchState('success');
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      setFetchState('error');
-      setFetchError(t('common.error'));
-    }
-  }, [abortController, t]);
+  const [member, setMember] = useState<MemberSelf | null>(null);
+  const [profile, setProfile] = useState<MemberProfile | null>(null);
+  const [market, setMarket] = useState<MemberMarket['currentMarket'] | null>(
+    null,
+  );
+  const [activeAgent, setActiveAgent] = useState(false);
+  const [memberError, setMemberError] = useState(false);
+  const [profileError, setProfileError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    void fetchProfile();
-  }, [fetchProfile]);
+    const controller = new AbortController();
+    const { signal } = controller;
 
-  if (fetchState === 'loading') {
-    return (
-      <>
-        <PageHeader title={t('profile.title')} />
-        <Card>
-          <div className="ip-profile-skeleton">
-            <Skeleton width="100%" height="40px" />
-            <Skeleton width="80%" height="20px" />
-            <Skeleton width="60%" height="20px" />
-            <Skeleton width="70%" height="20px" />
-            <Skeleton width="50%" height="20px" />
-          </div>
-        </Card>
-      </>
-    );
+    void apiClient
+      .get<MemberSelf>('/members/me', { signal })
+      .then(({ data }) => {
+        if (!signal.aborted) setMember(data);
+      })
+      .catch(() => {
+        if (!signal.aborted) setMemberError(true);
+      });
+
+    void apiClient
+      .get<MemberProfile>('/members/me/profile', { signal })
+      .then(({ data }) => {
+        if (!signal.aborted) setProfile(data);
+      })
+      .catch(() => {
+        if (!signal.aborted) setProfileError(true);
+      });
+
+    void apiClient
+      .get<MemberMarket>('/members/me/market', { signal })
+      .then(async ({ data }) => {
+        if (signal.aborted || !data.currentMarket) return;
+        setMarket(data.currentMarket);
+        const status = await memberTeamApi.agentStatus(data.currentMarket.code);
+        if (!signal.aborted) {
+          setActiveAgent(
+            status?.status === 'ACTIVE' &&
+              status.market === data.currentMarket.code,
+          );
+        }
+      })
+      .catch(() => {
+        if (!signal.aborted) setActiveAgent(false);
+      });
+
+    return () => controller.abort();
+  }, [attempt]);
+
+  function retry() {
+    setMemberError(false);
+    setProfileError(false);
+    setAttempt((count) => count + 1);
   }
 
-  if (fetchState === 'error') {
-    return (
-      <>
-        <PageHeader title={t('profile.title')} />
+  const name = profile?.displayName?.trim() || member?.name?.trim();
+  const initial = name ? Array.from(name)[0]?.toLocaleUpperCase() : null;
+  const kyc = member ? KYC_STATUS[member.kycStatus] : null;
+
+  return (
+    <div className="ip-member-profile">
+      <PageHeader title={t('profile.title')} />
+
+      {memberError ? (
         <Alert tone="error" title={t('common.error')}>
-          <p>{fetchError}</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void fetchProfile()}
-          >
+          <Button variant="secondary" size="sm" onClick={retry}>
             {t('common.retry')}
           </Button>
         </Alert>
-      </>
-    );
-  }
+      ) : null}
 
-  if (!profile) {
-    return (
-      <>
-        <PageHeader title={t('profile.title')} />
-        <Card>
-          <p>{t('common.loading')}</p>
-        </Card>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <PageHeader
-        title={t('profile.title')}
-        actions={
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => navigate('/profile/edit')}
+      {member ? (
+        <Card className="ip-profile-hero">
+          <div className="ip-profile-avatar" aria-hidden="true">
+            {initial || <UserRound size={26} />}
+          </div>
+          <div className="ip-profile-hero__identity">
+            <h2>{name || t('profile.notProvided')}</h2>
+            {activeAgent ? (
+              <Badge tone="warning">{t('profile.officialAgent')}</Badge>
+            ) : null}
+          </div>
+          <Link
+            className="ip-profile-hero__edit"
+            to="/profile/edit"
+            aria-label={t('profile.edit')}
           >
             <Pencil size={16} aria-hidden="true" />
-            <span>{t('profile.editButton')}</span>
-          </Button>
-        }
-      />
-
-      <Card>
-        <div className="ip-profile-header">
-          <div className="ip-profile-avatar" aria-hidden="true">
-            <User size={32} />
+            {t('profile.editButton')}
+          </Link>
+        </Card>
+      ) : !memberError ? (
+        <Card>
+          <div aria-label={t('common.loading')}>
+            <Skeleton width="100%" height="72px" />
           </div>
-          <div>
-            <h2 className="ip-profile-name">
-              {profile.name || t('profile.notProvided')}
-            </h2>
-            <Badge tone={getKycBadgeTone(profile.kycStatus)}>
-              {getKycLabel(t, profile.kycStatus)}
-            </Badge>
-          </div>
-        </div>
+        </Card>
+      ) : null}
 
-        <div className="ip-profile-fields">
-          <ProfileField
-            icon={<Mail size={18} />}
-            label={t('profile.email')}
-            value={profile.email}
-          />
-          <ProfileField
-            icon={<Phone size={18} />}
-            label={t('profile.phone')}
-            value={profile.phone}
-          />
-          <ProfileField
-            icon={<Calendar size={18} />}
-            label={t('profile.birthDate')}
-            value={profile.birthDate}
-          />
-          <ProfileField
-            icon={<UserRound size={18} />}
-            label={t('profile.gender')}
-            value={formatGender(profile.gender)}
-          />
-          <ProfileField
-            icon={<ShieldCheck size={18} />}
-            label={t('profile.kycStatus')}
-            value={getKycLabel(t, profile.kycStatus)}
-          />
-        </div>
+      <Card className="ip-profile-menu">
+        {member ? (
+          <details className="ip-profile-menu__details">
+            <summary className="ip-profile-menu__row">
+              <span className="ip-profile-menu__icon" aria-hidden="true">
+                <UserRound size={19} />
+              </span>
+              <span className="ip-profile-menu__label">
+                {t('profile.personalInformation')}
+              </span>
+              <ChevronDown size={17} aria-hidden="true" />
+            </summary>
+            <div className="ip-profile-menu__information">
+              <dl>
+                <div>
+                  <dt>{t('profile.email')}</dt>
+                  <dd>{member.email}</dd>
+                </div>
+                <div>
+                  <dt>{t('profile.phone')}</dt>
+                  <dd>{profile?.phone ?? member.phone ?? '—'}</dd>
+                </div>
+                {profile ? (
+                  <div>
+                    <dt>{t('profile.birthDate')}</dt>
+                    <dd>{profile.birthDate ?? '—'}</dd>
+                  </div>
+                ) : null}
+                <div>
+                  <dt>{t('profile.accountCountry')}</dt>
+                  <dd>{member.countryCode || '—'}</dd>
+                </div>
+              </dl>
+              {profileError ? (
+                <Alert tone="warning" title={t('profile.detailsUnavailable')}>
+                  <Button variant="ghost" size="sm" onClick={retry}>
+                    {t('common.retry')}
+                  </Button>
+                </Alert>
+              ) : !profile ? (
+                <div aria-label={t('common.loading')}>
+                  <Skeleton width="45%" height="1.25rem" />
+                </div>
+              ) : null}
+            </div>
+          </details>
+        ) : null}
+        <ProfileLink
+          to="/kyc"
+          icon={<ShieldCheck size={19} />}
+          label={t('profile.kycVerification')}
+        >
+          {kyc ? <Badge tone={kyc.tone}>{t(kyc.label)}</Badge> : null}
+        </ProfileLink>
       </Card>
 
-      <Card>
-        <h3 className="ip-section-title">{t('profile.accountCountry')}</h3>
-        <ProfileField
-          icon={<MapPin size={18} />}
-          label={t('profile.accountCountry')}
-          value={profile.countryCode}
-        />
-      </Card>
-
-      <Card>
-        <h3 className="ip-section-title">{t('profile.currentMarket')}</h3>
-        <ProfileField
-          icon={<Globe size={18} />}
+      <Card className="ip-profile-menu">
+        <ProfileLink
+          to="/market"
+          icon={<Globe size={19} />}
           label={t('profile.currentMarket')}
-          value={profile.marketCode}
+        >
+          {market ? (
+            <span className="ip-profile-menu__value">{market.name}</span>
+          ) : null}
+        </ProfileLink>
+        <ProfileLink
+          to="/settings"
+          icon={<Settings size={19} />}
+          label={t('settings.title')}
         />
       </Card>
-    </>
+    </div>
   );
 }

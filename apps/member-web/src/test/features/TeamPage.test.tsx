@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ApiError } from '@ipoint/api-client';
 import { TeamPage } from '../../pages/TeamPage';
@@ -16,6 +17,8 @@ vi.mock('react-i18next', () => ({
         'team.referralCode': 'My referral code',
         'team.copyCode': 'Copy',
         'team.copied': 'Copied',
+        'team.agentUnavailable': 'Agent status could not be loaded',
+        'team.copyManually': 'The code is selected.',
         'team.referrer': 'Referred by',
         'team.noReferrer': 'No referrer',
         'team.agentBadge': 'Agent',
@@ -62,10 +65,16 @@ vi.mock('react-i18next', () => ({
         'common.retry': 'Retry',
       };
       if (options) {
-        const resolved = translations[key] ?? key;
-        return resolved.replace(/\{(\w+)\}/g, (_, k) =>
-          String(options[k] ?? ''),
-        );
+        const defaultValue = options.defaultValue;
+        const resolved =
+          translations[key] ??
+          (typeof defaultValue === 'string' ? defaultValue : key);
+        return resolved.replace(/\{(\w+)\}/g, (_, k: string) => {
+          const value = options[k];
+          return typeof value === 'string' || typeof value === 'number'
+            ? String(value)
+            : '';
+        });
       }
       return translations[key] ?? key;
     },
@@ -210,9 +219,9 @@ describe('TeamPage', () => {
 
   it('renders referral code and anonymized tree counts', async () => {
     renderTeamPage();
-    expect(await screen.findByTestId('team-referral-code')).toHaveTextContent(
-      'ABCD1234',
-    );
+    expect(
+      await screen.findByRole('textbox', { name: 'My referral code' }),
+    ).toHaveValue('ABCD1234');
     expect(screen.getByText('AB***')).toBeInTheDocument();
     expect(screen.getByText('Agent')).toBeInTheDocument();
     const counts = screen.getByTestId('team-referral-counts');
@@ -223,6 +232,7 @@ describe('TeamPage', () => {
 
   it('renders agent status with exact activation fee', async () => {
     renderTeamPage();
+    await screen.findByText('Active');
     const status = await screen.findByTestId('team-agent-status');
     expect(status.textContent).toContain('Active');
     expect(status.textContent).toContain('MYR 100');
@@ -240,11 +250,10 @@ describe('TeamPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('renders commission summary with exact grand total', async () => {
+  it('keeps commission totals in their actual currencies', async () => {
     renderTeamPage();
     const summary = await screen.findByTestId('team-commission-summary');
-    // '260.0000000000' -> '260', '250.0000000000' -> '250', '10.0000000000' -> '10'
-    expect(summary.textContent).toContain('MYR 260');
+    expect(summary.textContent).not.toContain('MYR 260');
     expect(summary.textContent).toContain('MYR 250');
     expect(summary.textContent).toContain('SGD 10');
   });
@@ -257,6 +266,36 @@ describe('TeamPage', () => {
     expect(rows[0]!.textContent).toContain('EARNED');
     expect(rows[0]!.textContent).toContain('MYR 50');
     expect(rows[0]!.textContent).toContain('AGENT_UPGRADE');
+  });
+
+  it('keeps the referral code available when agent status fails', async () => {
+    vi.mocked(mockedTeamApi.agentStatus).mockRejectedValue(
+      new Error('Unavailable'),
+    );
+    renderTeamPage();
+    expect(
+      await screen.findByText('Agent status could not be loaded'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('textbox', { name: 'My referral code' }),
+    ).toHaveValue('ABCD1234');
+  });
+
+  it('selects the referral code when the browser denies clipboard access', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(
+      new Error('Denied'),
+    );
+    renderTeamPage();
+    const code = await screen.findByRole<HTMLInputElement>('textbox', {
+      name: 'My referral code',
+    });
+    await user.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(
+      await screen.findByText('The code is selected.'),
+    ).toBeInTheDocument();
+    expect(code.selectionStart).toBe(0);
+    expect(code.selectionEnd).toBe(code.value.length);
   });
 
   it('shows empty state for commission ledger without rows', async () => {

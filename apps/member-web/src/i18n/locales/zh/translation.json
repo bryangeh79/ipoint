@@ -120,8 +120,12 @@
     "learnMore": "了解更多"
   },
   "profile": {
-    "title": "个人资料",
+    "title": "我的",
     "edit": "编辑资料",
+    "personalInformation": "个人资料",
+    "kycVerification": "身份认证",
+    "officialAgent": "正式代理",
+    "detailsUnavailable": "部分个人资料暂时无法加载",
     "countryChange": "切换国家",
     "displayName": "显示名称",
     "email": "邮箱",
@@ -537,11 +541,15 @@
   },
   "team": {
     "title": "我的团队",
+    "overview": "团队概览",
     "subtitle": "推荐、代理状态与佣金",
     "referralTitle": "推荐",
     "referralCode": "我的推荐码",
     "copyCode": "复制",
     "copied": "已复制",
+    "copyManually": "已选中推荐码，可使用设备的复制功能。",
+    "referralUnavailable": "暂时无法加载推荐码和团队人数。",
+    "agentUnavailable": "暂时无法加载代理状态",
     "referrer": "推荐人",
     "noReferrer": "暂无推荐人",
     "agentBadge": "代理",
@@ -573,6 +581,11 @@
     "entryCount": "{{count}} 条记录",
     "grandTotal": "总计",
     "commissionLedger": "佣金流水",
+    "postingStatus": {
+      "EARNED": "已入账",
+      "REVERSED": "已冲正",
+      "COMPENSATED": "已补偿"
+    },
     "noCommission": "暂无佣金记录",
     "noCommissionDescription": "您的推荐佣金将显示在此处。",
     "showing": "显示第 {{from}}-{{to}} 条，共 {{total}} 条",

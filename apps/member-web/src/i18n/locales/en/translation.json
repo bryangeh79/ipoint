@@ -122,6 +122,10 @@
   "profile": {
     "title": "Profile",
     "edit": "Edit Profile",
+    "personalInformation": "Personal information",
+    "kycVerification": "Identity verification",
+    "officialAgent": "Official Agent",
+    "detailsUnavailable": "Some profile details could not be loaded",
     "countryChange": "Change Country",
     "displayName": "Display Name",
     "email": "Email",
@@ -537,11 +541,15 @@
   },
   "team": {
     "title": "My Team",
+    "overview": "Team overview",
     "subtitle": "Referrals, agent status and commissions",
     "referralTitle": "Referral",
     "referralCode": "My referral code",
     "copyCode": "Copy",
     "copied": "Copied",
+    "copyManually": "The code is selected. Use your device’s Copy command.",
+    "referralUnavailable": "Your referral code and team counts could not be loaded.",
+    "agentUnavailable": "Agent status could not be loaded",
     "referrer": "Referred by",
     "noReferrer": "No referrer",
     "agentBadge": "Agent",
@@ -573,6 +581,11 @@
     "entryCount": "{{count}} entries",
     "grandTotal": "Grand total",
     "commissionLedger": "Commission ledger",
+    "postingStatus": {
+      "EARNED": "Posted",
+      "REVERSED": "Reversed",
+      "COMPENSATED": "Compensated"
+    },
     "noCommission": "No commission entries yet",
     "noCommissionDescription": "Commissions from your referrals will appear here.",
     "showing": "Showing {{from}}-{{to}} of {{total}}",

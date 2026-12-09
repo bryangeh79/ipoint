@@ -227,6 +227,12 @@ describe('HomePage', () => {
     it('shows Account Country and Current Market distinction', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
+          if (path === '/members/me/market') {
+            return {
+              data: { currentMarket: { id: 'market-sg', code: 'SG' } },
+              requestId: 'req-1',
+            };
+          }
           if (path === '/members/me') {
             return {
               data: {
@@ -234,7 +240,6 @@ describe('HomePage', () => {
                 name: 'Jane',
                 email: 'jane@example.com',
                 countryCode: 'MY',
-                marketCode: 'SG',
                 kycStatus: 'approved',
                 createdAt: '2024-01-01T00:00:00Z',
               },
@@ -248,12 +253,9 @@ describe('HomePage', () => {
       renderHomePage(client);
 
       await waitFor(() => {
-        expect(screen.getByText(/Account Country/)).toBeInTheDocument();
-        expect(screen.getByText(/Current Market/)).toBeInTheDocument();
+        expect(screen.getByText(/Account Country/)).toHaveTextContent('MY');
+        expect(screen.getByText(/Current Market/)).toHaveTextContent('SG');
       });
-
-      expect(screen.getByText('MY')).toBeInTheDocument();
-      expect(screen.getByText('SG')).toBeInTheDocument();
     });
   });
 

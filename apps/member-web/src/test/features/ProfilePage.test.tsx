@@ -4,7 +4,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
   fireEvent,
   act,
 } from '@testing-library/react';
@@ -14,7 +13,7 @@ import { AuthProvider } from '../../auth/AuthProvider';
 import { ProfilePage } from '../../pages/ProfilePage';
 import { ProfileEditPage } from '../../pages/ProfileEditPage';
 import { ApiClient, ApiError } from '@ipoint/api-client';
-import { apiClient as globalApiClient } from '../../api/client';
+import { apiClient as globalApiClient, memberTeamApi } from '../../api/client';
 
 // Mock i18next
 vi.mock('react-i18next', () => {
@@ -22,6 +21,10 @@ vi.mock('react-i18next', () => {
     const translations: Record<string, string> = {
       'profile.title': 'Profile',
       'profile.edit': 'Edit Profile',
+      'profile.personalInformation': 'Personal information',
+      'profile.kycVerification': 'Identity verification',
+      'profile.officialAgent': 'Official Agent',
+      'profile.detailsUnavailable': 'Some profile details could not be loaded',
       'profile.displayName': 'Display Name',
       'profile.email': 'Email',
       'profile.phone': 'Phone',
@@ -72,6 +75,7 @@ vi.mock('react-i18next', () => {
 
 // Mock the global apiClient that ProfilePage and ProfileEditPage use directly
 vi.mock('../../api/client', () => ({
+  memberTeamApi: { agentStatus: vi.fn().mockResolvedValue(null) },
   apiClient: {
     get: vi.fn(),
     post: vi.fn(),
@@ -126,6 +130,7 @@ describe('ProfilePage', () => {
 
   beforeEach(() => {
     client = createTestClient();
+    vi.mocked(memberTeamApi.agentStatus).mockReset().mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -136,13 +141,12 @@ describe('ProfilePage', () => {
     it('shows profile fields when data loads', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
         async (path: string) => {
-          if (
-            [
-              '/members/me',
-              '/members/me/profile',
-              '/members/me/market',
-            ].includes(path)
-          ) {
+          if (path === '/members/me/market') {
+            return {
+              data: { currentMarket: { code: 'SG', name: 'Singapore' } },
+            };
+          }
+          if (['/members/me', '/members/me/profile'].includes(path)) {
             return {
               data: {
                 id: 'user-1',
@@ -165,30 +169,85 @@ describe('ProfilePage', () => {
 
       renderProfilePage(client);
 
-      await waitFor(() => {
-        expect(screen.getByText('john@example.com')).toBeInTheDocument();
-      });
+      const personalInformation = await screen.findByText(
+        'Personal information',
+      );
+      expect(personalInformation.closest('details')).not.toHaveAttribute(
+        'open',
+      );
+      await userEvent.click(personalInformation);
+      expect(personalInformation.closest('details')).toHaveAttribute('open');
+      expect(screen.getByText('john@example.com')).toBeVisible();
       expect(screen.getByText('John Doe')).toBeInTheDocument();
       expect(screen.getByText('+60123456789')).toBeInTheDocument();
       expect(screen.getByText('MY')).toBeInTheDocument();
-      expect(screen.getByText('SG')).toBeInTheDocument();
+      expect(screen.getByText('Singapore')).toBeInTheDocument();
       expect(globalApiClient.get).toHaveBeenCalledWith(
         '/members/me/profile',
         expect.any(Object),
       );
-      // Approved appears in both badge and field value; use badge context
-      const profileHeader = screen
-        .getByRole('heading', { name: /John Doe/ })
-        .closest('div')?.parentElement;
-      if (profileHeader) {
-        expect(within(profileHeader).getByText('Approved')).toBeInTheDocument();
-      } else {
-        // Fallback: just verify at least one occurrence
-        expect(screen.getAllByText('Approved').length).toBeGreaterThanOrEqual(
-          1,
-        );
-      }
+      expect(
+        screen.getByRole('link', { name: /Identity verification Approved/ }),
+      ).toHaveAttribute('href', '/kyc');
+      expect(
+        screen.getByRole('link', { name: /Current Market Singapore/ }),
+      ).toHaveAttribute('href', '/market');
+      expect(
+        screen.getByRole('link', { name: 'settings.title' }),
+      ).toHaveAttribute('href', '/settings');
     });
+
+    it.each(['MY', 'SG'])(
+      'only shows an agent badge for the current market (%s)',
+      async (agentMarket) => {
+        vi.mocked(globalApiClient.get).mockImplementation(async (path) => {
+          if (path === '/members/me')
+            return {
+              data: { name: 'John Doe', kycStatus: 'approved' },
+              requestId: 'req-1',
+            };
+          if (path === '/members/me/market')
+            return {
+              data: { currentMarket: { code: 'MY', name: 'Malaysia' } },
+              requestId: 'req-1',
+            };
+          throw new Error('Profile details unavailable');
+        });
+        const status = {
+          activationId: 'act-1',
+          status: 'ACTIVE',
+          market: agentMarket,
+          activatedAt: null,
+          currency: 'MYR',
+          feeRateVersionId: null,
+          activationFee: null,
+          activationFeeCurrency: 'MYR',
+          paymentReference: null,
+          courseReference: null,
+          rejectionReason: null,
+          revocationReason: null,
+          createdAt: '',
+          updatedAt: '',
+        };
+        vi.mocked(memberTeamApi.agentStatus).mockResolvedValue(status);
+
+        renderProfilePage(client);
+
+        expect(
+          await screen.findByRole('heading', { name: 'John Doe' }),
+        ).toBeVisible();
+        await userEvent.click(screen.getByText('Personal information'));
+        expect(
+          screen.getByText('Some profile details could not be loaded'),
+        ).toBeVisible();
+        expect(memberTeamApi.agentStatus).toHaveBeenCalledWith('MY');
+        if (agentMarket === 'MY') {
+          expect(screen.getByText('Official Agent')).toBeVisible();
+        } else {
+          expect(screen.queryByText('Official Agent')).not.toBeInTheDocument();
+        }
+      },
+    );
 
     it('shows placeholder for null fields', async () => {
       (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
