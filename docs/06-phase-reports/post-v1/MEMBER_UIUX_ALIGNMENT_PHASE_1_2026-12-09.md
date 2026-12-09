@@ -1,8 +1,11 @@
 # Member UI/UX Alignment — Phase 1 Delivery Record
 
-**Date:** 2026-12-09  
-**Branch:** `codex/sellable-delivery`  
-**Authority:** Bryan approved starting the first member UI/UX alignment phase after reviewing the 2026-12-08 reference board.  
+**Date:** 2026-12-09
+
+**Branch:** `codex/sellable-delivery`
+
+**Authority:** Bryan approved starting the first member UI/UX alignment phase after reviewing the 2026-12-08 reference board.
+
 **Scope:** Navigation reliability, mobile information architecture, member-facing copy rendering, canonical member API routes, and real-browser usability checks.
 
 ## Delivered
@@ -50,4 +53,3 @@ No production data, real OTP delivery, payment action, firewall change, or exter
 - The production build reports the existing approximately 500 kB JavaScript chunk warning. Code splitting is deferred because it is outside this phase’s smallest safe UI/UX deliverable.
 - Visual parity with the reference board is not complete. The next pass should focus on the Home information hierarchy, wallet presentation, merchant cards, and profile polish using real contract-backed data only.
 - Physical-phone acceptance remains dependent on Bryan’s own device feedback. This record covers the controlled LAN mobile-browser verification only.
-
