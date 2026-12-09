@@ -4362,7 +4362,9 @@ export type MemberWalletEntryType =
   | 'AVAILABLE'
   | 'REVERSED'
   | 'COMPENSATION'
-  | 'ADJUSTMENT';
+  | 'ADJUSTMENT'
+  | 'REDEMPTION_DEBIT'
+  | 'REDEMPTION_REFUND';
 
 /** GET /wallets — one wallet account per market for the member. */
 export interface MemberWalletAccountDto {
@@ -4406,9 +4408,8 @@ export interface MemberWalletEntriesPageDto {
 }
 
 /**
- * P8-S5B member wallet adapter. Balances are exact decimal strings;
- * the wallet surface carries no currency (currency is resolved per
- * market in the consuming app).
+ * P8-S5B member iPoint wallet adapter. Point balances are exact decimal
+ * strings. The wallet contract carries no currency field.
  */
 export class MemberWalletApiClient {
   constructor(private readonly client: ApiClient) {}

@@ -1,474 +1,561 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  PageHeader,
-  Card,
-  Badge,
   Alert,
+  Badge,
   Button,
-  EmptyState,
-  Skeleton,
-  Select,
+  Card,
   FormField,
+  PageHeader,
+  Select,
+  Skeleton,
 } from '@ipoint/ui';
 import {
-  Wallet,
-  Receipt,
-  Gift,
+  ArrowRight,
   ChevronLeft,
   ChevronRight,
-  Globe,
+  Coins,
+  Gift,
+  Receipt,
+  Wallet,
 } from 'lucide-react';
 import {
-  ApiError,
   describeApiError,
-  type MemberWalletAccountDto,
-  type MemberWalletEntryDto,
+  type MemberCommissionLedgerPageDto,
   type MemberWalletEntriesPageDto,
 } from '@ipoint/api-client';
-import { apiClient, memberWalletApi } from '../api/client';
-import { useAbortController } from '../hooks/useAbortController';
+import { apiClient, memberTeamApi, memberWalletApi } from '../api/client';
 import { trimAmount } from '../utils/amount';
 
-interface MarketInfo {
+interface WalletMarket {
   id: string;
   code: string;
   name: string;
-  currency?: string;
   isEnabled: boolean;
-  isCurrent: boolean;
-  sortOrder: number;
 }
 
-interface MemberMarketInfo {
-  enabledMarkets: MarketInfo[];
+interface WalletMarketResponse {
+  currentMarket: WalletMarket;
+  enabledMarkets: WalletMarket[];
 }
 
-type FetchState = 'idle' | 'loading' | 'error' | 'success';
+type LedgerKind = 'ipoint' | 'commission';
+type LedgerPage =
+  | { kind: 'ipoint'; data: MemberWalletEntriesPageDto }
+  | { kind: 'commission'; data: MemberCommissionLedgerPageDto };
+type ReadState<T> =
+  | { status: 'loading' }
+  | { status: 'success'; data: T }
+  | { status: 'error'; error: unknown };
 
-const LEDGER_PAGE_SIZE = 20;
+const PAGE_SIZE = 20;
 
-function entryTypeTone(
-  entryType: MemberWalletEntryDto['entryType'],
-): 'success' | 'warning' | 'neutral' {
-  switch (entryType) {
-    case 'AVAILABLE':
-    case 'COMPENSATION':
-      return 'success';
-    case 'PENDING':
-      return 'warning';
-    default:
-      return 'neutral';
-  }
+// Ignore responses for the previous market, page or retry.
+function useWalletRead<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  enabled = true,
+) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{
+    load: typeof load;
+    attempt: number;
+    state: ReadState<T>;
+  }>();
+
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const finish = (state: ReadState<T>) => {
+      if (!controller.signal.aborted) setResult({ load, attempt, state });
+    };
+    void load(controller.signal).then(
+      (data) => finish({ status: 'success', data }),
+      (error: unknown) => finish({ status: 'error', error }),
+    );
+    return () => controller.abort();
+  }, [load, attempt, enabled]);
+
+  const state: ReadState<T> =
+    enabled && result?.load === load && result.attempt === attempt
+      ? result.state
+      : { status: 'loading' };
+  return { state, retry: () => setAttempt((value) => value + 1) };
 }
 
-function formatDate(value: string): string {
-  return new Date(value).toLocaleString();
+async function loadMarkets(signal: AbortSignal) {
+  return (
+    await apiClient.get<WalletMarketResponse>('/members/me/market', { signal })
+  ).data;
+}
+
+async function loadPointWallets() {
+  return memberWalletApi.listWallets();
+}
+
+async function loadCommissionSummary() {
+  return memberTeamApi.commissionSummary();
 }
 
 export function WalletPage() {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  const abortController = useAbortController();
-
-  const [wallets, setWallets] = useState<MemberWalletAccountDto[]>([]);
-  const [markets, setMarkets] = useState<MarketInfo[]>([]);
-  const [fetchState, setFetchState] = useState<FetchState>('idle');
-  const [fetchError, setFetchError] = useState<string | null>(null);
-  const [isMarketGate, setIsMarketGate] = useState(false);
-
-  const [selectedWalletId, setSelectedWalletId] = useState<string | null>(null);
-  const [ledger, setLedger] = useState<MemberWalletEntriesPageDto | null>(null);
-  const [ledgerState, setLedgerState] = useState<FetchState>('idle');
-  const [ledgerError, setLedgerError] = useState<string | null>(null);
+  const { t, i18n } = useTranslation();
+  const marketRead = useWalletRead(loadMarkets);
+  const pointRead = useWalletRead(loadPointWallets);
+  const commissionRead = useWalletRead(loadCommissionSummary);
+  const [viewMarketId, setViewMarketId] = useState('');
+  const [ledgerKind, setLedgerKind] = useState<LedgerKind>('ipoint');
   const [offset, setOffset] = useState(0);
+  const historyHeading = useRef<HTMLHeadingElement>(null);
 
-  const loadMarkets = useCallback(async (): Promise<MarketInfo[]> => {
-    try {
-      const response = await apiClient.get<MemberMarketInfo>(
-        '/members/me/market',
-        { signal: abortController.signal },
-      );
-      return response.data.enabledMarkets ?? [];
-    } catch {
-      // Markets are optional for balance display (currency/name enrichment).
-      return [];
+  const marketData =
+    marketRead.state.status === 'success' ? marketRead.state.data : null;
+  const currentMarket = marketData?.currentMarket;
+  const markets =
+    marketData?.enabledMarkets.filter(
+      (market) => market.isEnabled && market.id !== currentMarket?.id,
+    ) ?? [];
+  const market =
+    markets.find((entry) => entry.id === viewMarketId) ?? currentMarket;
+  const marketCode = market?.code;
+  const pointWallet =
+    market && pointRead.state.status === 'success'
+      ? pointRead.state.data.find((wallet) => wallet.marketId === market.id)
+      : undefined;
+  const pointWalletId = pointWallet?.id;
+  const earnedByCurrency =
+    marketCode && commissionRead.state.status === 'success'
+      ? commissionRead.state.data.markets.filter(
+          (entry) => entry.market === marketCode,
+        )
+      : [];
+
+  const loadLedger = useCallback(async (): Promise<LedgerPage> => {
+    const query = { limit: PAGE_SIZE, offset };
+    if (ledgerKind === 'commission' && marketCode) {
+      return {
+        kind: 'commission',
+        data: await memberTeamApi.commissionLedger({
+          ...query,
+          market: marketCode,
+        }),
+      };
     }
-  }, [abortController]);
-
-  const fetchWallets = useCallback(async () => {
-    setFetchState('loading');
-    setFetchError(null);
-    setIsMarketGate(false);
-    try {
-      const [walletList, marketList] = await Promise.all([
-        memberWalletApi.listWallets(),
-        loadMarkets(),
-      ]);
-      if (abortController.signal.aborted) return;
-      setWallets(walletList);
-      setMarkets(marketList);
-      setSelectedWalletId((prev) => prev ?? walletList[0]?.id ?? null);
-      setFetchState('success');
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      const description = describeApiError(err);
-      setIsMarketGate(description.kind === 'market');
-      setFetchError(description.detail);
-      setFetchState('error');
+    if (ledgerKind === 'ipoint' && pointWalletId) {
+      return {
+        kind: 'ipoint',
+        data: await memberWalletApi.walletEntries(pointWalletId, query),
+      };
     }
-  }, [abortController, loadMarkets]);
+    throw new Error('Wallet ledger requires a verified market or wallet');
+  }, [ledgerKind, marketCode, pointWalletId, offset]);
 
-  const fetchLedger = useCallback(
-    async (walletId: string, nextOffset: number) => {
-      setLedgerState('loading');
-      setLedgerError(null);
-      try {
-        const page = await memberWalletApi.walletEntries(walletId, {
-          limit: LEDGER_PAGE_SIZE,
-          offset: nextOffset,
-        });
-        if (abortController.signal.aborted) return;
-        setLedger(page);
-        setOffset(page.offset);
-        setLedgerState('success');
-      } catch (err: unknown) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setLedgerError(t('wallet.loadError'));
-        setLedgerState('error');
-      }
-    },
-    [abortController, t],
-  );
+  const canReadLedger =
+    ledgerKind === 'commission' ? Boolean(marketCode) : Boolean(pointWalletId);
+  const ledgerRead = useWalletRead(loadLedger, canReadLedger);
+  const ledger =
+    ledgerRead.state.status === 'success' ? ledgerRead.state.data : null;
+  const formatDate = (value: string) =>
+    new Date(value).toLocaleString(i18n.language);
 
-  useEffect(() => {
-    void fetchWallets();
-  }, [fetchWallets]);
-
-  useEffect(() => {
-    if (selectedWalletId) {
-      void fetchLedger(selectedWalletId, 0);
-    } else {
-      setLedger(null);
-      setLedgerState('idle');
+  const showLedger = (kind: LedgerKind, focusHistory = false) => {
+    if (kind !== ledgerKind) {
+      setLedgerKind(kind);
+      setOffset(0);
     }
-  }, [selectedWalletId, fetchLedger]);
-
-  const selectedWallet = wallets.find((w) => w.id === selectedWalletId) ?? null;
-
-  const marketOf = useCallback(
-    (wallet: MemberWalletAccountDto): MarketInfo | undefined =>
-      markets.find((m) => m.id === wallet.marketId),
-    [markets],
-  );
-
-  const handleRetry = useCallback(() => {
-    void fetchWallets();
-  }, [fetchWallets]);
-
-  const handleLedgerRetry = useCallback(() => {
-    if (selectedWalletId) void fetchLedger(selectedWalletId, offset);
-  }, [selectedWalletId, offset, fetchLedger]);
-
-  const handleWalletChange = useCallback((walletId: string) => {
-    setSelectedWalletId(walletId);
-  }, []);
-
-  const handlePreviousPage = useCallback(() => {
-    if (selectedWalletId && offset > 0) {
-      void fetchLedger(
-        selectedWalletId,
-        Math.max(0, offset - LEDGER_PAGE_SIZE),
-      );
-    }
-  }, [selectedWalletId, offset, fetchLedger]);
-
-  const handleNextPage = useCallback(() => {
-    if (
-      selectedWalletId &&
-      ledger &&
-      offset + LEDGER_PAGE_SIZE < ledger.total
-    ) {
-      void fetchLedger(selectedWalletId, offset + LEDGER_PAGE_SIZE);
-    }
-  }, [selectedWalletId, offset, ledger, fetchLedger]);
-
-  const renderMarketGate = (marketBlocked: boolean) => {
-    if (!marketBlocked) return null;
-    return (
-      <Alert tone="warning" title={t('errors.marketAccess')}>
-        <p>{t('errors.marketAccessDescription')}</p>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => navigate('/market')}
-        >
-          {t('errors.selectMarket')}
-        </Button>
-      </Alert>
-    );
+    if (focusHistory) historyHeading.current?.focus();
   };
 
-  if (fetchState === 'idle' || fetchState === 'loading') {
-    return (
-      <>
-        <PageHeader
-          title={t('wallet.title')}
-          description={t('wallet.subtitle')}
-        />
-        <div className="ip-wallet-skeleton" aria-label={t('common.loading')}>
-          <Skeleton width="100%" height="96px" />
-          <Skeleton width="100%" height="240px" />
-        </div>
-      </>
-    );
-  }
+  const marketDenied = [marketRead.state, pointRead.state].some(
+    (state) =>
+      state.status === 'error' &&
+      describeApiError(state.error).kind === 'market',
+  );
 
-  if (fetchState === 'error') {
-    return (
-      <>
-        <PageHeader
-          title={t('wallet.title')}
-          description={t('wallet.subtitle')}
-        />
-        {renderMarketGate(isMarketGate)}
-        <Alert tone="error" title={t('wallet.loadError')}>
-          <p>{fetchError}</p>
-          <Button variant="secondary" size="sm" onClick={handleRetry}>
+  return (
+    <div className="ip-member-wallet">
+      <PageHeader title={t('wallet.title')} />
+
+      {marketDenied && (
+        <Alert tone="warning" title={t('errors.marketAccess')}>
+          <p>{t('errors.marketAccessDescription')}</p>
+          <Link
+            className="ip-button ip-button--secondary ip-button--sm"
+            to="/market"
+          >
+            {t('errors.selectMarket')}
+          </Link>
+        </Alert>
+      )}
+      {marketRead.state.status === 'loading' && (
+        <div
+          className="ip-member-wallet__loading"
+          role="status"
+          aria-label={t('common.loading')}
+        >
+          <Skeleton width="100%" height="150px" />
+          <Skeleton width="100%" height="150px" />
+        </div>
+      )}
+      {marketRead.state.status === 'error' && (
+        <Alert tone="error" title={t('wallet.marketLoadError')}>
+          <Button variant="secondary" size="sm" onClick={marketRead.retry}>
             {t('common.retry')}
           </Button>
         </Alert>
-      </>
-    );
-  }
-
-  const ledgerTotalPages = ledger
-    ? Math.max(1, Math.ceil(ledger.total / LEDGER_PAGE_SIZE))
-    : 0;
-  const currentPage = ledger ? Math.floor(offset / LEDGER_PAGE_SIZE) + 1 : 0;
-
-  return (
-    <>
-      <PageHeader
-        title={t('wallet.title')}
-        description={t('wallet.subtitle')}
-      />
-
-      {/* Balance cards (one per market wallet) */}
-      {wallets.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon={<Wallet size={48} />}
-            title={t('wallet.noWallet')}
-            description={t('wallet.noWalletDescription')}
-          />
-        </Card>
-      ) : (
-        <div className="ip-wallet-balances">
-          {wallets.map((wallet) => {
-            const market = marketOf(wallet);
-            const currency = market?.currency ?? t('wallet.currencyUnknown');
-            return (
-              <Card
-                key={wallet.id}
-                className="ip-wallet-balance-card"
-                data-testid="wallet-balance-card"
-              >
-                <div className="ip-wallet-balance-card__header">
-                  <span className="ip-stat-card__label">
-                    {market
-                      ? `${market.name} (${market.code})`
-                      : t('wallet.marketLabel')}
-                  </span>
-                  <span className="ip-text-sm ip-text-muted">
-                    {t('wallet.availableBalance')}
-                  </span>
-                </div>
-                <strong className="ip-wallet-balance-card__value">
-                  {currency} {trimAmount(wallet.availableBalance)}
-                </strong>
-                <div className="ip-wallet-balance-card__detail">
-                  <span>
-                    {t('wallet.pendingBalance')}:{' '}
-                    <strong>{trimAmount(wallet.pendingBalance)}</strong>
-                  </span>
-                  <span>
-                    {t('wallet.reversedBalance')}:{' '}
-                    <strong>{trimAmount(wallet.reversedBalance)}</strong>
-                  </span>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
       )}
 
-      {/* Ledger history */}
-      <Card className="ip-wallet-ledger">
-        <div className="ip-wallet-ledger__header">
-          <h2 className="ip-section-title">{t('wallet.ledgerTitle')}</h2>
-          {wallets.length > 1 ? (
-            <FormField label={t('wallet.marketLabel')} htmlFor="wallet-select">
-              <Select
-                id="wallet-select"
-                value={selectedWalletId ?? ''}
-                onChange={(e) => handleWalletChange(e.target.value)}
+      {market && currentMarket && (
+        <>
+          <div className="ip-member-wallet__market">
+            {markets.length > 0 ? (
+              <FormField
+                label={t('wallet.viewingMarket')}
+                htmlFor="wallet-market"
               >
-                {wallets.map((wallet) => {
-                  const market = marketOf(wallet);
-                  return (
-                    <option key={wallet.id} value={wallet.id}>
-                      {market
-                        ? `${market.name} (${market.code})`
-                        : t('wallet.marketLabel')}
+                <Select
+                  id="wallet-market"
+                  value={market.id}
+                  onChange={(event) => {
+                    setViewMarketId(event.target.value);
+                    setOffset(0);
+                  }}
+                >
+                  {[currentMarket, ...markets].map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.name} ({entry.code})
                     </option>
-                  );
-                })}
-              </Select>
-            </FormField>
-          ) : null}
-        </div>
-
-        {!selectedWallet ? (
-          <EmptyState
-            icon={<Receipt size={48} />}
-            title={t('wallet.noEntries')}
-            description={t('wallet.noEntriesDescription')}
-          />
-        ) : null}
-
-        {selectedWallet && ledgerState === 'loading' ? (
-          <div aria-label={t('common.loading')}>
-            <Skeleton width="100%" height="56px" />
-            <Skeleton width="100%" height="56px" />
-            <Skeleton width="100%" height="56px" />
-          </div>
-        ) : null}
-
-        {selectedWallet && ledgerState === 'error' ? (
-          <Alert tone="error" title={t('wallet.loadError')}>
-            <p>{ledgerError}</p>
-            <Button variant="secondary" size="sm" onClick={handleLedgerRetry}>
-              {t('common.retry')}
-            </Button>
-          </Alert>
-        ) : null}
-
-        {selectedWallet &&
-        ledgerState === 'success' &&
-        ledger &&
-        ledger.entries.length === 0 ? (
-          <EmptyState
-            icon={<Receipt size={48} />}
-            title={t('wallet.noEntries')}
-            description={t('wallet.noEntriesDescription')}
-          />
-        ) : null}
-
-        {selectedWallet &&
-        ledgerState === 'success' &&
-        ledger &&
-        ledger.entries.length > 0 ? (
-          <>
-            <ul className="ip-wallet-ledger__list">
-              {ledger.entries.map((entry) => (
-                <li
-                  key={entry.id}
-                  className="ip-wallet-ledger__row"
-                  data-testid="wallet-ledger-entry"
-                >
-                  <div className="ip-wallet-ledger__row-main">
-                    <Badge tone={entryTypeTone(entry.entryType)}>
-                      {t(`wallet.entryTypes.${entry.entryType}`)}
-                    </Badge>
-                    <div>
-                      <strong>
-                        {entry.description || t('wallet.entryGeneric')}
-                      </strong>
-                      <span className="ip-text-sm ip-text-muted">
-                        {formatDate(entry.createdAt)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="ip-wallet-ledger__row-amount">
-                    <strong>{trimAmount(entry.amount)}</strong>
-                    <span className="ip-text-sm ip-text-muted">
-                      {t('wallet.balanceAfter')}:{' '}
-                      {trimAmount(entry.balanceAfter)}
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <div className="ip-wallet-ledger__pagination">
-              <span className="ip-text-sm ip-text-muted">
-                {t('wallet.showing', {
-                  from: offset + 1,
-                  to: Math.min(offset + LEDGER_PAGE_SIZE, ledger.total),
-                  total: ledger.total,
-                })}
+                  ))}
+                </Select>
+              </FormField>
+            ) : (
+              <span>
+                <span>{t('wallet.marketLabel')}</span>{' '}
+                <strong>
+                  {market.name} ({market.code})
+                </strong>
               </span>
-              <div className="ip-wallet-ledger__pagination-actions">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={handlePreviousPage}
-                  disabled={offset <= 0}
-                  aria-label={t('wallet.previous')}
-                >
-                  <ChevronLeft size={16} aria-hidden="true" />
-                  {t('wallet.previous')}
-                </Button>
-                <span className="ip-text-sm ip-text-muted">
-                  {t('wallet.pageOf', {
-                    page: currentPage,
-                    total: ledgerTotalPages,
-                  })}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleNextPage}
-                  disabled={offset + LEDGER_PAGE_SIZE >= ledger.total}
-                  aria-label={t('wallet.next')}
-                >
-                  {t('wallet.next')}
-                  <ChevronRight size={16} aria-hidden="true" />
-                </Button>
+            )}
+          </div>
+
+          <div className="ip-member-wallet__cards">
+            <Card
+              className="ip-member-wallet-card ip-member-wallet-card--points"
+              data-testid="wallet-balance-card"
+            >
+              <div className="ip-member-wallet-card__hero">
+                <h2>
+                  <Wallet size={19} aria-hidden="true" />
+                  {t('wallet.ipointWallet')}
+                </h2>
+                {pointRead.state.status === 'loading' && (
+                  <div role="status" aria-label={t('common.loading')}>
+                    <Skeleton width="55%" height="48px" />
+                  </div>
+                )}
+                {pointRead.state.status === 'success' &&
+                  (pointWallet ? (
+                    <div className="ip-member-wallet-card__balance">
+                      <span>{t('wallet.availableBalance')}</span>
+                      <strong>
+                        {trimAmount(pointWallet.availableBalance)}{' '}
+                        <small>iPoint</small>
+                      </strong>
+                    </div>
+                  ) : (
+                    <p>{t('wallet.noWallet')}</p>
+                  ))}
+                {pointRead.state.status === 'error' && (
+                  <p role="alert">{t('wallet.loadError')}</p>
+                )}
               </div>
-            </div>
-          </>
-        ) : null}
-      </Card>
+              <div className="ip-member-wallet-card__body">
+                {pointWallet && (
+                  <dl className="ip-member-wallet-card__metrics">
+                    <div>
+                      <dt>{t('wallet.pendingBalance')}</dt>
+                      <dd>{trimAmount(pointWallet.pendingBalance)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t('wallet.reversedBalance')}</dt>
+                      <dd>{trimAmount(pointWallet.reversedBalance)}</dd>
+                    </div>
+                  </dl>
+                )}
+                <div className="ip-member-wallet-card__actions">
+                  {pointRead.state.status === 'error' ? (
+                    <Button variant="secondary" onClick={pointRead.retry}>
+                      {t('common.retry')}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      onClick={() => showLedger('ipoint', true)}
+                    >
+                      <Receipt size={16} aria-hidden="true" />
+                      {t('wallet.viewPointRecords')}
+                    </Button>
+                  )}
+                  <Link
+                    className="ip-button ip-button--primary ip-button--md ip-member-wallet-card__redeem"
+                    to={
+                      market.id === currentMarket.id ? '/redemption' : '/market'
+                    }
+                  >
+                    {t(
+                      market.id === currentMarket.id
+                        ? 'wallet.redeemPoints'
+                        : 'wallet.switchToRedeem',
+                    )}
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
+                </div>
+              </div>
+            </Card>
 
-      {/* Reward summary link */}
-      <Card>
-        <div className="ip-wallet-reward-summary">
-          <div className="ip-wallet-reward-summary__icon">
-            <Gift size={24} aria-hidden="true" />
+            <Card
+              className="ip-member-wallet-card ip-member-wallet-card--commission"
+              data-testid="commission-wallet-card"
+            >
+              <div className="ip-member-wallet-card__hero">
+                <h2>
+                  <Coins size={19} aria-hidden="true" />
+                  {t('wallet.commissionWallet')}
+                </h2>
+                {commissionRead.state.status === 'loading' && (
+                  <div role="status" aria-label={t('common.loading')}>
+                    <Skeleton width="55%" height="48px" />
+                  </div>
+                )}
+                {commissionRead.state.status === 'error' && (
+                  <p role="alert">{t('team.summaryUnavailable')}</p>
+                )}
+                {commissionRead.state.status === 'success' && (
+                  <div className="ip-member-wallet-card__balance">
+                    <span>{t('wallet.commissionEarned')}</span>
+                    {earnedByCurrency.length ? (
+                      earnedByCurrency.map((entry) => (
+                        <strong key={entry.currency}>
+                          <small>{entry.currency}</small> {entry.totalEarned}
+                        </strong>
+                      ))
+                    ) : (
+                      <p>{t('wallet.noEarnedCommission')}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="ip-member-wallet-card__body">
+                <dl className="ip-member-wallet-card__metrics">
+                  <div>
+                    <dt>{t('wallet.pendingBalance')}</dt>
+                    <dd>{t('wallet.commissionPendingUnavailable')}</dd>
+                  </div>
+                </dl>
+                <div className="ip-member-wallet-card__actions">
+                  <Button
+                    variant="secondary"
+                    onClick={() => showLedger('commission', true)}
+                  >
+                    <Receipt size={16} aria-hidden="true" />
+                    {t('wallet.viewCommissionRecords')}
+                  </Button>
+                  {commissionRead.state.status === 'error' && (
+                    <Button variant="secondary" onClick={commissionRead.retry}>
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </Card>
           </div>
-          <div className="ip-wallet-reward-summary__content">
-            <strong>{t('wallet.rewardSummary')}</strong>
-            <span className="ip-text-sm ip-text-muted">
-              {t('wallet.rewardSummaryDescription')}
-            </span>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => navigate('/reward')}
+
+          <Card
+            className="ip-member-wallet-history"
+            aria-labelledby="wallet-history-title"
           >
-            {t('wallet.viewRewards')}
-          </Button>
-        </div>
-      </Card>
+            <h2 ref={historyHeading} id="wallet-history-title" tabIndex={-1}>
+              {t('wallet.ledgerTitle')}
+            </h2>
+            <div
+              className="ip-member-wallet-history__switch"
+              role="group"
+              aria-label={t('wallet.ledgerTitle')}
+            >
+              <Button
+                variant="ghost"
+                aria-pressed={ledgerKind === 'ipoint'}
+                onClick={() => showLedger('ipoint')}
+              >
+                {t('wallet.pointLedger')}
+              </Button>
+              <Button
+                variant="ghost"
+                aria-pressed={ledgerKind === 'commission'}
+                onClick={() => showLedger('commission')}
+              >
+                {t('team.commissionLedger')}
+              </Button>
+            </div>
 
-      {/* Market notice */}
-      <div className="ip-text-sm ip-text-muted ip-wallet-market-note">
-        <Globe size={14} aria-hidden="true" />
-        <span>{t('wallet.marketNote')}</span>
-      </div>
-    </>
+            {!canReadLedger && pointRead.state.status === 'success' && (
+              <p>{t('wallet.noEntries')}</p>
+            )}
+            {canReadLedger && ledgerRead.state.status === 'loading' && (
+              <div
+                className="ip-member-wallet__loading"
+                aria-label={t('common.loading')}
+                role="status"
+              >
+                <Skeleton width="100%" height="52px" />
+                <Skeleton width="100%" height="52px" />
+              </div>
+            )}
+            {ledgerRead.state.status === 'error' && (
+              <Alert tone="error" title={t('wallet.ledgerLoadError')}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={ledgerRead.retry}
+                >
+                  {t('common.retry')}
+                </Button>
+              </Alert>
+            )}
+            {ledger && ledger.data.entries.length === 0 && (
+              <div className="ip-member-wallet-history__empty">
+                <Receipt size={24} aria-hidden="true" />
+                <strong>
+                  {t(
+                    ledger.kind === 'commission'
+                      ? 'team.noCommission'
+                      : 'wallet.noEntries',
+                  )}
+                </strong>
+                <p>
+                  {t(
+                    ledger.kind === 'commission'
+                      ? 'team.noCommissionDescription'
+                      : 'wallet.noEntriesDescription',
+                  )}
+                </p>
+              </div>
+            )}
+            {ledger && ledger.data.entries.length > 0 && (
+              <>
+                <ul className="ip-member-wallet-history__list">
+                  {ledger.kind === 'ipoint'
+                    ? ledger.data.entries.map((entry) => {
+                        const kind = t(`wallet.entryTypes.${entry.entryType}`, {
+                          defaultValue: t('wallet.entryGeneric'),
+                        });
+                        return (
+                          <li key={entry.id} data-testid="wallet-ledger-entry">
+                            <div>
+                              <strong>{kind}</strong>
+                              {entry.description && (
+                                <span>{entry.description}</span>
+                              )}
+                              <time dateTime={entry.createdAt}>
+                                {formatDate(entry.createdAt)}
+                              </time>
+                            </div>
+                            <div>
+                              <strong>{trimAmount(entry.amount)} iPoint</strong>
+                              <span>
+                                {t('wallet.balanceAfter')}{' '}
+                                {trimAmount(entry.balanceAfter)}
+                              </span>
+                            </div>
+                          </li>
+                        );
+                      })
+                    : ledger.data.entries.map((entry) => (
+                        <li
+                          key={entry.id}
+                          data-testid="commission-ledger-entry"
+                        >
+                          <div>
+                            <strong>
+                              {t(
+                                `wallet.commissionEntryTypes.${entry.entryType}`,
+                                { defaultValue: t('wallet.commissionEntry') },
+                              )}
+                            </strong>
+                            <span>{entry.publicReference}</span>
+                            <time dateTime={entry.effectiveTime}>
+                              {formatDate(entry.effectiveTime)}
+                            </time>
+                          </div>
+                          <div>
+                            <strong>
+                              {entry.currency} {entry.amount}
+                            </strong>
+                            {entry.postingStatus === 'EARNED' && (
+                              <Badge tone="success">
+                                {t('wallet.commissionPosted')}
+                              </Badge>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                </ul>
+                <div className="ip-member-wallet-history__pager">
+                  <span>
+                    {t('wallet.showing', {
+                      from: ledger.data.offset + 1,
+                      to: ledger.data.offset + ledger.data.entries.length,
+                      total: ledger.data.total,
+                    })}
+                  </span>
+                  <div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t('wallet.previous')}
+                      disabled={ledger.data.offset === 0}
+                      onClick={() =>
+                        setOffset(
+                          Math.max(0, ledger.data.offset - ledger.data.limit),
+                        )
+                      }
+                    >
+                      <ChevronLeft size={18} aria-hidden="true" />
+                    </Button>
+                    <span>
+                      {t('wallet.pageOf', {
+                        page:
+                          Math.floor(ledger.data.offset / ledger.data.limit) +
+                          1,
+                        total: Math.ceil(ledger.data.total / ledger.data.limit),
+                      })}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t('wallet.next')}
+                      disabled={
+                        ledger.data.offset + ledger.data.limit >=
+                        ledger.data.total
+                      }
+                      onClick={() =>
+                        setOffset(ledger.data.offset + ledger.data.limit)
+                      }
+                    >
+                      <ChevronRight size={18} aria-hidden="true" />
+                    </Button>
+                  </div>
+                </div>
+              </>
+            )}
+          </Card>
+        </>
+      )}
+
+      <Card className="ip-member-wallet__rewards">
+        <Gift size={22} aria-hidden="true" />
+        <strong>{t('wallet.rewardSummary')}</strong>
+        <Link to="/reward">{t('wallet.viewRewards')}</Link>
+      </Card>
+    </div>
   );
 }

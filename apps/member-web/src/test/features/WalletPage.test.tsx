@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { ApiError } from '@ipoint/api-client';
@@ -14,6 +14,24 @@ vi.mock('react-i18next', () => ({
         'wallet.title': 'Wallet',
         'wallet.subtitle': 'Your iPoint wallet balance and activity',
         'wallet.marketLabel': 'Market',
+        'wallet.viewingMarket': 'View market',
+        'wallet.ipointWallet': 'iPoint Wallet',
+        'wallet.commissionWallet': 'Commission Wallet',
+        'wallet.commissionEarned': 'Total posted commission',
+        'wallet.noEarnedCommission': 'No posted commission yet',
+        'wallet.commissionPendingUnavailable': 'Amount unavailable',
+        'wallet.viewPointRecords': 'iPoint records',
+        'wallet.viewCommissionRecords': 'View commission records',
+        'wallet.pointLedger': 'iPoint ledger',
+        'wallet.redeemPoints': 'Redeem iPoint',
+        'wallet.switchToRedeem': 'Switch market to redeem',
+        'wallet.commissionPosted': 'Posted',
+        'wallet.commissionEntryTypes.MEMBER_CONSUMPTION_G1_EARN':
+          'Direct purchase commission',
+        'wallet.entryTypes.REDEMPTION_DEBIT': 'Points redeemed',
+        'team.commissionLedger': 'Commission ledger',
+        'team.noCommission': 'No commission entries yet',
+        'team.summaryUnavailable': 'Commission summary unavailable',
         'wallet.currencyUnknown': '-',
         'wallet.availableBalance': 'Available',
         'wallet.pendingBalance': 'Pending',
@@ -98,6 +116,7 @@ vi.mock('../../api/client', () => ({
 
 import {
   apiClient as mockedApiClient,
+  memberTeamApi as mockedTeamApi,
   memberWalletApi as mockedWalletApi,
 } from '../../api/client';
 
@@ -106,12 +125,51 @@ const MOCK_MARKETS = [
     id: 'market-my',
     code: 'MY',
     name: 'Malaysia',
-    currency: 'MYR',
     isEnabled: true,
     isCurrent: true,
     sortOrder: 1,
   },
 ];
+
+const SG_MARKET = {
+  id: 'market-sg',
+  code: 'SG',
+  name: 'Singapore',
+  isEnabled: true,
+};
+
+const EMPTY_COMMISSION = {
+  memberId: 'member-1',
+  markets: [],
+  grandTotal: '0.00',
+  currency: 'MYR',
+};
+
+const COMMISSION_PAGE = {
+  entries: [
+    {
+      id: 'commission-1',
+      publicReference: 'CP-MY-001',
+      beneficiaryId: 'member-1',
+      sourceType: 'MEMBER_CONSUMPTION',
+      sourceReference: 'tx-1',
+      market: 'MY',
+      entryType: 'MEMBER_CONSUMPTION_G1_EARN',
+      postingStatus: 'EARNED',
+      currency: 'MYR',
+      amount: '4.85',
+      generation: 1,
+      effectiveTime: '2026-08-01T00:00:00Z',
+      createdAt: '2026-08-01T00:00:00Z',
+      reversalLinkage: null,
+      auditLinkage: null,
+      notes: null,
+    },
+  ],
+  limit: 20,
+  offset: 0,
+  total: 1,
+};
 
 const MOCK_WALLETS = [
   {
@@ -161,6 +219,7 @@ function renderWalletPage() {
         <Route path="/wallet" element={<WalletPage />} />
         <Route path="/market" element={<div>Market switch page</div>} />
         <Route path="/reward" element={<div>Rewards page</div>} />
+        <Route path="/redemption" element={<div>Redemption page</div>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -170,7 +229,7 @@ describe('WalletPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (mockedApiClient.get as ReturnType<typeof vi.fn>).mockResolvedValue({
-      data: { enabledMarkets: MOCK_MARKETS },
+      data: { currentMarket: MOCK_MARKETS[0], enabledMarkets: MOCK_MARKETS },
     });
     (mockedWalletApi.listWallets as ReturnType<typeof vi.fn>).mockResolvedValue(
       MOCK_WALLETS,
@@ -178,6 +237,12 @@ describe('WalletPage', () => {
     (
       mockedWalletApi.walletEntries as ReturnType<typeof vi.fn>
     ).mockResolvedValue(MOCK_ENTRIES);
+    vi.spyOn(mockedTeamApi, 'commissionSummary')
+      .mockReset()
+      .mockResolvedValue(EMPTY_COMMISSION);
+    vi.spyOn(mockedTeamApi, 'commissionLedger')
+      .mockReset()
+      .mockResolvedValue({ ...COMMISSION_PAGE, entries: [], total: 0 });
   });
 
   afterEach(() => {
@@ -190,7 +255,9 @@ describe('WalletPage', () => {
       await screen.findByTestId('wallet-balance-card'),
     ).toBeInTheDocument();
     // '187.0000000000' renders losslessly as '187', pending '12.5', reversed '0'
-    expect(screen.getByText('MYR 187')).toBeInTheDocument();
+    expect(screen.getByText('187', { exact: true })).toHaveTextContent(
+      '187 iPoint',
+    );
     expect(screen.getByText('12.5')).toBeInTheDocument();
     expect(screen.getByText('0')).toBeInTheDocument();
     expect(screen.getByText('Malaysia (MY)')).toBeInTheDocument();
@@ -255,10 +322,15 @@ describe('WalletPage', () => {
       }),
     );
     renderWalletPage();
-    expect(await screen.findByLabelText('Loading...')).toBeInTheDocument();
+    const card = await screen.findByTestId('wallet-balance-card');
+    expect(
+      within(card).getByRole('status', { name: 'Loading...' }),
+    ).toBeInTheDocument();
     resolveWallets(MOCK_WALLETS);
     await waitFor(() => {
-      expect(screen.getByTestId('wallet-balance-card')).toBeInTheDocument();
+      expect(screen.getByText('187', { exact: true })).toHaveTextContent(
+        '187 iPoint',
+      );
     });
   });
 
@@ -268,5 +340,107 @@ describe('WalletPage', () => {
     expect(await screen.findByText('Reward activity')).toBeInTheDocument();
     await user.click(screen.getByText('View rewards'));
     expect(await screen.findByText('Rewards page')).toBeInTheDocument();
+  });
+
+  it('separates the point wallet, market-specific posted commission and ledger actions', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(mockedTeamApi, 'commissionSummary').mockResolvedValue({
+      ...EMPTY_COMMISSION,
+      markets: [
+        { market: 'MY', currency: 'MYR', entryCount: 1, totalEarned: '4.85' },
+        { market: 'SG', currency: 'SGD', entryCount: 1, totalEarned: '92.00' },
+      ],
+      grandTotal: '96.85',
+    });
+    const ledger = vi
+      .spyOn(mockedTeamApi, 'commissionLedger')
+      .mockResolvedValue(COMMISSION_PAGE);
+    renderWalletPage();
+    const points = await screen.findByTestId('wallet-balance-card');
+    const commission = screen.getByTestId('commission-wallet-card');
+    expect(await within(commission).findByText('4.85')).toHaveTextContent(
+      'MYR 4.85',
+    );
+    expect(
+      within(commission).queryByText(/92\.00|96\.85/),
+    ).not.toBeInTheDocument();
+    expect(within(commission).getByText('Amount unavailable')).toBeVisible();
+    expect(
+      within(commission).queryByRole('link', { name: /redeem/i }),
+    ).not.toBeInTheDocument();
+    expect(await screen.findByTestId('wallet-ledger-entry')).toBeVisible();
+    await user.click(
+      within(commission).getByRole('button', {
+        name: 'View commission records',
+      }),
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Ledger history' }),
+    ).toHaveFocus();
+    expect(
+      await screen.findByTestId('commission-ledger-entry'),
+    ).toHaveTextContent('CP-MY-001');
+    expect(screen.queryByTestId('wallet-ledger-entry')).not.toBeInTheDocument();
+    expect(ledger).toHaveBeenCalledWith({ market: 'MY', limit: 20, offset: 0 });
+    await user.click(
+      within(points).getByRole('link', { name: 'Redeem iPoint' }),
+    );
+    expect(await screen.findByText('Redemption page')).toBeInTheDocument();
+  });
+
+  it('keeps another market scoped and discards commission results from the previous market', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(mockedApiClient, 'get').mockResolvedValue({
+      data: {
+        currentMarket: MOCK_MARKETS[0],
+        enabledMarkets: [...MOCK_MARKETS, SG_MARKET],
+      },
+      requestId: 'market',
+    });
+    let completeMy = (_page: typeof COMMISSION_PAGE) => {};
+    vi.spyOn(mockedTeamApi, 'commissionLedger').mockImplementation(
+      ({ market } = {}) =>
+        market === 'MY'
+          ? new Promise((resolve) => {
+              completeMy = resolve;
+            })
+          : Promise.resolve({ ...COMMISSION_PAGE, entries: [], total: 0 }),
+    );
+    renderWalletPage();
+    await user.click(
+      await screen.findByRole('button', { name: 'View commission records' }),
+    );
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'View market' }),
+      'market-sg',
+    );
+    expect(await screen.findByText('No commission entries yet')).toBeVisible();
+    expect(
+      screen.getByRole('link', { name: 'Switch market to redeem' }),
+    ).toHaveAttribute('href', '/market');
+    expect(
+      screen.queryByRole('link', { name: 'Redeem iPoint' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('187', { exact: true })).not.toBeInTheDocument();
+    await act(() => {
+      completeMy(COMMISSION_PAGE);
+    });
+    expect(screen.queryByText('CP-MY-001')).not.toBeInTheDocument();
+  });
+
+  it('preserves iPoint balances and records when the commission summary fails', async () => {
+    vi.spyOn(mockedTeamApi, 'commissionSummary').mockRejectedValue(
+      new ApiError(500, { message: 'Unavailable' }),
+    );
+    renderWalletPage();
+    expect(
+      await screen.findByText('Commission summary unavailable'),
+    ).toBeVisible();
+    expect(await screen.findByTestId('wallet-ledger-entry')).toHaveTextContent(
+      'Reward accrual',
+    );
+    expect(screen.getByText('187', { exact: true })).toHaveTextContent(
+      '187 iPoint',
+    );
   });
 });
