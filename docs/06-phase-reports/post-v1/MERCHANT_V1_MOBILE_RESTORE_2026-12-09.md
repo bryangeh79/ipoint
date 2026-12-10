@@ -38,3 +38,9 @@ Narrow browser checkout and standalone merchant PWA now open the scan step first
 The lookup is read-only and returns no transaction data. Preview verifies the QR again and preserves the selected branch, and the existing confirmation remains responsible for recording the sale. No member or admin UI changes are required.
 
 The 390 px and desktop browser checkout cases, correction case, and isolated four-sale multi-member reconciliation passed. A paired local member and merchant preview verified that a fresh member QR displays the identity and keypad before any preview or sale. The 42-case transaction API suite covered lookup denial, expiration and zero writes. Merchant web passed 27 tests, the API client passed 101, and typechecks, builds and runtime OpenAPI validation passed. The browser camera was simulated. Physical-device verification remains open.
+
+## Home scan shortcut, 2026-12-10
+
+Scan Member QR is the primary button directly below the merchant name on narrow Home and is a header action on wide Home. One selection opens the existing scan-first checkout. The duplicated shortcut was removed from Quick Actions, and the Transaction tab still opens history.
+
+The paired desktop previews verified that the button was visible without scrolling at 320, 390, 475 and 1280 px, and that one click opened the simulated camera and led to member identification and the amount keypad. Mobile and desktop BW-MC1 checkout, the merchant application regression, all 27 merchant web tests, typecheck and build passed. No production deployment or physical camera test was performed.

@@ -693,9 +693,18 @@ function OverviewPage({
               )}
               description="Live onboarding, package, and MCP state from PostgreSQL-backed APIs."
               actions={
-                <Button variant="secondary" onClick={resource.reload}>
-                  Refresh
-                </Button>
+                <>
+                  <Button
+                    className="merchant-scan-shortcut"
+                    onClick={onCheckout}
+                  >
+                    <ScanLine size={20} aria-hidden="true" />
+                    Scan Member QR
+                  </Button>
+                  <Button variant="secondary" onClick={resource.reload}>
+                    Refresh
+                  </Button>
+                </>
               }
             />
             <div className="merchant-stat-grid">
@@ -781,6 +790,15 @@ function MobileOverview({
           Refresh
         </button>
       </header>
+      <Button
+        className="merchant-scan-shortcut"
+        size="lg"
+        fullWidth
+        onClick={onCheckout}
+      >
+        <ScanLine size={24} aria-hidden="true" />
+        Scan Member QR
+      </Button>
       <Card
         className={`merchant-health${ready ? ' merchant-health--active' : ''}`}
       >
@@ -809,10 +827,6 @@ function MobileOverview({
       <section aria-labelledby="merchant-quick-actions">
         <h2 id="merchant-quick-actions">Quick Actions</h2>
         <div className="merchant-quick-actions">
-          <button type="button" onClick={onCheckout}>
-            <ScanLine aria-hidden="true" />
-            New Transaction
-          </button>
           <button type="button" onClick={() => onNavigate('mcp')}>
             <Wallet aria-hidden="true" />
             Wallet

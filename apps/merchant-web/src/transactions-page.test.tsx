@@ -315,7 +315,10 @@ describe('TransactionsPage', () => {
   });
 
   it('opens the desktop scanner and keeps manual checkout available without a camera', async () => {
-    render(<TransactionsPage context={CONTEXT} startCheckout />);
+    renderTransactionsPage();
+    await user.click(
+      await screen.findByRole('button', { name: 'New transaction' }),
+    );
     await user.type(screen.getByLabelText('Amount'), '120.50');
     await user.click(screen.getByRole('button', { name: 'Open camera' }));
     expect(await screen.findByText(/Camera unavailable/)).toBeInTheDocument();

@@ -408,6 +408,18 @@
   gap: var(--ip-space-2);
 }
 
+.merchant-scan-shortcut.ip-button--primary {
+  background-color: var(--ip-color-primary-active);
+}
+
+.merchant-scan-shortcut.ip-button--primary:hover:not(:disabled) {
+  background-color: color-mix(
+    in srgb,
+    var(--ip-color-primary-active) 90%,
+    var(--ip-color-text)
+  );
+}
+
 .merchant-home-title,
 .merchant-health,
 .merchant-home-section-heading {
@@ -495,7 +507,7 @@
 
 .merchant-quick-actions {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--ip-space-1);
 }
 

@@ -312,11 +312,10 @@ async function seedMerchant() {
   await database.db.insert(merchantProfiles).values({
     merchantBranchId,
   });
-  if (multiCash)
-    await database.db.insert(merchantApplications).values({
-      merchantBranchId,
-      status: 'APPROVED',
-    });
+  await database.db.insert(merchantApplications).values({
+    merchantBranchId,
+    status: 'APPROVED',
+  });
   const mcpRows = await database.db
     .insert(mcpAccounts)
     .values({
@@ -816,9 +815,13 @@ for (const phone of [false, true]) {
     await expect(transactionTab).toBeVisible({
       timeout: 20_000,
     });
-    await transactionTab.click();
-    await page.getByRole('button', { name: 'New transaction' }).first().click();
     if (phone) {
+      const scanShortcut = page.getByRole('button', {
+        name: 'Scan Member QR',
+        exact: true,
+      });
+      await expect(scanShortcut).toBeInViewport();
+      await scanShortcut.click();
       await expect(
         page.getByText('Member identified', { exact: true }),
       ).toBeVisible();
@@ -826,6 +829,11 @@ for (const phone of [false, true]) {
         await page.getByRole('button', { name: digit, exact: true }).click();
       }
     } else {
+      await transactionTab.click();
+      await page
+        .getByRole('button', { name: 'New transaction' })
+        .first()
+        .click();
       await page.getByLabel('Amount', { exact: true }).fill('100.00');
       await page
         .getByRole('button', { name: 'Open camera', exact: true })

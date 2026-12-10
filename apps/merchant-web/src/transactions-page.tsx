@@ -68,6 +68,7 @@ export function TransactionsPage({
   startCheckout?: boolean;
 }) {
   const scanFirst =
+    startCheckout ||
     mobile ||
     Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
   const [view, setView] = useState<TransactionsView>(
