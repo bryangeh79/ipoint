@@ -248,6 +248,7 @@ describe('TransactionsPage', () => {
       await screen.findByRole('radio', { name: 'Standard (10%)' }),
     );
     await user.click(scan);
+    expect(await screen.findByText(/Camera unavailable/)).toBeInTheDocument();
     await user.type(screen.getByLabelText('Member QR token'), 'test-qr');
     await user.click(
       screen.getByRole('button', { name: 'Preview transaction' }),
@@ -257,6 +258,24 @@ describe('TransactionsPage', () => {
     ).toBeInTheDocument();
     expect(previewMock).toHaveBeenCalledWith(
       { amount: '120.50', memberQrToken: 'test-qr', packageId: 'standard' },
+      CONTEXT.marketId,
+      expect.any(String),
+    );
+    expect(confirmMock).not.toHaveBeenCalled();
+  });
+
+  it('opens the desktop scanner and keeps manual checkout available without a camera', async () => {
+    render(<TransactionsPage context={CONTEXT} startCheckout />);
+    await user.type(screen.getByLabelText('Amount'), '120.50');
+    await user.click(screen.getByRole('button', { name: 'Open camera' }));
+    expect(await screen.findByText(/Camera unavailable/)).toBeInTheDocument();
+    expect(previewMock).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText('Member QR token'), 'test-qr');
+    await user.click(
+      screen.getByRole('button', { name: 'Preview transaction' }),
+    );
+    expect(previewMock).toHaveBeenCalledWith(
+      { amount: '120.50', memberQrToken: 'test-qr' },
       CONTEXT.marketId,
       expect.any(String),
     );

@@ -768,6 +768,33 @@ for (const phone of [false, true]) {
     });
     const scan = jsQR(Uint8ClampedArray.from(pixels), 480, 480);
     if (!scan) throw new Error('Member code could not be scanned.');
+    const cameraFrame = await image.evaluate((svg) =>
+      new XMLSerializer().serializeToString(svg),
+    );
+    await page.addInitScript((frame) => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const code = new Image();
+        code.src =
+          'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(frame);
+        await code.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 480;
+        const painter = canvas.getContext('2d');
+        if (!painter)
+          throw new Error('Synthetic camera could not draw a frame.');
+        const stream = canvas.captureStream(20);
+        const timer = setInterval(() => {
+          if (
+            stream.getTracks().every((track) => track.readyState === 'ended')
+          ) {
+            clearInterval(timer);
+            return;
+          }
+          painter.drawImage(code, 0, 0, 480, 480);
+        }, 40);
+        return stream;
+      };
+    }, cameraFrame);
     if (phone) await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${merchantWeb}/`);
     if (!phone)
@@ -800,8 +827,12 @@ for (const phone of [false, true]) {
         .click();
     } else {
       await page.getByLabel('Amount', { exact: true }).fill('100.00');
+      await page
+        .getByRole('button', { name: 'Open camera', exact: true })
+        .click();
     }
-    await page.getByLabel('Member QR token').fill(scan.data);
+    await expect(page.getByLabel('Member QR token')).toHaveValue(scan.data);
+    await expect(page.getByLabel('Member QR camera')).toHaveCount(0);
     await page.getByRole('button', { name: 'Preview transaction' }).click();
     await page.getByRole('button', { name: 'Confirm transaction' }).click();
     const receipt = page.getByTestId('transaction-receipt');

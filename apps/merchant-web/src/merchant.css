@@ -640,6 +640,19 @@
   text-align: center;
 }
 
+.merchant-desktop-camera {
+  margin-block: var(--ip-space-3);
+}
+
+.merchant-desktop-camera .merchant-scan-stage {
+  margin-block-start: var(--ip-space-2);
+}
+
+.merchant-amount-hint {
+  margin: 0;
+  font-size: var(--ip-font-size-body-sm);
+}
+
 .merchant-scan-stage p {
   margin: 0;
   font-size: var(--ip-font-size-body-sm);

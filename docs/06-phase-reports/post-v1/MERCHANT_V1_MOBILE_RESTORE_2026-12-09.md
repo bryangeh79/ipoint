@@ -24,3 +24,9 @@ Three Playwright cases passed against Nest and a separate PostgreSQL test databa
 ## Merchant sign-in wordmark, 2026-12-10
 
 The mobile merchant sign-in screen uses Bryan's approved horizontal iPoint logo above the Merchant label. The isolated desktop PWA preview serves the updated build. Chromium verified the wordmark loads at 320, 390 and 475 px with no horizontal overflow, the login controls are visible, and registration can return to sign-in. The PWA service worker was active. The production build and all 25 merchant web tests passed. Screenshot evidence is local at `output/playwright/merchant-pwa-login-logo.png`.
+
+## Merchant checkout camera entry, 2026-12-10
+
+The narrow checkout opens the camera when the cashier selects Scan Member QR after entering the amount. The wide checkout offers Open camera beside the existing QR input. Both use the same decoder and retain token entry through paste or a checkout scanner. A successful scan fills the token field and stops the camera. The existing preview and explicit confirmation steps still control transaction creation.
+
+Both BW-MC1 browser cases passed against a dedicated database. They streamed the real test member QR into a simulated camera, verified token capture, and completed the isolated preview, confirmation, receipt and history flow. All 26 merchant web tests passed, including checkout without a camera. Typecheck and the production build passed. The preview was updated locally. Physical camera and iPhone permission prompts remain for device verification.

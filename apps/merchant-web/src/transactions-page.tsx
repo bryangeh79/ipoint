@@ -24,6 +24,7 @@ import {
   useEffect,
   useId,
   useState,
+  type ChangeEventHandler,
   type FormEvent,
   type ReactNode,
 } from 'react';
@@ -31,6 +32,7 @@ import { merchantTransactionApi } from './api/client';
 import { creditAmount, money, trimAmount } from './amount';
 import { TransactionRequests } from './transaction-requests';
 import { MobileCheckout } from './mobile-checkout';
+import { QrCamera } from './qr-camera';
 
 interface MerchantContext {
   branchId: string;
@@ -412,12 +414,14 @@ function FormView(props: {
   onSubmit: (data: FormData) => void | Promise<void>;
   onBack: () => void;
 }) {
+  const [token, setToken] = useState('');
+  const [camera, setCamera] = useState(false);
   return (
     <>
       <PageHeader
         eyebrow={`Market ${props.context.marketId}`}
         title="New transaction"
-        description="Enter the amount, then scan the member’s displayed QR code into the token field with your checkout scanner."
+        description="Enter the amount and scan the member’s QR code with the camera or a checkout scanner. You can also paste the token."
       />
       {props.error ? <ErrorAlert error={props.error} /> : null}
       {props.notice ? (
@@ -428,7 +432,10 @@ function FormView(props: {
       <Card>
         <LiveForm
           submitLabel="Preview transaction"
-          onSubmit={props.onSubmit}
+          onSubmit={(data) => {
+            setCamera(false);
+            return props.onSubmit(data);
+          }}
           data-testid="transaction-preview-form"
         >
           <div className="merchant-form-grid">
@@ -446,7 +453,31 @@ function FormView(props: {
               label="Member QR token"
               required
               placeholder="Scan or paste the member QR token"
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
             />
+          </div>
+          <div className="merchant-desktop-camera">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setCamera(!camera)}
+            >
+              {camera ? 'Stop camera' : 'Open camera'}
+            </Button>
+            {camera ? (
+              <div className="merchant-scan-stage">
+                <div className="merchant-scan-frame">
+                  <QrCamera
+                    onRead={(value) => {
+                      setToken(value);
+                      setCamera(false);
+                    }}
+                  />
+                </div>
+                <p>Align QR code within the frame</p>
+              </div>
+            ) : null}
           </div>
           <FormField label="Note (optional)" htmlFor="transaction-note">
             <Textarea
@@ -767,6 +798,8 @@ function Field(props: {
   placeholder?: string;
   pattern?: string;
   title?: string;
+  value?: string;
+  onChange?: ChangeEventHandler<HTMLInputElement>;
 }) {
   const id = useId();
   return (
