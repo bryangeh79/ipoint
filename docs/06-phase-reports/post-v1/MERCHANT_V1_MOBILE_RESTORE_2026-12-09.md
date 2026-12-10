@@ -44,3 +44,9 @@ The 390 px and desktop browser checkout cases, correction case, and isolated fou
 Scan Member QR is the primary button directly below the merchant name on narrow Home and is a header action on wide Home. One selection opens the existing scan-first checkout. The duplicated shortcut was removed from Quick Actions, and the Transaction tab still opens history.
 
 The paired desktop previews verified that the button was visible without scrolling at 320, 390, 475 and 1280 px, and that one click opened the simulated camera and led to member identification and the amount keypad. Mobile and desktop BW-MC1 checkout, the merchant application regression, all 27 merchant web tests, typecheck and build passed. No production deployment or physical camera test was performed.
+
+## Merchant verification presentation, 2026-12-10
+
+The isolated desktop fixture reported an approved application and no KYC submission. Both cards previously printed raw API JSON. The verification page now shows separate status labels and renders available business activity, dates and review feedback without displaying the raw snapshot. The existing synthetic KYC submission form is collapsed and explicitly labelled for testing. Its private storage adapter returns a mock upload intent with no upload URL, so it cannot upload or verify original documents.
+
+A read-only browser check against the isolated API confirmed the same statuses and zero raw JSON blocks after the update. No KYC record was submitted or changed. All 28 merchant web tests, typecheck, build and the merchant application browser regression passed.

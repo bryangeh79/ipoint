@@ -70,10 +70,15 @@ describe('MerchantApp navigation', () => {
         return Promise.resolve({ display_name: 'Branch 1' });
       }
       if (path.endsWith('/application')) {
-        return Promise.resolve({ status: 'PENDING' });
+        return Promise.resolve({
+          status: 'APPROVED',
+          application_id: 'internal-application-id',
+          submissions: [],
+          reviews: [],
+        });
       }
       if (path.endsWith('/kyc')) {
-        return Promise.resolve({ status: 'NOT_STARTED' });
+        return Promise.resolve({ current: null, previous: null });
       }
       if (path.endsWith('/packages')) {
         return Promise.resolve({ items: [] });
@@ -111,5 +116,32 @@ describe('MerchantApp navigation', () => {
     await user.click(within(side).getByText('Transactions'));
     expect(await screen.findByText('No transactions yet')).toBeInTheDocument();
     expect(listMock).toHaveBeenCalledWith({ limit: 20 });
+  });
+
+  it('shows an approved application separately from unsubmitted KYC without raw data', async () => {
+    const user = userEvent.setup();
+    render(<MerchantApp />);
+    await user.click(
+      within(
+        screen.getByRole('navigation', { name: 'Merchant navigation' }),
+      ).getByText('Verification'),
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'Application · Approved' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'KYC · Not submitted' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Real document upload is unavailable. Use test information only.',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/internal-application-id|"previous": null/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Open test KYC form').closest('details'),
+    ).not.toHaveAttribute('open');
   });
 });

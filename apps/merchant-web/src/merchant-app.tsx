@@ -1007,7 +1007,23 @@ function ProfilePage({ context }: { context: MerchantContext }) {
 type ApplicationView = JsonRecord & {
   status: string;
   default_business_mode?: MerchantBusinessMode;
-  submissions: Array<{ activity?: MerchantApplicationActivity }>;
+  submissions: Array<{
+    activity?: MerchantApplicationActivity;
+    submitted_at: string;
+  }>;
+  reviews: Array<{ reason: string; decided_at: string }>;
+};
+
+type KycView = {
+  current: {
+    status: string;
+    submitted_at: string;
+    review: {
+      reason: string;
+      reviewed_at: string;
+      rejected_fields: string[];
+    } | null;
+  } | null;
 };
 
 function VerificationPage({ context }: { context: MerchantContext }) {
@@ -1017,7 +1033,7 @@ function VerificationPage({ context }: { context: MerchantContext }) {
         `/merchant/branches/${context.branchId}/application`,
         { marketId: context.marketId },
       ),
-      kyc: await api.request<JsonRecord>(
+      kyc: await api.request<KycView>(
         `/merchant/branches/${context.branchId}/kyc`,
         { marketId: context.marketId },
       ),
@@ -1043,16 +1059,21 @@ function VerificationPage({ context }: { context: MerchantContext }) {
           <PageHeader
             eyebrow="Application and KYC"
             title="Verification center"
-            description="Submissions and document intents are persisted as immutable evidence."
+            description="Check your business application and KYC verification separately."
           />
           {error ? <ErrorAlert error={error} /> : null}
           {notice ? <Alert tone="success">{notice}</Alert> : null}
           <div className="merchant-two-column">
             <Card className="merchant-application-card">
               <SectionHeading
-                title={`Application · ${nestedStatus(data.application)}`}
+                title={`Application · ${verificationStatus(data.application.status)}`}
               />
               <ApplicationActivity application={data.application} />
+              {data.application.status === 'APPROVED' ? (
+                <p className="merchant-muted">
+                  Your business application has been approved.
+                </p>
+              ) : null}
               {['DRAFT', 'RESUBMISSION_REQUIRED'].includes(
                 data.application.status,
               ) ? (
@@ -1105,113 +1126,151 @@ function VerificationPage({ context }: { context: MerchantContext }) {
                 </LiveForm>
               ) : null}
             </Card>
-            <Card>
-              <SectionHeading title={`KYC · ${nestedStatus(data.kyc)}`} />
-              <JsonDetails value={data.kyc} />
-              <LiveForm
-                submitLabel="Create documents and submit KYC"
-                onSubmit={(form) =>
-                  submit(async () => {
-                    const ids: string[] = [];
-                    for (const [type, character] of [
-                      ['business_registration', 'a'],
-                      ['pic_identity', 'b'],
-                      ['pic_address_proof', 'c'],
-                    ] as const) {
-                      const document = await api.request<{ id: string }>(
-                        `/merchant/branches/${context.branchId}/documents/upload-intent`,
-                        {
-                          method: 'POST',
-                          marketId: context.marketId,
-                          idempotencyKey: createIdempotencyKey(),
-                          body: {
-                            document_type: type,
-                            file_name: `${type}.pdf`,
-                            mime_type: 'application/pdf',
-                            file_size_bytes: 1024,
-                            content_hash: character.repeat(64),
-                          },
-                        },
-                      );
-                      ids.push(document.id);
-                    }
-                    await api.request(
-                      `/merchant/branches/${context.branchId}/kyc/submit`,
-                      {
-                        method: 'POST',
-                        marketId: context.marketId,
-                        idempotencyKey: createIdempotencyKey(),
-                        body: {
-                          business_certification: {
-                            registration_number: text(
-                              form,
-                              'registrationNumber',
-                            ),
-                            business_name_registered: text(
-                              form,
-                              'businessName',
-                            ),
-                            business_type: 'private_limited',
-                            tax_id: text(form, 'taxId'),
-                            registered_address: text(form, 'address'),
-                            proof_of_registration_document_id: ids[0],
-                          },
-                          pic_identity: {
-                            full_name: text(form, 'fullName'),
-                            identity_type: 'nric',
-                            identity_number: text(form, 'identityNumber'),
-                            date_of_birth: text(form, 'dateOfBirth'),
-                            nationality: text(form, 'nationality'),
-                            proof_of_identity_document_id: ids[1],
-                            proof_of_address_document_id: ids[2],
-                          },
-                          pic_contact: {
-                            email: text(form, 'email'),
-                            phone: text(form, 'phone'),
-                          },
-                        },
-                      },
-                    );
-                    setNotice(
-                      'KYC submitted with three private document records.',
-                    );
-                  })
-                }
-              >
-                <Field
-                  name="registrationNumber"
-                  label="Registration number"
-                  required
+            <Card className="merchant-application-card">
+              <SectionHeading
+                title={`KYC · ${verificationStatus(data.kyc.current?.status)}`}
+              />
+              {data.kyc.current ? (
+                <VerificationDetails
+                  submittedAt={data.kyc.current.submitted_at}
+                  reviewedAt={data.kyc.current.review?.reviewed_at}
+                  reviewNote={data.kyc.current.review?.reason}
+                  fieldsToUpdate={data.kyc.current.review?.rejected_fields}
                 />
-                <Field
-                  name="businessName"
-                  label="Registered business name"
-                  required
-                />
-                <Field name="taxId" label="Tax ID" required />
-                <Field name="address" label="Registered address" required />
-                <Field name="fullName" label="Person in charge" required />
-                <Field name="identityNumber" label="Identity number" required />
-                <Field
-                  name="dateOfBirth"
-                  label="Date of birth"
-                  type="date"
-                  required
-                />
-                <Field
-                  name="nationality"
-                  label="Nationality"
-                  defaultValue="MY"
-                  required
-                />
-                <Field
-                  name="email"
-                  label="Contact email"
-                  type="email"
-                  required
-                />
-                <Field name="phone" label="Contact phone" required />
-              </LiveForm>
+              ) : (
+                <p className="merchant-muted">
+                  This store has no KYC submission. Application approval and KYC
+                  are separate.
+                </p>
+              )}
+              {!data.kyc.current ||
+              data.kyc.current.status === 'RESUBMISSION_REQUIRED' ? (
+                <>
+                  <Alert tone="info">
+                    Real document upload is unavailable. Use test information
+                    only.
+                  </Alert>
+                  <details className="merchant-kyc-test">
+                    <summary>Open test KYC form</summary>
+                    <LiveForm
+                      submitLabel="Submit test KYC"
+                      onSubmit={(form) =>
+                        submit(async () => {
+                          const ids: string[] = [];
+                          for (const [type, character] of [
+                            ['business_registration', 'a'],
+                            ['pic_identity', 'b'],
+                            ['pic_address_proof', 'c'],
+                          ] as const) {
+                            const document = await api.request<{ id: string }>(
+                              `/merchant/branches/${context.branchId}/documents/upload-intent`,
+                              {
+                                method: 'POST',
+                                marketId: context.marketId,
+                                idempotencyKey: createIdempotencyKey(),
+                                body: {
+                                  document_type: type,
+                                  file_name: `${type}.pdf`,
+                                  mime_type: 'application/pdf',
+                                  file_size_bytes: 1024,
+                                  content_hash: character.repeat(64),
+                                },
+                              },
+                            );
+                            ids.push(document.id);
+                          }
+                          await api.request(
+                            `/merchant/branches/${context.branchId}/kyc/submit`,
+                            {
+                              method: 'POST',
+                              marketId: context.marketId,
+                              idempotencyKey: createIdempotencyKey(),
+                              body: {
+                                business_certification: {
+                                  registration_number: text(
+                                    form,
+                                    'registrationNumber',
+                                  ),
+                                  business_name_registered: text(
+                                    form,
+                                    'businessName',
+                                  ),
+                                  business_type: 'private_limited',
+                                  tax_id: text(form, 'taxId'),
+                                  registered_address: text(form, 'address'),
+                                  proof_of_registration_document_id: ids[0],
+                                },
+                                pic_identity: {
+                                  full_name: text(form, 'fullName'),
+                                  identity_type: 'nric',
+                                  identity_number: text(form, 'identityNumber'),
+                                  date_of_birth: text(form, 'dateOfBirth'),
+                                  nationality: text(form, 'nationality'),
+                                  proof_of_identity_document_id: ids[1],
+                                  proof_of_address_document_id: ids[2],
+                                },
+                                pic_contact: {
+                                  email: text(form, 'email'),
+                                  phone: text(form, 'phone'),
+                                },
+                              },
+                            },
+                          );
+                          setNotice(
+                            'Test KYC submitted. No files were uploaded.',
+                          );
+                        })
+                      }
+                    >
+                      <Field
+                        name="registrationNumber"
+                        label="Registration number"
+                        required
+                      />
+                      <Field
+                        name="businessName"
+                        label="Registered business name"
+                        required
+                      />
+                      <Field name="taxId" label="Tax ID" required />
+                      <Field
+                        name="address"
+                        label="Registered address"
+                        required
+                      />
+                      <Field
+                        name="fullName"
+                        label="Person in charge"
+                        required
+                      />
+                      <Field
+                        name="identityNumber"
+                        label="Identity number"
+                        required
+                      />
+                      <Field
+                        name="dateOfBirth"
+                        label="Date of birth"
+                        type="date"
+                        required
+                      />
+                      <Field
+                        name="nationality"
+                        label="Nationality"
+                        defaultValue="MY"
+                        required
+                      />
+                      <Field
+                        name="email"
+                        label="Contact email"
+                        type="email"
+                        required
+                      />
+                      <Field name="phone" label="Contact phone" required />
+                    </LiveForm>
+                  </details>
+                </>
+              ) : null}
             </Card>
           </div>
         </>
@@ -1708,12 +1767,9 @@ function ApplicationActivity({
 }: {
   application: ApplicationView;
 }) {
-  const {
-    submissions,
-    default_business_mode: _defaultMode,
-    ...details
-  } = application;
-  const fields = merchantActivityFields(submissions[0]?.activity);
+  const latest = application.submissions[0];
+  const review = application.reviews[0];
+  const fields = merchantActivityFields(latest?.activity);
   return (
     <>
       {fields.length > 0 ? (
@@ -1729,15 +1785,66 @@ function ApplicationActivity({
           ))}
         </dl>
       ) : null}
-      <JsonDetails
-        value={{
-          ...details,
-          submissions: submissions.map(
-            ({ activity: _activity, ...submission }) => submission,
-          ),
-        }}
+      <VerificationDetails
+        submittedAt={latest?.submitted_at}
+        reviewedAt={review?.decided_at}
+        reviewNote={review?.reason}
       />
     </>
+  );
+}
+
+function verificationStatus(status?: string) {
+  const labels: Record<string, string> = {
+    DRAFT: 'Draft',
+    SUBMITTED: 'Submitted',
+    UNDER_REVIEW: 'Under review',
+    APPROVED: 'Approved',
+    REJECTED: 'Rejected',
+    RESUBMISSION_REQUIRED: 'Updates required',
+  };
+  return status ? (labels[status] ?? 'Status unavailable') : 'Not submitted';
+}
+
+function VerificationDetails({
+  submittedAt,
+  reviewedAt,
+  reviewNote,
+  fieldsToUpdate,
+}: {
+  submittedAt?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+  fieldsToUpdate?: string[];
+}) {
+  const dateLabel = (value?: string) => {
+    const time = value ? new Date(value) : undefined;
+    if (!time || Number.isNaN(time.getTime())) return undefined;
+    return time.toLocaleDateString(undefined, { dateStyle: 'medium' });
+  };
+  const fields = [
+    ['Submitted on', dateLabel(submittedAt)],
+    ['Reviewed on', dateLabel(reviewedAt)],
+    ['Review note', reviewNote],
+    [
+      'Fields to update',
+      fieldsToUpdate
+        ?.map((field) =>
+          field.replace(/_document_id\b/gu, '').replace(/[._]/gu, ' '),
+        )
+        .join(', '),
+    ],
+  ].filter(([, value]) => Boolean(value));
+  if (!fields.length) return null;
+  return (
+    <dl className="merchant-application-activity">
+      {fields.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
