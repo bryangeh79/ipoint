@@ -45,6 +45,7 @@ import {
 
 import { api, merchantTransactionApi } from './api/client';
 import { money, trimAmount } from './amount';
+import ipointWordmark from './assets/ipoint-wordmark.png';
 import { MerchantIndustryFields } from './merchant-industry-fields';
 import { useMerchantMobile } from './mobile';
 import { TransactionsPage } from './transactions-page';
@@ -279,7 +280,19 @@ function AccessPage(props: {
               <ArrowLeft size={20} />
             </button>
           ) : null}
-          <Wordmark />
+          {mode === 'login' ? (
+            <div className="merchant-login-brand">
+              <img
+                src={ipointWordmark}
+                alt="iPoint"
+                width={1672}
+                height={941}
+              />
+              <small>Merchant</small>
+            </div>
+          ) : (
+            <Wordmark />
+          )}
           <h1>
             {mode === 'login'
               ? 'Welcome Back'

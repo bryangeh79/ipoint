@@ -20,3 +20,7 @@ Chromium verified the five tabs, wallet, merchant status, recent sales, an exist
 The merchant UI uses the existing shared API and storage contracts. The QR reader reuses the repository's decoder with a lazy checkout-only chunk. Build, typecheck, scoped ESLint, formatting and all 25 merchant web tests passed. Chromium reported zero PWA installation errors through the isolated HTTPS origin.
 
 Three Playwright cases passed against Nest and a separate PostgreSQL test database. Desktop and 390 px phone checkout generated a member QR, previewed MYR 100, confirmed, then reopened the exact receipt from history. The 390 px correction case verified owner refund and reversal requests, status on revisit, and cashier denial. A read-only follow-up counted five transactions, five distinct transaction numbers and one original MCP debit for each. The two corrections were still requests. Duplicate submission and retry behavior are covered by the merchant web tests.
+
+## Merchant sign-in wordmark, 2026-12-10
+
+The mobile merchant sign-in screen uses Bryan's approved horizontal iPoint logo above the Merchant label. The isolated desktop PWA preview serves the updated build. Chromium verified the wordmark loads at 320, 390 and 475 px with no horizontal overflow, the login controls are visible, and registration can return to sign-in. The PWA service worker was active. The production build and all 25 merchant web tests passed. Screenshot evidence is local at `output/playwright/merchant-pwa-login-logo.png`.
