@@ -36,9 +36,25 @@ type FetchState = 'loading' | 'success' | 'error';
 
 function StorefrontItemImage({ id, title }: { id: string; title: string }) {
   const source = useStorefrontImage(id);
-  return source
-    ? <img className="ip-merchant-detail__gallery-img" src={source} alt={title} loading="lazy" />
-    : <div className="ip-merchant-detail__gallery-fallback" aria-hidden="true"><ImageOff size={24} /></div>;
+  return (
+    <div className="ip-merchant-detail__gallery-item">
+      {source ? (
+        <img
+          className="ip-merchant-detail__gallery-img"
+          src={source}
+          alt={title}
+          loading="lazy"
+        />
+      ) : (
+        <div
+          className="ip-merchant-detail__gallery-fallback"
+          aria-hidden="true"
+        >
+          <ImageOff size={24} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function MerchantDetailPage() {
@@ -54,8 +70,12 @@ export function MerchantDetailPage() {
   const [brokenImages, setBrokenImages] = useState<Set<string>>(new Set());
   const [notFound, setNotFound] = useState(false);
   const storefront = merchant?.storefront ?? [];
-  const uploadedLogo = useStorefrontImage(storefront.find((item) => item.kind === 'AVATAR')?.id);
-  const uploadedBanner = useStorefrontImage(storefront.find((item) => item.kind === 'BANNER')?.id);
+  const uploadedLogo = useStorefrontImage(
+    storefront.find((item) => item.kind === 'AVATAR')?.id,
+  );
+  const uploadedBanner = useStorefrontImage(
+    storefront.find((item) => item.kind === 'BANNER')?.id,
+  );
 
   const fetchMerchant = useCallback(
     async (background = false) => {
@@ -501,6 +521,7 @@ export function MerchantDetailPage() {
                       {t('merchants.storeReferencePrice', {
                         defaultValue: 'Reference price',
                       })}{' '}
+                      {merchant.currencyCode ? `${merchant.currencyCode} ` : ''}
                       {item.referencePrice}
                     </p>
                   ) : null}

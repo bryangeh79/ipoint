@@ -2227,9 +2227,40 @@ marketplaceTest(
       await expect(
         memberPage.getByRole('heading', { name: shops[0]!.product }),
       ).toBeVisible();
+      const productImage = memberPage.getByRole('img', {
+        name: shops[0]!.product,
+        exact: true,
+      });
+      const productPrice = memberPage.getByText('Reference price MYR 19.95', {
+        exact: true,
+      });
+      const packageHeading = memberPage.getByRole('heading', {
+        name: 'Merchant packages',
+        exact: true,
+      });
+      await expect(productImage).toBeVisible();
+      await expect
+        .poll(() =>
+          productImage.evaluate(
+            (image) => (image as HTMLImageElement).naturalWidth,
+          ),
+        )
+        .toBeGreaterThan(0);
+      await expect(productPrice).toBeVisible();
+      const imageBounds = (await productImage.boundingBox())!;
+      const priceBounds = (await productPrice.boundingBox())!;
+      const packageBounds = (await packageHeading.boundingBox())!;
+      expect(priceBounds.y).toBeGreaterThan(imageBounds.y + imageBounds.height);
+      expect(priceBounds.y + priceBounds.height).toBeLessThan(packageBounds.y);
       await memberPage.screenshot({
         path: info.outputPath('member-store-detail.png'),
         fullPage: true,
+      });
+      await productPrice.evaluate((price) =>
+        price.closest('article')?.scrollIntoView({ block: 'center' }),
+      );
+      await memberPage.screenshot({
+        path: info.outputPath('member-product-phone.png'),
       });
       evidence.media = {
         shops: 12,
@@ -2581,11 +2612,11 @@ marketplaceTest(
         .getByText('Reconciliation', { exact: true })
         .click();
       const workspace = adminPage.locator('.ops-space');
-      for (const [kind, evidenceCount] of [
-        ['MCP', 24],
-        ['IPOINT', 60],
-        ['TRANSACTION_LEDGER', 120],
-      ] as const) {
+      async function runReconciliation(
+        kind: string,
+        evidenceCount: number,
+        reason: string,
+      ) {
         const create = workspace.locator('form').filter({
           has: adminPage.getByRole('button', {
             name: 'Create run',
@@ -2599,12 +2630,20 @@ marketplaceTest(
         await create.getByLabel('Reconciliation type').selectOption(kind);
         await create.getByLabel('Start (local time)').fill('2025-01-01T00:00');
         await create.getByLabel('End (local time)').fill('2031-01-01T00:00');
-        await create
-          .getByLabel('Reason', { exact: true })
-          .fill('Synthetic marketplace simulation');
+        await create.getByLabel('Reason', { exact: true }).fill(reason);
+        const created = adminPage.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' &&
+            new URL(response.url()).pathname.endsWith(
+              `/reconciliation/markets/${primaryMarketId}/runs`,
+            ),
+        );
         await create
           .getByRole('button', { name: 'Create run', exact: true })
           .click();
+        const createdRun = await created;
+        expect(createdRun.status()).toBe(201);
+        const publicId = (await createdRun.json()).public_id;
         await workspace.locator('tbody tr').first().getByRole('button').click();
         await workspace
           .getByRole('button', { name: 'Execute run', exact: true })
@@ -2615,18 +2654,30 @@ marketplaceTest(
             exact: true,
           }),
         ).toBeVisible();
-        const run = (
+        return (
           await database.pool.query(
-            'SELECT status::text,matched_count,mismatched_count,exception_count,expected_total::text,actual_total::text,difference_total::text FROM reconciliation_runs WHERE market_id=$1 AND kind=$2 ORDER BY created_at DESC LIMIT 1',
-            [primaryMarketId, kind],
+            'SELECT id,status::text,matched_count,mismatched_count,exception_count,expected_total::text,actual_total::text,difference_total::text FROM reconciliation_runs WHERE market_id=$1 AND public_id=$2',
+            [primaryMarketId, publicId],
           )
         ).rows[0];
+      }
+      for (const [kind, evidenceCount] of [
+        ['MCP', 24],
+        ['IPOINT', 60],
+        ['TRANSACTION_LEDGER', 120],
+      ] as const) {
+        const { id: _runId, ...run } = await runReconciliation(
+          kind,
+          evidenceCount,
+          'Synthetic marketplace simulation',
+        );
         evidence[kind] = run;
         expect.soft(run.status).toBe('COMPLETED');
         expect.soft(run, `${kind} reconciliation`).toMatchObject({
           matched_count: evidenceCount,
           mismatched_count: 0,
           exception_count: 0,
+          difference_total: '0.0000000000',
         });
         if (kind === 'TRANSACTION_LEDGER') {
           evidence.transactionLedgerMismatch = (
@@ -2647,6 +2698,67 @@ marketplaceTest(
           .getByRole('button', { name: 'Back to runs', exact: true })
           .click();
       }
+      // Post a second real ledger entry only after all 60 clean sales reconcile.
+      // The dedicated test database name guard above excludes all shared data.
+      const affected = evidence.rows[0]!;
+      const transaction = (
+        await database.pool.query(
+          'SELECT id FROM transactions WHERE transaction_number=$1::bigint AND merchant_branch_id=$2',
+          [affected.number, shops[0]!.branchId],
+        )
+      ).rows[0];
+      await database.pool.query(
+        `SELECT entry_id FROM append_mcp_ledger_entry(
+          $1::uuid, 'TRANSACTION_DEDUCTION'::mcp_entry_type, 'DEBIT'::mcp_direction,
+          0.05, -0.05, -0.05, 'TRANSACTION', $2::text, $3, $4,
+          'SYSTEM', NULL, 'SYNTHETIC_EXTRA_DEBIT', now()
+        )`,
+        [
+          shops[0]!.mcpAccountId,
+          transaction.id,
+          `qa-extra:${transaction.id}`,
+          createHash('sha256').update(transaction.id).digest('hex'),
+        ],
+      );
+      const { id: diffRunId, ...diffRun } = await runReconciliation(
+        'TRANSACTION_LEDGER',
+        120,
+        'Synthetic extra MCP debit detection',
+      );
+      expect(diffRun).toMatchObject({
+        status: 'COMPLETED',
+        matched_count: 119,
+        mismatched_count: 1,
+        exception_count: 1,
+        difference_total: '0.0500000000',
+      });
+      const exceptions = (
+        await database.pool.query(
+          `SELECT reference_type, status::text, expected_amount::text, actual_amount::text, difference_amount::text,
+                (evidence->>'debit_count')::int AS debit_count
+         FROM reconciliation_run_items WHERE run_id=$1 AND status<>'MATCHED'`,
+          [diffRunId],
+        )
+      ).rows;
+      expect(exceptions).toEqual([
+        {
+          reference_type: 'transaction_mcp_debit',
+          status: 'MISMATCHED',
+          expected_amount: '1.0000000000',
+          actual_amount: '1.0500000000',
+          difference_amount: '0.0500000000',
+          debit_count: 2,
+        },
+      ]);
+      evidence.realDifference = {
+        sale: affected.alias,
+        ...diffRun,
+        exceptions,
+      };
+      await adminPage.screenshot({
+        path: info.outputPath('admin-real-mcp-difference.png'),
+        fullPage: true,
+      });
     } finally {
       const file = info.outputPath('marketplace-evidence.json');
       await mkdir(dirname(file), { recursive: true });

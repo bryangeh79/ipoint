@@ -57,7 +57,13 @@ function makeService(discoveryRows: Record<string, unknown>[] = [row()]) {
       void params;
       if (text.includes('from markets')) {
         return Promise.resolve({
-          rows: [{ status: 'ACTIVE', timezone: 'Asia/Kuala_Lumpur' }],
+          rows: [
+            {
+              status: 'ACTIVE',
+              timezone: 'Asia/Kuala_Lumpur',
+              currency_code: 'MYR',
+            },
+          ],
         });
       }
       if (text.includes('from merchant_categories')) {
@@ -261,6 +267,7 @@ describe('DiscoveryService', () => {
     expect(result).toMatchObject({
       merchantId: 'MY-M-000001',
       aboutUs: 'Public about text',
+      currencyCode: 'MYR',
       phone: '+60312345678',
       dailyRewardRate: '0.0500000000',
       thumbnailUrl: 'https://cdn.example/gallery.png',

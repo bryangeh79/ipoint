@@ -41,6 +41,7 @@ import {
   transactionMcpDebits,
   transactionPreviewSessions,
   transactionRewardLinks,
+  transactionServiceFees,
   transactions,
 } from '@ipoint/database';
 import { seedFoundation } from '@ipoint/database/seeds/foundation';
@@ -153,6 +154,7 @@ const FROZEN_FINANCIAL_TABLES = [
   'member_wallet_entries',
   'transactions',
   'transaction_mcp_debits',
+  'transaction_service_fees',
   'transaction_reward_links',
   'reward_sources',
   'reward_plans',
@@ -411,6 +413,8 @@ describe.skipIf(!databaseUrl)(
         memberId: string;
         mcpAccountId: string;
         purchase: string;
+        serviceFee: string;
+        actualDebit?: string;
         withDebit: boolean;
         withReward: boolean;
       },
@@ -482,9 +486,9 @@ describe.skipIf(!databaseUrl)(
           merchantPackageAssignmentId: packageId,
           merchantPackageVersion: 1,
           merchantPackageSnapshot: {},
-          serviceFeeRate: '0.0500000000',
-          serviceFeeAmount: '2.0000000000',
-          estimatedMcpDebit: opts.purchase,
+          serviceFeeRate: '5.0000000000',
+          serviceFeeAmount: opts.serviceFee,
+          estimatedMcpDebit: opts.serviceFee,
           rewardRuleVersionId: ruleVersionId,
           rewardRate: '0.0100000000',
           rewardPrincipal: opts.purchase,
@@ -524,17 +528,26 @@ describe.skipIf(!databaseUrl)(
         })
         .returning({ id: transactions.id });
       const transactionId = String(txnRows[0]?.id ?? '');
+      await database.db.insert(transactionServiceFees).values({
+        transactionId,
+        marketId,
+        currency: 'MYR',
+        rate: '5.0000000000',
+        principal: opts.purchase,
+        amount: opts.serviceFee,
+      });
       let debitEntryId: string | null = null;
       if (opts.withDebit) {
+        const amount = opts.actualDebit ?? opts.serviceFee;
         debitEntryId = await appendMcpEntry({
           mcpAccountId: opts.mcpAccountId,
           sequence: 2,
           entryType: 'TRANSACTION_DEDUCTION',
           direction: 'DEBIT',
-          amount: opts.purchase,
-          balanceDelta: `-${opts.purchase}`,
-          availableDelta: `-${opts.purchase}`,
-          sourceType: 'transaction',
+          amount,
+          balanceDelta: `-${amount}`,
+          availableDelta: `-${amount}`,
+          sourceType: 'TRANSACTION',
           sourceId: transactionId,
           effectiveAt: new Date(),
         });
@@ -543,8 +556,8 @@ describe.skipIf(!databaseUrl)(
           marketId,
           mcpAccountId: opts.mcpAccountId,
           mcpLedgerEntryId: debitEntryId,
-          amount: opts.purchase,
-          balanceAfter: '60.0000000000',
+          amount,
+          balanceAfter: '0.0000000000',
         });
       }
       let rewardSourceId: string | null = null;
@@ -1021,7 +1034,7 @@ describe.skipIf(!databaseUrl)(
       });
     });
 
-    it('detects missing MCP debit and reward entitlements for a confirmed transaction', async () => {
+    it('matches the frozen MCP fee and still detects missing and incorrect debits', async () => {
       const merchant = await createMerchant(marketA);
       const accountId = await createMcpAccount(
         marketA,
@@ -1047,6 +1060,7 @@ describe.skipIf(!databaseUrl)(
         memberId: member.memberId,
         mcpAccountId: accountId,
         purchase: '40.0000000000',
+        serviceFee: '2.0000000000',
         withDebit: true,
         withReward: true,
       });
@@ -1056,12 +1070,41 @@ describe.skipIf(!databaseUrl)(
         memberId: member.memberId,
         mcpAccountId: accountId,
         purchase: '25.0000000000',
+        serviceFee: '1.2500000000',
         withDebit: false,
         withReward: false,
       });
+      const wrongMerchant = await createMerchant(marketA);
+      const wrongAccount = await createMcpAccount(
+        marketA,
+        wrongMerchant.branchId,
+        '0.0000000000',
+        '0.0000000000',
+      );
+      await appendMcpEntry({
+        mcpAccountId: wrongAccount,
+        sequence: 1,
+        entryType: 'RECHARGE',
+        direction: 'CREDIT',
+        amount: '100.0000000000',
+        balanceDelta: '100.0000000000',
+        availableDelta: '100.0000000000',
+        sourceType: 'recharge',
+        effectiveAt: new Date(),
+      });
+      await createTransactionFixture(marketA, {
+        merchant: wrongMerchant,
+        memberId: member.memberId,
+        mcpAccountId: wrongAccount,
+        purchase: '19.9500000000',
+        serviceFee: '1.0000000000',
+        actualDebit: '0.9500000000',
+        withDebit: true,
+        withReward: true,
+      });
       const { body } = await runFixture('TRANSACTION_LEDGER', admin.token);
-      expect(body.matched_count).toBe(2);
-      expect(body.mismatched_count).toBe(2);
+      expect(body.matched_count).toBe(3);
+      expect(body.mismatched_count).toBe(3);
       const list = await supertest(server)
         .get(`${base(marketA)}/exceptions`)
         .set(bearer(admin.token))
@@ -1069,11 +1112,20 @@ describe.skipIf(!databaseUrl)(
       const items = (list.body as { items: Array<Record<string, unknown>> })
         .items;
       const missingDebit = items.find(
-        (item) => item['reference_type'] === 'transaction_mcp_debit',
+        (item) =>
+          item['reference_type'] === 'transaction_mcp_debit' &&
+          item['classification'] === 'MISSING_EXPECTED',
       );
-      expect(missingDebit?.['classification']).toBe('MISSING_EXPECTED');
-      expect(missingDebit?.['expected_amount']).toBe('25.0000000000');
+      expect(missingDebit?.['expected_amount']).toBe('1.2500000000');
       expect(missingDebit?.['actual_amount']).toBe('0.0000000000');
+      expect(items).toContainEqual(
+        expect.objectContaining({
+          reference_type: 'transaction_mcp_debit',
+          expected_amount: '1.0000000000',
+          actual_amount: '0.9500000000',
+          difference_amount: '-0.0500000000',
+        }),
+      );
       const missingReward = items.find(
         (item) => item['reference_type'] === 'transaction_reward_source',
       );

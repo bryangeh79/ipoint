@@ -128,6 +128,7 @@ export interface MerchantListItem {
 }
 
 export interface MerchantDetailResponse extends MerchantListItem {
+  currencyCode?: string;
   storefront?: Array<{
     id: string;
     kind: 'AVATAR' | 'BANNER' | 'PRODUCT' | 'PROMOTION';

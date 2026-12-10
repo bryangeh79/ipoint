@@ -55,6 +55,7 @@ export interface MerchantListItemResponse {
 }
 
 export interface MerchantDetailResponse extends MerchantListItemResponse {
+  currencyCode: string;
   storefront?: Array<{
     id: string;
     kind: 'AVATAR' | 'BANNER' | 'PRODUCT' | 'PROMOTION';

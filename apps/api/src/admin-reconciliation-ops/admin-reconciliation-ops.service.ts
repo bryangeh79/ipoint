@@ -810,9 +810,8 @@ export class AdminReconciliationOpsService {
   }
 
   /**
-   * Transaction-to-ledger: every CONFIRMED transaction must have exactly one
-   * MCP debit equal to its purchase amount, and a reward source whose
-   * recorded transaction amount matches the purchase.
+   * The frozen service fee funds the MCP debit. The gross purchase funds
+   * the reward entitlement.
    */
   private async detectTransactionLedger(
     tx: DatabaseTransaction,
@@ -821,20 +820,43 @@ export class AdminReconciliationOpsService {
     windowEnd: Date,
   ): Promise<DetectedItem[]> {
     const result = await tx.execute(
-      sql`SELECT t.id AS transaction_id, t.purchase_amount, t.member_id,
-              count(tmd.id)::int AS debit_count,
-              coalesce(sum(tmd.amount), 0)::numeric(38,10) AS debit_total,
+      sql`WITH scoped_transactions AS (
+         SELECT id, market_id, merchant_branch_id, member_id, purchase_amount, preview_session_id
+           FROM transactions
+          WHERE market_id = ${marketId} AND status = 'CONFIRMED'
+            AND confirmed_at >= ${windowStart} AND confirmed_at < ${windowEnd}
+       ), transaction_debits AS (
+         SELECT e.source_id, count(*)::int AS debit_count,
+                sum(-e.available_delta)::numeric(38,10) AS debit_total
+           FROM scoped_transactions t
+           JOIN mcp_ledger_entries e ON e.source_id = t.id::text
+           JOIN mcp_accounts a ON a.id = e.mcp_account_id AND a.market_id = t.market_id
+          WHERE e.source_type IN ('TRANSACTION', 'transaction')
+            AND e.entry_type = 'TRANSACTION_DEDUCTION'
+          GROUP BY e.source_id
+       )
+       SELECT t.id AS transaction_id, t.purchase_amount, t.member_id,
+              p.estimated_mcp_debit AS frozen_debit, f.amount AS service_fee,
+              d.debit_count, d.debit_total, tmd.amount AS linked_amount,
+              tmd.id AS debit_link_id,
+              (e.source_type IN ('TRANSACTION', 'transaction')
+                AND e.source_id = t.id::text AND e.entry_type = 'TRANSACTION_DEDUCTION'
+                AND e.direction = 'DEBIT' AND a.merchant_branch_id = t.merchant_branch_id
+                AND a.market_id = t.market_id AND e.amount = tmd.amount
+                AND e.balance_delta = -e.amount AND e.available_delta = -e.amount) AS valid_debit_link,
               rl.id AS reward_link_id, rs.id AS reward_source_id,
               rs.transaction_amount AS reward_source_amount,
               rs.member_id AS reward_source_member
-         FROM transactions t
-         LEFT JOIN transaction_mcp_debits tmd ON tmd.transaction_id = t.id
+         FROM scoped_transactions t
+         LEFT JOIN transaction_preview_sessions p ON p.id = t.preview_session_id
+           AND p.market_id = t.market_id AND p.merchant_branch_id = t.merchant_branch_id
+         LEFT JOIN transaction_service_fees f ON f.transaction_id = t.id AND f.market_id = t.market_id
+         LEFT JOIN transaction_mcp_debits tmd ON tmd.transaction_id = t.id AND tmd.market_id = t.market_id
+         LEFT JOIN mcp_ledger_entries e ON e.id = tmd.mcp_ledger_entry_id
+         LEFT JOIN mcp_accounts a ON a.id = e.mcp_account_id
+         LEFT JOIN transaction_debits d ON d.source_id = t.id::text
          LEFT JOIN transaction_reward_links rl ON rl.transaction_id = t.id
          LEFT JOIN reward_sources rs ON rs.id = rl.reward_source_id
-        WHERE t.market_id = ${marketId}
-          AND t.status = 'CONFIRMED'
-          AND t.confirmed_at >= ${windowStart} AND t.confirmed_at < ${windowEnd}
-        GROUP BY t.id, rl.id, rs.id, rs.transaction_amount, rs.member_id
         ORDER BY t.id`,
     );
     const items: DetectedItem[] = [];
@@ -843,14 +865,34 @@ export class AdminReconciliationOpsService {
       const purchase = text(row['purchase_amount'], '0');
       const debitCount = Number(row['debit_count'] ?? 0);
       const debitTotal = text(row['debit_total'], '0');
+      const serviceFee = row['service_fee'];
+      const frozenDebit = text(row['frozen_debit'], '0');
+      const expectedDebit = text(serviceFee, frozenDebit);
+      const missingDebit =
+        serviceFee == null ||
+        row['frozen_debit'] == null ||
+        row['debit_link_id'] == null ||
+        debitCount === 0;
+      const invalidDebit =
+        debitCount !== 1 ||
+        row['valid_debit_link'] !== true ||
+        !eqScaled(frozenDebit, expectedDebit) ||
+        !eqScaled(text(row['linked_amount'], '0'), expectedDebit);
       items.push(
         comparisonItem(
           'transaction_mcp_debit',
           transactionId,
-          purchase,
+          expectedDebit,
           debitTotal,
-          { transaction_id: transactionId, debit_count: debitCount },
-          debitCount === 0 ? 'MISSING' : undefined,
+          {
+            transaction_id: transactionId,
+            debit_count: debitCount,
+            frozen_debit: row['frozen_debit'] ?? null,
+            service_fee: serviceFee ?? null,
+            linked_amount: row['linked_amount'] ?? null,
+            valid_debit_link: row['valid_debit_link'] === true,
+          },
+          missingDebit ? 'MISSING' : invalidDebit ? 'MISMATCHED' : undefined,
         ),
       );
       const linkId = row['reward_link_id'];

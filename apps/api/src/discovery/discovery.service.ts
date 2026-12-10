@@ -30,6 +30,7 @@ const APPROXIMATE_KM_PER_DEGREE = 111.32;
 interface CurrentMarketContext {
   id: string;
   timezone: string;
+  currencyCode: string;
 }
 
 interface DiscoveryRow extends QueryResultRow {
@@ -116,8 +117,9 @@ export class DiscoveryService {
     const result = await this.database.pool.query<{
       status: string;
       timezone: string;
+      currency_code: string;
     }>(
-      `select status, timezone
+      `select status, timezone, currency_code
          from markets
         where id = $1`,
       [marketId],
@@ -125,7 +127,11 @@ export class DiscoveryService {
     const market = result.rows[0];
     if (!market) throw discoveryMarketNotConfiguredError();
     if (market.status !== 'ACTIVE') throw discoveryMarketDisabledError();
-    return { id: marketId, timezone: market.timezone };
+    return {
+      id: marketId,
+      timezone: market.timezone,
+      currencyCode: market.currency_code,
+    };
   }
 
   async listMerchants(
@@ -163,6 +169,7 @@ export class DiscoveryService {
     const openNow = this.isOpenNow(row.business_hours, market.timezone);
     return {
       ...this.toListResponse(row, openNow),
+      currencyCode: market.currencyCode,
       categories: row.categories,
       logoUrl: row.logo_url,
       bannerUrl: row.banner_url,
@@ -197,7 +204,10 @@ export class DiscoveryService {
 
   async getStorefrontImage(accountId: string, id: string) {
     const market = await this.resolveCurrentMarket(accountId);
-    const result = await this.database.pool.query<{ image_type: string; image_bytes: Buffer }>(
+    const result = await this.database.pool.query<{
+      image_type: string;
+      image_bytes: Buffer;
+    }>(
       `SELECT v.image_type, v.image_bytes FROM merchant_storefront_versions v
        JOIN merchant_branches b ON b.id = v.branch_id
        WHERE v.id = $1 AND b.market_id = $2 AND b.is_publicly_visible AND b.status = 'ACTIVE'
@@ -206,7 +216,10 @@ export class DiscoveryService {
     );
     const image = result.rows[0];
     if (!image) throw discoveryMerchantNotFoundError();
-    return { type: image.image_type, base64: image.image_bytes.toString('base64') };
+    return {
+      type: image.image_type,
+      base64: image.image_bytes.toString('base64'),
+    };
   }
 
   async findNearby(
@@ -587,7 +600,9 @@ export class DiscoveryService {
       isOffline: row.is_offline,
       thumbnailUrl:
         row.banner_url || row.gallery[0]?.url || row.logo_url || null,
-      ...(row.storefront_thumbnail_id ? { storefrontThumbnailId: row.storefront_thumbnail_id } : {}),
+      ...(row.storefront_thumbnail_id
+        ? { storefrontThumbnailId: row.storefront_thumbnail_id }
+        : {}),
       dailyRewardRate: row.daily_reward_rate ?? null,
       ...(row.distance === null ? {} : { distance: row.distance }),
       openNow,

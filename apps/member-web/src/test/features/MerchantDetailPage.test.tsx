@@ -28,6 +28,7 @@ vi.mock('react-i18next', () => {
     'merchants.gallery': 'Gallery',
     'merchants.promotion': 'Promotion',
     'merchants.packages': 'Merchant packages',
+    'merchants.storeReferencePrice': 'Reference price',
     'merchants.dailyReward': 'Daily iPoint rate',
     'merchants.logoAlt': '{name} logo',
     'merchants.bannerAlt': '{name} banner',
@@ -245,6 +246,32 @@ describe('MerchantDetailPage — state rendering', () => {
       expect(screen.getByText('Gallery')).toBeInTheDocument();
     });
   });
+
+  it.each([
+    ['SGD', 'Reference price SGD 19.95'],
+    [undefined, 'Reference price 19.95'],
+  ])(
+    'displays product reference prices from the supplied currency %s',
+    async (currencyCode, label) => {
+      vi.spyOn(apiClient, 'get').mockResolvedValue({
+        data: mockDetail({
+          currencyCode,
+          storefront: [
+            {
+              id: 'product-1',
+              kind: 'PRODUCT',
+              title: 'Pandan latte',
+              description: '',
+              referencePrice: '19.95',
+              expiresAt: null,
+            },
+          ],
+        }),
+      });
+      renderPage();
+      expect(await screen.findByText(label, { exact: true })).toBeVisible();
+    },
+  );
 
   it('shows gallery image with alt text', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
