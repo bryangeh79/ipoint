@@ -1610,6 +1610,17 @@
   gap: var(--ip-space-1);
 }
 
+.ip-merchant-detail__storefront {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--ip-space-2);
+}
+
+.ip-merchant-detail__storefront article {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .ip-merchant-detail__gallery-item {
   overflow: hidden;
   aspect-ratio: 4 / 3;

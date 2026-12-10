@@ -1592,8 +1592,9 @@ export class MerchantService {
     actor: TransitionActor,
     reason: string,
     context: MerchantRequestContext = {},
+    transaction?: DatabaseTransaction,
   ): Promise<OperationalStatus> {
-    return this.database.db.transaction(async (tx) => {
+    const reevaluate = async (tx: DatabaseTransaction) => {
       const rows = await tx
         .select()
         .from(merchantBranches)
@@ -1609,7 +1610,10 @@ export class MerchantService {
         reason,
         context,
       );
-    });
+    };
+    return transaction
+      ? reevaluate(transaction)
+      : this.database.db.transaction(reevaluate);
   }
 
   private async adminStatusTransition(

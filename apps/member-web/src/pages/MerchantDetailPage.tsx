@@ -24,6 +24,7 @@ import {
   Tag,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
+import { useStorefrontImage } from '../api/use-storefront-image';
 import {
   formatDailyRewardRate,
   formatMerchantAddress,
@@ -32,6 +33,13 @@ import {
 import type { MerchantDetailResponse } from '../api/types';
 
 type FetchState = 'loading' | 'success' | 'error';
+
+function StorefrontItemImage({ id, title }: { id: string; title: string }) {
+  const source = useStorefrontImage(id);
+  return source
+    ? <img className="ip-merchant-detail__gallery-img" src={source} alt={title} loading="lazy" />
+    : <div className="ip-merchant-detail__gallery-fallback" aria-hidden="true"><ImageOff size={24} /></div>;
+}
 
 export function MerchantDetailPage() {
   const { t } = useTranslation();
@@ -45,45 +53,67 @@ export function MerchantDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Set<string>>(new Set());
   const [notFound, setNotFound] = useState(false);
+  const storefront = merchant?.storefront ?? [];
+  const uploadedLogo = useStorefrontImage(storefront.find((item) => item.kind === 'AVATAR')?.id);
+  const uploadedBanner = useStorefrontImage(storefront.find((item) => item.kind === 'BANNER')?.id);
 
-  const fetchMerchant = useCallback(async () => {
-    if (!merchantId) return;
-    pendingRequest.current?.abort();
-    const controller = new AbortController();
-    pendingRequest.current = controller;
-    setFetchState('loading');
-    setError(null);
-    setNotFound(false);
-
-    try {
-      const response = await apiClient.get<MerchantDetailResponse>(
-        `/members/merchants/${encodeURIComponent(merchantId)}`,
-        { signal: controller.signal },
-      );
-      if (controller.signal.aborted) return;
-      setMerchant(response.data);
-      setFetchState('success');
-    } catch (err: unknown) {
-      if (
-        controller.signal.aborted ||
-        (err instanceof DOMException && err.name === 'AbortError')
-      )
-        return;
-      const apiErr = err as { status?: number; body?: { code?: string } };
-      if (apiErr.status === 404) {
-        setNotFound(true);
-        setFetchState('error');
-      } else {
-        setError(t('merchants.loadMerchantError'));
-        setFetchState('error');
+  const fetchMerchant = useCallback(
+    async (background = false) => {
+      if (!merchantId) return;
+      pendingRequest.current?.abort();
+      const controller = new AbortController();
+      pendingRequest.current = controller;
+      if (!background) {
+        setFetchState('loading');
+        setError(null);
+        setNotFound(false);
       }
-    }
-  }, [merchantId, t]);
+
+      try {
+        const response = await apiClient.get<MerchantDetailResponse>(
+          `/members/merchants/${encodeURIComponent(merchantId)}`,
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        setMerchant(response.data);
+        setNotFound(false);
+        setFetchState('success');
+      } catch (err: unknown) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        )
+          return;
+        const apiErr = err as { status?: number; body?: { code?: string } };
+        if (apiErr.status === 404) {
+          setNotFound(true);
+          setFetchState('error');
+        } else if (!background) {
+          setError(t('merchants.loadMerchantError'));
+          setFetchState('error');
+        }
+      }
+    },
+    [merchantId, t],
+  );
 
   useEffect(() => {
     void fetchMerchant();
     return () => pendingRequest.current?.abort();
   }, [fetchMerchant]);
+
+  useEffect(() => {
+    if (fetchState !== 'success') return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void fetchMerchant(true);
+    };
+    window.addEventListener('focus', refresh);
+    const interval = window.setInterval(refresh, 15000);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(interval);
+    };
+  }, [fetchState, fetchMerchant]);
 
   const handleImageError = useCallback((url: string) => {
     setBrokenImages((prev) => new Set(prev).add(url));
@@ -202,8 +232,8 @@ export function MerchantDetailPage() {
   const wazeUrl = coordinates
     ? `https://waze.com/ul?ll=${encodeURIComponent(coordinates)}&navigate=yes`
     : null;
-  const logo = publicHttpUrl(merchant.logoUrl);
-  const banner = publicHttpUrl(merchant.bannerUrl);
+  const logo = uploadedLogo ?? publicHttpUrl(merchant.logoUrl);
+  const banner = uploadedBanner ?? publicHttpUrl(merchant.bannerUrl);
   const hero = [
     banner,
     ...(merchant.gallery ?? []).map((image) => publicHttpUrl(image.url)),
@@ -440,6 +470,54 @@ export function MerchantDetailPage() {
           </div>
         </Card>
       )}
+
+      {(
+        [
+          [
+            'PRODUCT',
+            t('merchants.storeProducts', { defaultValue: 'Products' }),
+          ],
+          [
+            'PROMOTION',
+            t('merchants.storePromotions', {
+              defaultValue: 'Store promotions',
+            }),
+          ],
+        ] as const
+      ).map(([kind, label]) => {
+        const items = storefront.filter((item) => item.kind === kind);
+        if (!items.length) return null;
+        return (
+          <Card key={kind} className="ip-merchant-detail__section">
+            <h2 className="ip-merchant-detail__section-title">{label}</h2>
+            <div className="ip-merchant-detail__storefront">
+              {items.map((item) => (
+                <article key={item.id}>
+                  <StorefrontItemImage id={item.id} title={item.title} />
+                  <h3>{item.title}</h3>
+                  {item.description ? <p>{item.description}</p> : null}
+                  {item.referencePrice !== null ? (
+                    <p>
+                      {t('merchants.storeReferencePrice', {
+                        defaultValue: 'Reference price',
+                      })}{' '}
+                      {item.referencePrice}
+                    </p>
+                  ) : null}
+                  {item.expiresAt ? (
+                    <p>
+                      {t('merchants.storePromotionEnds', {
+                        defaultValue: 'Ends',
+                      })}{' '}
+                      {new Date(item.expiresAt).toLocaleDateString()}
+                    </p>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          </Card>
+        );
+      })}
 
       {/* Packages / service info (display only) */}
       {merchant.packages && merchant.packages.length > 0 && (

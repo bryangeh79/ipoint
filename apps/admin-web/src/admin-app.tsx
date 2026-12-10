@@ -70,6 +70,10 @@ import { RedemptionOrderDetailPage } from './redemption-order-detail-page.js';
 import { RedemptionRefundsPage } from './redemption-refunds-page.js';
 import { RedemptionRefundDetailPage } from './redemption-refund-detail-page.js';
 import { AdsContentPage } from './ads-content-page.js';
+import {
+  BankTopupQueuePage,
+  StorefrontReviewPage,
+} from './merchant-commerce-page.js';
 
 const routeObjects: RouteObject[] = [
   { path: '/', element: <Navigate replace to="/admin/login" /> },
@@ -205,6 +209,8 @@ function RouteContent({ route }: { route: AdminRoute }) {
   if (route.id === 'merchant-detail') return <MerchantDetailPage />;
   if (route.id === 'ads') return <AdsContentPage mode={'ads'} />;
   if (route.id === 'content') return <AdsContentPage mode={'content'} />;
+  if (route.id === 'storefront-review') return <StorefrontReviewPage />;
+  if (route.id === 'mcp-bank-topups') return <BankTopupQueuePage />;
   /* P7-S5A Member Operations (append-only route cases). */
   if (route.id === 'members') return <MemberListPage />;
   if (route.id === 'member-detail') return <MemberDetailPage />;

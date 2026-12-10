@@ -2,9 +2,11 @@ import {
   BadRequestException,
   Controller,
   Get,
+  Header,
   Inject,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -118,5 +120,11 @@ export class DiscoveryController {
     return this.handleDiscoveryError(() =>
       this.discoveryService.getMerchant(actor.accountId, merchantId),
     );
+  }
+
+  @Get('storefront-media/:id')
+  @Header('Cache-Control', 'no-store')
+  getStorefrontImage(@CurrentActor() actor: RequestActor, @Param('id', ParseUUIDPipe) id: string) {
+    return this.handleDiscoveryError(() => this.discoveryService.getStorefrontImage(actor.accountId, id));
   }
 }

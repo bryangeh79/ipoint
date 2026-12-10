@@ -53,6 +53,8 @@ interface DiscoveryRow extends QueryResultRow {
   website: string | null;
   social_links: unknown;
   gallery: Array<{ url: string; position: number }>;
+  storefront?: MerchantDetailResponse['storefront'];
+  storefront_thumbnail_id?: string | null;
   longitude: number | null;
   latitude: number | null;
 }
@@ -172,6 +174,7 @@ export class DiscoveryService {
       website: row.website,
       socialLinks: row.social_links,
       gallery: row.gallery,
+      ...(row.storefront?.length ? { storefront: row.storefront } : {}),
       coordinates:
         row.latitude === null || row.longitude === null
           ? null
@@ -190,6 +193,20 @@ export class DiscoveryService {
       [market.id],
     );
     return result.rows;
+  }
+
+  async getStorefrontImage(accountId: string, id: string) {
+    const market = await this.resolveCurrentMarket(accountId);
+    const result = await this.database.pool.query<{ image_type: string; image_bytes: Buffer }>(
+      `SELECT v.image_type, v.image_bytes FROM merchant_storefront_versions v
+       JOIN merchant_branches b ON b.id = v.branch_id
+       WHERE v.id = $1 AND b.market_id = $2 AND b.is_publicly_visible AND b.status = 'ACTIVE'
+         AND v.status = 'PUBLISHED' AND (v.expires_at IS NULL OR v.expires_at > now())`,
+      [id, market.id],
+    );
+    const image = result.rows[0];
+    if (!image) throw discoveryMerchantNotFoundError();
+    return { type: image.image_type, base64: image.image_bytes.toString('base64') };
   }
 
   async findNearby(
@@ -453,6 +470,10 @@ export class DiscoveryService {
          mp.website,
          mp.social_links,
          coalesce(gallery.gallery, '[]'::jsonb) as gallery,
+         storefront.items as storefront,
+         (select item.id from merchant_storefront_versions item
+           where item.branch_id = b.id and item.status = 'PUBLISHED' and item.kind IN ('AVATAR', 'BANNER')
+           order by (item.kind = 'AVATAR') desc limit 1) as storefront_thumbnail_id,
          case when b.coordinates is null then null else b.coordinates[0] end as longitude,
          case when b.coordinates is null then null else b.coordinates[1] end as latitude
        from merchant_branches b
@@ -516,6 +537,15 @@ export class DiscoveryService {
            from merchant_profile_gallery_entries g
           where g.merchant_profile_id = mp.id
        ) gallery on true
+       left join lateral (
+         select jsonb_agg(jsonb_build_object(
+           'id', item.id, 'kind', item.kind, 'title', item.title, 'description', item.description,
+           'referencePrice', item.reference_price::text, 'expiresAt', item.expires_at
+         ) order by item.position, item.created_at desc) as items
+         from merchant_storefront_versions item
+         where item.branch_id = b.id and item.status = 'PUBLISHED'
+           and (item.expires_at is null or item.expires_at > now())
+       ) storefront on ${merchantId ? 'true' : 'false'}
       where ${conditions.join('\n        and ')}
       order by ${orderBy}`,
       values,
@@ -557,6 +587,7 @@ export class DiscoveryService {
       isOffline: row.is_offline,
       thumbnailUrl:
         row.banner_url || row.gallery[0]?.url || row.logo_url || null,
+      ...(row.storefront_thumbnail_id ? { storefrontThumbnailId: row.storefront_thumbnail_id } : {}),
       dailyRewardRate: row.daily_reward_rate ?? null,
       ...(row.distance === null ? {} : { distance: row.distance }),
       openNow,

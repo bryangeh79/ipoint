@@ -14,6 +14,7 @@ import {
 } from '@ipoint/ui';
 import { Check, ChevronRight, LayoutGrid, MapPin, Store } from 'lucide-react';
 import { apiClient } from '../api/client';
+import { useStorefrontImage } from '../api/use-storefront-image';
 import {
   formatDailyRewardRate,
   publicHttpUrl,
@@ -346,7 +347,8 @@ function MerchantResult({
 }) {
   const { t } = useTranslation();
   const [failedImage, setFailedImage] = useState<string | null>(null);
-  const image = publicHttpUrl(merchant.thumbnailUrl);
+  const approvedImage = useStorefrontImage(merchant.storefrontThumbnailId);
+  const image = approvedImage ?? publicHttpUrl(merchant.thumbnailUrl);
   const reward = formatDailyRewardRate(merchant.dailyRewardRate);
   const branchName =
     merchant.branchName !== merchant.displayName ? merchant.branchName : '';

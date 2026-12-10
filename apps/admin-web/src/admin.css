@@ -1200,3 +1200,26 @@
     grid-template-columns: 1fr;
   }
 }
+.commerce-queue,
+.commerce-queue-card {
+  display: grid;
+  justify-items: start;
+  gap: var(--ip-space-2);
+  overflow-wrap: anywhere;
+}
+
+.commerce-queue-card :is(h2, p) {
+  margin: 0;
+}
+
+.commerce-queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ip-space-1);
+}
+
+.commerce-queue-image {
+  max-width: 100%;
+  max-height: 18rem;
+  object-fit: contain;
+}

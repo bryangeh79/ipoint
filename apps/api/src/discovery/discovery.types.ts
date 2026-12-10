@@ -45,6 +45,7 @@ export interface MerchantListItemResponse {
   isOnline: boolean;
   isOffline: boolean;
   thumbnailUrl: string | null;
+  storefrontThumbnailId?: string;
   /** Current market's effective transaction rule, in percentage units. */
   dailyRewardRate: string | null;
   rating?: number;
@@ -54,6 +55,14 @@ export interface MerchantListItemResponse {
 }
 
 export interface MerchantDetailResponse extends MerchantListItemResponse {
+  storefront?: Array<{
+    id: string;
+    kind: 'AVATAR' | 'BANNER' | 'PRODUCT' | 'PROMOTION';
+    title: string;
+    description: string;
+    referencePrice: string | null;
+    expiresAt: string | null;
+  }>;
   categories: MerchantCategorySummary[];
   logoUrl: string | null;
   bannerUrl: string | null;

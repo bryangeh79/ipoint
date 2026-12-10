@@ -25,9 +25,9 @@ const deprecatedRouteCodes = new Set([
 ]);
 
 describe('P7-S2C canonical permission catalog', () => {
-  it('contains exactly 76 unique canonical codes and six controlled roles', () => {
-    expect(canonicalPermissionCatalog).toHaveLength(76);
-    expect(new Set(canonicalPermissionCodes).size).toBe(76);
+  it('contains 79 unique canonical codes and six controlled roles', () => {
+    expect(canonicalPermissionCatalog).toHaveLength(79);
+    expect(new Set(canonicalPermissionCodes).size).toBe(79);
     expect(controlledRoleCodes).toEqual([
       'SUPER_ADMIN',
       'OPERATIONS_ADMIN',
@@ -50,10 +50,10 @@ describe('P7-S2C canonical permission catalog', () => {
         ]),
       ),
     ).toEqual({
-      SUPER_ADMIN: 76,
+      SUPER_ADMIN: 79,
       OPERATIONS_ADMIN: 40,
-      FINANCE_OPERATOR: 32,
-      FINANCE_APPROVER: 35,
+      FINANCE_OPERATOR: 34,
+      FINANCE_APPROVER: 37,
       KYC_REVIEWER: 25,
       SUPPORT_READONLY_AUDITOR: 23,
     });

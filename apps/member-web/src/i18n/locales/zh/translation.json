@@ -307,6 +307,10 @@
     "qrNotAvailableHint": "二维码生成功能将在未来更新中启用。"
   },
   "merchants": {
+    "storeProducts": "商品展示",
+    "storePromotions": "店内促销",
+    "storeReferencePrice": "参考价",
+    "storePromotionEnds": "活动截止",
     "title": "商户",
     "nearby": "附近",
     "detail": "商户详情",

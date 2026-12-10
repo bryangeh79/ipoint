@@ -318,6 +318,27 @@ export const canonicalPermissionCatalog = [
     { marketScoped: true },
   ),
   permission(
+    'merchant.mcp.topup.view',
+    'View manual bank top-up requests and private evidence.',
+    'MCP',
+    ['SUPER_ADMIN', 'FINANCE_OPERATOR', 'FINANCE_APPROVER'],
+    { marketScoped: true },
+  ),
+  permission(
+    'merchant.mcp.topup.verify',
+    'Match a manual top-up to funds received.',
+    'MCP',
+    ['SUPER_ADMIN', 'FINANCE_OPERATOR'],
+    { marketScoped: true, workflow: 'MAKER_ONLY' },
+  ),
+  permission(
+    'merchant.mcp.topup.approve',
+    'Approve a verified manual bank top-up and post the credit.',
+    'MCP',
+    ['SUPER_ADMIN', 'FINANCE_APPROVER'],
+    { marketScoped: true, stepUpRequired: true, workflow: 'CHECKER_ONLY' },
+  ),
+  permission(
     'merchant.mcp.adjust',
     'Create a governed MCP adjustment.',
     'MCP',

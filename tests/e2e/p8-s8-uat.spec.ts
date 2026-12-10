@@ -81,6 +81,11 @@ const database = createDatabase(databaseUrl);
 const multiCash =
   /^\/ipoint_p8s8_multicash_[a-z0-9_]+$/.test(new URL(databaseUrl).pathname) &&
   ['127.0.0.1', 'localhost'].includes(new URL(databaseUrl).hostname);
+const isolatedCommerce =
+  process.env.E2E_ISOLATED_COMMERCE === '1' &&
+  /^\/ipoint_p8s8_commerce_[a-z0-9_]+$/.test(new URL(databaseUrl).pathname) &&
+  ['127.0.0.1', 'localhost'].includes(new URL(databaseUrl).hostname);
+const ledgerBackedOpening = multiCash || isolatedCommerce;
 
 let primaryMarketId = '';
 let admin: {
@@ -321,8 +326,8 @@ async function seedMerchant() {
     .values({
       merchantBranchId,
       marketId: primaryMarketId,
-      totalBalance: multiCash ? '0' : '5000',
-      availableBalance: multiCash ? '0' : '5000',
+      totalBalance: ledgerBackedOpening ? '0' : '5000',
+      availableBalance: ledgerBackedOpening ? '0' : '5000',
       status: 'ACTIVE',
     })
     .returning({ id: mcpAccounts.id });
@@ -361,7 +366,7 @@ async function seedMerchant() {
     createdBy: admin.adminUserId,
   });
   merchantMcpAccountId = mcpRows[0]!.id;
-  if (multiCash) {
+  if (ledgerBackedOpening) {
     await database.pool.query(
       `SELECT entry_id FROM append_mcp_ledger_entry(
         $1::uuid, 'MANUAL_CREDIT'::mcp_entry_type, 'CREDIT'::mcp_direction,
@@ -371,7 +376,7 @@ async function seedMerchant() {
       [
         merchantMcpAccountId,
         merchantBranchId,
-        `multicash-opening:${merchantBranchId}`,
+        `uat-opening:${merchantBranchId}`,
         createHash('sha256').update(merchantBranchId).digest('hex'),
       ],
     );
@@ -879,44 +884,35 @@ for (const phone of [false, true]) {
 // Admin-web critical journeys (U-16, U-18, U-19, U-20)
 // ---------------------------------------------------------------------------
 
-async function adminLogin(page: Page) {
+async function adminLogin(page: Page, target = admin, secret = mfaSecret) {
   await page.goto(`${adminWeb}/admin/login`);
-  await page.getByLabel('Admin email').fill(admin.email);
-  await page.getByLabel('Password').fill(admin.password);
+  await page.getByLabel('Admin email').fill(target.email);
+  await page.getByLabel('Password').fill(target.password);
   await page.getByRole('button', { name: 'Continue securely' }).click();
   await expect(
     page.getByText('Verify it', { exact: false }).first(),
   ).toBeVisible({
     timeout: 15_000,
   });
-  await database.pool.query(
-    'UPDATE admin_mfa_factors SET last_accepted_counter = NULL WHERE admin_user_id = $1',
-    [admin.adminUserId],
-  );
-  await page
-    .getByLabel('Authentication code')
-    .fill(totpCode(mfaSecret, Math.floor(Date.now() / 30_000)));
-  await page.getByRole('button', { name: 'Open Admin workspace' }).click();
-  // TOTP timing robustness: the challenge window can roll between the
-  // counter reset and the code entry — retry once with a fresh code.
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const combobox = page.getByLabel('Current Admin Market');
-    if (await combobox.isVisible().catch(() => false)) break;
-    if (
-      await page
-        .getByText("Verify it's you")
-        .isVisible()
-        .catch(() => false)
-    ) {
-      await database.pool.query(
-        'UPDATE admin_mfa_factors SET last_accepted_counter = NULL WHERE admin_user_id = $1',
-        [admin.adminUserId],
-      );
-      await page
-        .getByLabel('Authentication code')
-        .fill(totpCode(mfaSecret, Math.floor(Date.now() / 30_000)));
-      await page.getByRole('button', { name: 'Open Admin workspace' }).click();
-      await page.waitForTimeout(1_500);
+    await database.pool.query(
+      'UPDATE admin_mfa_factors SET last_accepted_counter = NULL WHERE admin_user_id = $1',
+      [target.adminUserId],
+    );
+    await page
+      .getByLabel('Authentication code')
+      .fill(totpCode(secret, Math.floor(Date.now() / 30_000)));
+    const verification = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith('/auth/admin/mfa/challenge'),
+    );
+    await page.getByRole('button', { name: 'Open Admin workspace' }).click();
+    const response = await verification;
+    if (response.ok()) break;
+    if (attempt || response.status() === 429) {
+      expect(
+        response.ok(),
+        `Admin login MFA returned HTTP ${response.status()}`,
+      ).toBe(true);
     }
   }
   await expect(page.getByLabel('Current Admin Market')).toBeVisible({
@@ -933,6 +929,382 @@ async function adminLogin(page: Page) {
     page.getByRole('link', { name: 'Dashboard', exact: true }),
   ).toBeVisible();
 }
+
+test('merchant commerce publishes store media to members and credits verified bank top-ups once', async ({
+  browser,
+  request,
+}) => {
+  test.skip(
+    !isolatedCommerce,
+    'Run on a fresh E2E API instance for its five-per-address MFA challenge budget.',
+  );
+  test.setTimeout(150_000);
+  const suffix = randomUUID().slice(0, 8);
+  const bankReference = `UAT-${suffix}`;
+  const logoName = `Store logo ${suffix}`;
+  const bannerName = `Store cover ${suffix}`;
+  const productName = `Coffee ${suffix}`;
+  const promotionName = `Weekend offer ${suffix}`;
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVosAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const [destination] = (
+    await database.pool.query<{ id: string }>(
+      `INSERT INTO mcp_bank_topup_destinations
+      (market_id,currency,bank_name,account_name,account_number,mcp_per_currency_unit,active)
+     VALUES ($1,'MYR','Synthetic Bank','Synthetic iPoint','0000000001',1,true)
+     ON CONFLICT (market_id) WHERE active DO UPDATE SET active = excluded.active
+     RETURNING id`,
+      [primaryMarketId],
+    )
+  ).rows;
+  const checker = await createAdminAccount('UAT Bank Approver');
+  await grantSuperAdmin(checker, primaryMarketId);
+  const checkerSecret = await enrollMfa(request, checker);
+  const merchant = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+  });
+  const member = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+  });
+  const maker = await browser.newPage({
+    viewport: { width: 1280, height: 900 },
+  });
+  const reviewer = await browser.newPage({
+    viewport: { width: 1280, height: 900 },
+  });
+  for (const page of [merchant, member, maker, reviewer])
+    page.setDefaultTimeout(10000);
+  const auth = (token: string) => ({
+    authorization: `Bearer ${token}`,
+    'x-market-id': primaryMarketId,
+  });
+  try {
+    await merchant.goto(merchantWeb);
+    await merchant.getByLabel('Login email').fill(merchantEmail);
+    await merchant
+      .getByLabel('Password', { exact: true })
+      .fill(merchantPassword);
+    await merchant.getByLabel('Branch ID').fill(merchantBranchId);
+    await merchant.getByLabel('Market ID').fill(primaryMarketId);
+    await merchant.getByRole('button', { name: 'Login', exact: true }).click();
+    await merchant.getByRole('link', { name: 'Ads', exact: true }).click();
+    for (const [kind, name] of [
+      ['AVATAR', logoName],
+      ['BANNER', bannerName],
+      ['PRODUCT', productName],
+      ['PROMOTION', promotionName],
+    ] as const) {
+      await merchant.getByLabel('Content type').selectOption(kind);
+      await merchant.getByLabel('Title', { exact: true }).fill(name);
+      if (kind === 'PRODUCT')
+        await merchant.getByLabel('Reference price (optional)').fill('12.50');
+      if (kind === 'PROMOTION')
+        await merchant
+          .getByLabel('Promotion ends')
+          .fill(
+            new Date(Date.now() + 48 * 60 * 60 * 1000)
+              .toISOString()
+              .slice(0, 16),
+          );
+      await merchant.getByLabel('Image', { exact: true }).setInputFiles({
+        name: 'store.png',
+        mimeType: 'image/png',
+        buffer: png,
+      });
+      await merchant.getByRole('button', { name: 'Save draft' }).click();
+      const card = merchant
+        .locator('article')
+        .filter({ has: merchant.getByRole('heading', { name, exact: true }) });
+      await card.getByRole('button', { name: 'Submit for review' }).click();
+      await expect(card).toContainText('Awaiting review');
+    }
+    const [logo] = (
+      await database.pool.query<{ id: string }>(
+        'SELECT id FROM merchant_storefront_versions WHERE branch_id = $1 AND title = $2',
+        [merchantBranchId, logoName],
+      )
+    ).rows;
+    expect(
+      (
+        await request.get(`${apiBase}/members/storefront-media/${logo.id}`)
+      ).status(),
+    ).toBe(401);
+    const memberAuth = await request.post(`${apiBase}/auth/member/login`, {
+      data: { email: memberEmail, password: memberPassword },
+    });
+    expect(memberAuth.status()).toBe(200);
+    const memberHeaders = auth((await memberAuth.json()).accessToken as string);
+    const memberImage = () =>
+      request.get(`${apiBase}/members/storefront-media/${logo.id}`, {
+        headers: memberHeaders,
+      });
+    expect((await memberImage()).status()).toBe(404);
+    const discover = () =>
+      request.get(`${apiBase}/members/merchants/${merchantPublicId}`, {
+        headers: memberHeaders,
+      });
+    expect((await (await discover()).json()).storefront).toBeUndefined();
+    const ownerAuth = await request.post(`${apiBase}/auth/login`, {
+      data: { email: merchantEmail, password: merchantPassword },
+    });
+    expect(ownerAuth.status()).toBe(200);
+    const ownerHeaders = auth((await ownerAuth.json()).accessToken as string);
+    expect(
+      (
+        await request.patch(
+          `${apiBase}/merchant/branches/${merchantBranchId}/profile`,
+          {
+            headers: { ...ownerHeaders, 'idempotency-key': randomUUID() },
+            data: { logo_object_key: 'storefront/bypass.png' },
+          },
+        )
+      ).status(),
+    ).toBe(409);
+
+    await member.goto(memberWeb + '/login');
+    await member.getByLabel('Email', { exact: true }).fill(memberEmail);
+    await member.getByLabel('Password', { exact: true }).fill(memberPassword);
+    await member.locator('button[type="submit"]').click();
+    await member
+      .getByRole('navigation', { name: 'Bottom navigation' })
+      .getByRole('link', { name: 'Merchants', exact: true })
+      .click();
+    await member
+      .getByText('UAT Browser Coffee', { exact: true })
+      .first()
+      .click();
+    await expect(member.getByText(productName, { exact: true })).toHaveCount(0);
+    await adminLogin(maker);
+    await maker
+      .getByRole('link', { name: 'Store content review', exact: true })
+      .click();
+    for (const name of [logoName, bannerName, productName, promotionName]) {
+      const card = maker
+        .locator('.commerce-queue-card')
+        .filter({ has: maker.getByRole('heading', { name, exact: true }) });
+      await card.getByRole('button', { name: 'Inspect content' }).click();
+      await expect(card.getByRole('img', { name, exact: true })).toBeVisible();
+      await card.getByRole('button', { name: 'Publish to members' }).click();
+      await expect(card).toContainText('Published');
+    }
+    await member.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(
+      member.getByRole('heading', { name: productName, exact: true }),
+    ).toBeVisible();
+    await expect(
+      member.getByRole('heading', { name: promotionName, exact: true }),
+    ).toBeVisible();
+    const visibleLogo = member.locator(
+      '.ip-merchant-detail__logo[src^="blob:"]',
+    );
+    await expect(visibleLogo).toBeVisible();
+    await expect(
+      member.locator('.ip-merchant-detail__banner-img[src^="blob:"]'),
+    ).toBeVisible();
+    expect((await memberImage()).status()).toBe(200);
+    await member.goBack();
+    await expect(
+      member
+        .locator('.ip-merchant-card')
+        .filter({ hasText: 'UAT Browser Coffee' })
+        .locator('img[src^="blob:"]'),
+    ).toBeVisible();
+
+    await merchant.getByRole('link', { name: 'Wallet', exact: true }).click();
+    await merchant.getByRole('button', { name: 'Manual Top Up' }).click();
+    await expect(
+      merchant.getByRole('button', { name: /Payment Gateway/ }),
+    ).toBeDisabled();
+    await merchant.getByLabel('Amount (MYR)').fill('125.00');
+    await merchant.getByLabel('Bank transaction reference').fill(bankReference);
+    await merchant.getByLabel('Transfer receipt').setInputFiles({
+      name: 'synthetic.png',
+      mimeType: 'image/png',
+      buffer: png,
+    });
+    const submission = merchant.waitForRequest(
+      (outgoing) =>
+        outgoing.method() === 'POST' &&
+        new URL(outgoing.url()).pathname.endsWith('/mcp/bank-topups'),
+    );
+    await merchant
+      .getByRole('button', { name: 'Submit bank transfer' })
+      .click();
+    await expect(
+      merchant.getByText('Awaiting review', { exact: true }),
+    ).toBeVisible();
+    const [topup] = (
+      await database.pool.query<{ id: string }>(
+        'SELECT id FROM mcp_bank_topups WHERE branch_id=$1 AND bank_reference=$2',
+        [merchantBranchId, bankReference],
+      )
+    ).rows;
+    const financePath = `${apiBase}/admin/markets/${primaryMarketId}/mcp/bank-topups`;
+    const originalAttempt = (await submission).headers()['idempotency-key'];
+    expect(Boolean(originalAttempt)).toBe(true);
+    const merchantTopupPath = `${apiBase}/merchant/branches/${merchantBranchId}/mcp/bank-topups`;
+    const retryTopup = (attempt: string, amount = '125.00') =>
+      request.post(merchantTopupPath, {
+        headers: { ...ownerHeaders, 'idempotency-key': attempt },
+        multipart: {
+          amount,
+          bankReference,
+          destinationId: destination.id,
+          file: { name: 'synthetic.png', mimeType: 'image/png', buffer: png },
+        },
+      });
+    const replay = await retryTopup(originalAttempt);
+    expect(replay.status()).toBe(201);
+    expect((await replay.json()).id).toBe(topup.id);
+    expect((await retryTopup(originalAttempt, '126.00')).status()).toBe(409);
+    expect((await retryTopup(randomUUID(), '99.99')).status()).toBe(400);
+    expect(
+      (
+        await request.get(`${financePath}/${topup.id}/receipt`, {
+          headers: memberHeaders,
+        })
+      ).status(),
+    ).toBe(403);
+    const money = async () =>
+      (
+        await database.pool.query<{ amount: string; credits: string }>(
+          `SELECT available_balance::text AS amount,
+        (SELECT count(*) FROM mcp_ledger_entries WHERE source_type='BANK_TOPUP' AND source_id=$2) AS credits
+        FROM mcp_accounts WHERE id=$1`,
+          [merchantMcpAccountId, topup.id],
+        )
+      ).rows[0];
+    const before = await money();
+    expect(before.credits).toBe('0');
+    await maker
+      .getByRole('link', { name: 'MCP bank top-ups', exact: true })
+      .click();
+    const bankRow = (page: Page) =>
+      page.locator('.commerce-queue-card').filter({ hasText: bankReference });
+    await bankRow(maker).getByRole('button', { name: 'Review top-up' }).click();
+    await bankRow(maker)
+      .getByLabel('Review reason')
+      .fill('Matched synthetic bank statement.');
+    await bankRow(maker).getByLabel('Amount received').fill('124.00');
+    await bankRow(maker)
+      .getByLabel('Reference on bank statement')
+      .fill(bankReference);
+    await bankRow(maker)
+      .getByRole('button', { name: 'Verify bank transfer' })
+      .click();
+    await expect(
+      maker.getByText(/amount or reference does not match/i),
+    ).toBeVisible();
+    await bankRow(maker).getByLabel('Amount received').fill('125.00');
+    await bankRow(maker)
+      .getByRole('button', { name: 'Verify bank transfer' })
+      .click();
+    await expect(bankRow(maker)).toContainText('Awaiting approval');
+    expect(await money()).toEqual(before);
+
+    async function approve(
+      page: Page,
+      approver: typeof admin,
+      secret: Buffer,
+      reason: string,
+    ) {
+      await bankRow(page)
+        .getByRole('button', { name: 'Review top-up' })
+        .click();
+      await bankRow(page).getByLabel('Review reason').fill(reason);
+      await bankRow(page)
+        .getByRole('button', { name: 'Approve and credit MCP' })
+        .click();
+      await database.pool.query(
+        'UPDATE admin_mfa_factors SET last_accepted_counter = NULL WHERE admin_user_id = $1',
+        [approver.adminUserId],
+      );
+      await bankRow(page)
+        .getByLabel('Authentication code')
+        .fill(totpCode(secret, Math.floor(Date.now() / 30_000)));
+      const verification = page.waitForResponse((response) =>
+        new URL(response.url()).pathname.endsWith(
+          '/auth/admin/mfa/step-up/verify',
+        ),
+      );
+      await bankRow(page)
+        .getByRole('button', { name: 'Confirm approval' })
+        .click();
+      const response = await verification;
+      expect(
+        response.ok(),
+        `Finance step-up returned HTTP ${response.status()}`,
+      ).toBe(true);
+    }
+    // Two enrollments, two logins and one step-up consume the five challenges
+    // allowed from the browser runner's loopback address.
+    await adminLogin(reviewer, checker, checkerSecret);
+    await reviewer
+      .getByRole('link', { name: 'MCP bank top-ups', exact: true })
+      .click();
+    await approve(
+      reviewer,
+      checker,
+      checkerSecret,
+      'Independently verified synthetic bank credit.',
+    );
+    await expect(bankRow(reviewer)).toContainText('Credited');
+    const final = await money();
+    expect([Number(final.amount), final.credits]).toEqual([
+      Number(before.amount) + 125,
+      '1',
+    ]);
+    const reconciliation = await database.pool.query<{ matched: boolean }>(
+      `SELECT a.total_balance = sum(e.balance_delta)
+         AND a.available_balance = sum(e.available_delta) AS matched
+       FROM mcp_accounts a JOIN mcp_ledger_entries e ON e.mcp_account_id = a.id
+       WHERE a.id = $1 GROUP BY a.id`,
+      [merchantMcpAccountId],
+    );
+    expect(reconciliation.rows[0]?.matched).toBe(true);
+    const completedReplay = await retryTopup(originalAttempt);
+    expect(await completedReplay.json()).toMatchObject({
+      id: topup.id,
+      status: 'COMPLETED',
+    });
+    const duplicate = await retryTopup(randomUUID(), '25.00');
+    expect(duplicate.status()).toBe(201);
+    await maker.getByRole('button', { name: 'Refresh', exact: true }).click();
+    const duplicateRow = maker
+      .locator('.commerce-queue-card')
+      .filter({ hasText: bankReference })
+      .filter({ hasText: 'Awaiting bank verification' });
+    await duplicateRow.getByRole('button', { name: 'Review top-up' }).click();
+    await duplicateRow
+      .getByLabel('Review reason')
+      .fill('Duplicate test transfer.');
+    await duplicateRow.getByLabel('Amount received').fill('25.00');
+    await duplicateRow
+      .getByLabel('Reference on bank statement')
+      .fill(bankReference);
+    await duplicateRow
+      .getByRole('button', { name: 'Verify bank transfer' })
+      .click();
+    await expect(
+      maker.getByText(/transfer or receipt was already used/i),
+    ).toBeVisible();
+    await merchant
+      .getByRole('button', { name: 'Refresh balance and status' })
+      .click();
+    await expect(merchant.getByText('Credited', { exact: true })).toBeVisible();
+    await expect(
+      merchant.locator('.merchant-wallet-balance strong'),
+    ).toHaveText(`${Number(final.amount)} MCP`);
+    expect(Number((await money()).amount)).toBe(Number(final.amount));
+    expect(destination.id).toBeTruthy();
+  } finally {
+    await Promise.allSettled(
+      [merchant, member, maker, reviewer].map((page) => page.context().close()),
+    );
+  }
+});
 
 test('merchant industry application persists from phone registration to authorized review', async ({
   page,

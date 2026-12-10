@@ -193,6 +193,24 @@ export const adminRouteManifest = [
     false,
   ),
   route(
+    'storefront-review',
+    'Store content review',
+    '/admin/:marketId/storefront-review',
+    'Commerce',
+    'content.manage',
+    'selected',
+    'desktop-only',
+  ),
+  route(
+    'mcp-bank-topups',
+    'MCP bank top-ups',
+    '/admin/:marketId/mcp-bank-topups',
+    'Finance',
+    'merchant.mcp.topup.view',
+    'selected',
+    'desktop-only',
+  ),
+  route(
     'mcp',
     'MCP accounts and ledger',
     '/admin/:marketId/mcp',
@@ -483,6 +501,8 @@ export type AdminRouteId =
   | 'agents'
   | 'agent-detail'
   | 'mcp'
+  | 'mcp-bank-topups'
+  | 'storefront-review'
   | 'mcp-adjustments'
   | 'ipoint-wallets'
   | 'ipoint-adjustments'

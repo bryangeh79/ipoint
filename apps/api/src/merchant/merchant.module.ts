@@ -9,6 +9,10 @@ import {
 } from './kyc-storage.adapter.js';
 import { McpAdjustmentOwnerService } from './mcp-adjustment.owner.service.js';
 import { MerchantController } from './merchant.controller.js';
+import { MerchantCommerceController } from './merchant-commerce.controller.js';
+import { MerchantStorefrontService } from './merchant-storefront.service.js';
+import { McpBankTopupService } from './mcp-bank-topup.service.js';
+import { TransactionSecurityInterceptor } from '../transaction/transaction-security.interceptor.js';
 import { MerchantService } from './merchant.service.js';
 import { McpController } from './mcp.controller.js';
 import { McpService } from './mcp.service.js';
@@ -17,13 +21,21 @@ import { PackageService } from './package.service.js';
 
 @Module({
   imports: [DatabaseModule, PlatformAccessModule, AuthModule],
-  controllers: [MerchantController, PackageController, McpController],
+  controllers: [
+    MerchantController,
+    PackageController,
+    McpController,
+    MerchantCommerceController,
+  ],
   providers: [
     MerchantService,
     PackageService,
     McpService,
     McpAdjustmentOwnerService,
     MerchantOwnershipGuard,
+    MerchantStorefrontService,
+    McpBankTopupService,
+    TransactionSecurityInterceptor,
     {
       provide: KYC_STORAGE_ADAPTER,
       useClass: DevelopmentKycStorageAdapter,

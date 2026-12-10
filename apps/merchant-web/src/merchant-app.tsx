@@ -47,6 +47,7 @@ import { api, merchantTransactionApi } from './api/client';
 import { money, trimAmount } from './amount';
 import ipointWordmark from './assets/ipoint-wordmark.png';
 import { MerchantIndustryFields } from './merchant-industry-fields';
+import { StorefrontPage, WalletTopups } from './merchant-commerce';
 import { useMerchantMobile } from './mobile';
 import { TransactionsPage } from './transactions-page';
 
@@ -75,6 +76,7 @@ const navigation: ReadonlyArray<NavigationItem> = [
   { id: 'packages', label: 'Packages' },
   { id: 'transactions', label: 'Transactions' },
   { id: 'mcp', label: 'MCP' },
+  { id: 'ads', label: 'Storefront' },
 ];
 const mobileNavigation: ReadonlyArray<NavigationItem> = [
   { id: 'overview', label: 'Home', icon: <House size={20} /> },
@@ -221,10 +223,7 @@ function MerchantPageView(props: {
       return <McpPage context={props.context} mobile={props.mobile} />;
     case 'ads':
       return (
-        <EmptyState
-          title="Advertising Center"
-          description="Merchant ad creation and performance are unavailable in this version."
-        />
+        <StorefrontPage key={props.context.branchId} context={props.context} />
       );
     case 'more':
       return <MerchantMore onNavigate={props.onNavigate} />;
@@ -613,6 +612,7 @@ function MerchantMore({
 }) {
   const sections: Array<{ page: MerchantPage; label: string }> = [
     { page: 'profile', label: 'Merchant Profile' },
+    { page: 'ads', label: 'Store content' },
     { page: 'verification', label: 'KYC Verification' },
     { page: 'packages', label: 'Service Fee Profiles' },
     { page: 'access', label: 'Account Access' },
@@ -1458,6 +1458,11 @@ function McpPage({
               <LiveCard title="Status" value={display(data.summary.status)} />
             </div>
           )}
+          <WalletTopups
+            key={context.branchId}
+            context={context}
+            onBalanceRefresh={resource.reload}
+          />
           <Card>
             {mobile ? (
               <>
@@ -1545,13 +1550,6 @@ function McpPage({
                 <Field name="amount" label="Amount" required />
                 <Field name="reason" label="Reason" required />
               </LiveForm>
-            </Card>
-            <Card>
-              <SectionHeading title="Recharge assistance" />
-              <Alert tone="info">
-                Recharge creation is an Admin-authorized operation. The merchant
-                view remains read-only until Finance verifies funds.
-              </Alert>
             </Card>
           </div>
         </>

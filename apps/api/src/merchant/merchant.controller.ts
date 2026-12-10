@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   Body,
   Controller,
   Get,
@@ -33,9 +34,7 @@ import {
   type SubmitMerchantApplicationDto,
 } from './dto/application.dto.js';
 import {
-  addGalleryEntrySchema,
   updateMerchantProfileSchema,
-  type AddGalleryEntryDto,
   type UpdateMerchantProfileDto,
 } from './dto/profile.dto.js';
 import {
@@ -99,6 +98,14 @@ export class MerchantController {
     @Ip() ipAddress: string,
     @Req() request: Request,
   ) {
+    if (
+      input.logo_object_key !== undefined ||
+      input.banner_object_key !== undefined
+    ) {
+      throw new ConflictException(
+        'Submit store images through storefront review.',
+      );
+    }
     return this.merchants.updateProfile(
       branchId,
       requireAccountActor(actor),
@@ -110,21 +117,9 @@ export class MerchantController {
 
   @Post('merchant/branches/:branchId/profile/gallery')
   @UseGuards(AuthGuard, MerchantOwnershipGuard)
-  addGalleryEntry(
-    @Param('branchId', new ParseUUIDPipe()) branchId: string,
-    @CurrentActor() actor: RequestActor | undefined,
-    @Body(new ZodValidationPipe(addGalleryEntrySchema))
-    input: AddGalleryEntryDto,
-    @Headers('idempotency-key') idempotencyKey: string | undefined,
-    @Ip() ipAddress: string,
-    @Req() request: Request,
-  ) {
-    return this.merchants.addGalleryEntry(
-      branchId,
-      requireAccountActor(actor),
-      input,
-      requireIdempotencyKey(idempotencyKey),
-      requestContext(request, ipAddress),
+  addGalleryEntry() {
+    throw new ConflictException(
+      'Submit store images through storefront review.',
     );
   }
 

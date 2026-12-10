@@ -34,6 +34,7 @@ export function configureApplication(
         'content-type',
         'idempotency-key',
         'x-market-id',
+        'x-step-up-token',
       ],
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS'],
     });

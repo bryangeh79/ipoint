@@ -120,6 +120,7 @@ export interface MerchantListItem {
   isOnline: boolean;
   isOffline: boolean;
   thumbnailUrl?: string | null;
+  storefrontThumbnailId?: string;
   dailyRewardRate?: string | null;
   distance?: number;
   openNow?: OpenNowStatus;
@@ -127,6 +128,14 @@ export interface MerchantListItem {
 }
 
 export interface MerchantDetailResponse extends MerchantListItem {
+  storefront?: Array<{
+    id: string;
+    kind: 'AVATAR' | 'BANNER' | 'PRODUCT' | 'PROMOTION';
+    title: string;
+    description: string;
+    referencePrice: string | null;
+    expiresAt: string | null;
+  }>;
   categories: MerchantCategorySummary[];
   logoUrl: string | null;
   bannerUrl: string | null;

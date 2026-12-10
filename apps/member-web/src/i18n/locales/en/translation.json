@@ -307,6 +307,10 @@
     "qrNotAvailableHint": "QR code generation will be enabled in a future update."
   },
   "merchants": {
+    "storeProducts": "Products",
+    "storePromotions": "Store promotions",
+    "storeReferencePrice": "Reference price",
+    "storePromotionEnds": "Ends",
     "title": "Merchants",
     "nearby": "Nearby",
     "detail": "Merchant Details",

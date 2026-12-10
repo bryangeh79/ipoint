@@ -2,6 +2,8 @@ import {
   bigint,
   boolean,
   check,
+  char,
+  customType,
   date,
   foreignKey,
   index,
@@ -25,6 +27,7 @@ import { sql } from 'drizzle-orm';
 
 const utcTimestamp = (name: string) =>
   timestamp(name, { withTimezone: true, precision: 6 });
+const binary = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 
 export const accountStatus = pgEnum('account_status', [
   'PENDING',
@@ -2302,6 +2305,183 @@ export const mcpRechargeRequests = pgTable(
       .on(table.providerEventId)
       .where(sql`${table.providerEventId} is not null`),
     check('mcp_recharge_amount_check', sql`${table.amount} > 0`),
+  ],
+);
+
+export const merchantStorefrontVersions = pgTable(
+  'merchant_storefront_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    itemId: uuid('item_id').notNull(),
+    branchId: uuid('branch_id')
+      .notNull()
+      .references(() => merchantBranches.id),
+    kind: text('kind').notNull(),
+    status: text('status').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    referencePrice: numeric('reference_price', { precision: 18, scale: 2 }),
+    position: integer('position').notNull().default(0),
+    expiresAt: utcTimestamp('expires_at'),
+    imageType: text('image_type').notNull(),
+    imageBytes: binary('image_bytes').notNull(),
+    reviewNote: text('review_note'),
+    createdAt: utcTimestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    index('merchant_storefront_branch_status_idx').on(
+      table.branchId,
+      table.status,
+      table.createdAt.desc(),
+    ),
+    uniqueIndex('merchant_storefront_published_item_unique')
+      .on(table.branchId, table.itemId)
+      .where(sql`${table.status} = 'PUBLISHED'`),
+    uniqueIndex('merchant_storefront_published_brand_unique')
+      .on(table.branchId, table.kind)
+      .where(
+        sql`${table.status} = 'PUBLISHED' AND ${table.kind} IN ('AVATAR', 'BANNER')`,
+      ),
+    uniqueIndex('merchant_storefront_pending_item_unique')
+      .on(table.branchId, table.itemId)
+      .where(sql`${table.status} = 'PENDING'`),
+    uniqueIndex('merchant_storefront_pending_brand_unique')
+      .on(table.branchId, table.kind)
+      .where(
+        sql`${table.status} = 'PENDING' AND ${table.kind} IN ('AVATAR', 'BANNER')`,
+      ),
+    check(
+      'merchant_storefront_versions_kind_check',
+      sql`${table.kind} IN ('AVATAR', 'BANNER', 'PRODUCT', 'PROMOTION')`,
+    ),
+    check(
+      'merchant_storefront_versions_status_check',
+      sql`${table.status} IN ('DRAFT', 'PENDING', 'PUBLISHED', 'REJECTED', 'ARCHIVED')`,
+    ),
+    check(
+      'merchant_storefront_versions_reference_price_check',
+      sql`${table.referencePrice} >= 0`,
+    ),
+    check(
+      'merchant_storefront_versions_position_check',
+      sql`${table.position} BETWEEN 0 AND 999`,
+    ),
+    check(
+      'merchant_storefront_versions_image_type_check',
+      sql`${table.imageType} IN ('image/png', 'image/jpeg', 'image/webp')`,
+    ),
+    check(
+      'merchant_storefront_versions_image_bytes_check',
+      sql`octet_length(${table.imageBytes}) BETWEEN 1 AND 2097152`,
+    ),
+  ],
+);
+
+export const mcpBankTopupDestinations = pgTable(
+  'mcp_bank_topup_destinations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id),
+    currency: char('currency', { length: 3 }).notNull(),
+    bankName: text('bank_name').notNull(),
+    accountName: text('account_name').notNull(),
+    accountNumber: text('account_number').notNull(),
+    mcpPerCurrencyUnit: numeric('mcp_per_currency_unit', {
+      precision: 18,
+      scale: 10,
+    }).notNull(),
+    active: boolean('active').notNull().default(false),
+  },
+  (table) => [
+    uniqueIndex('mcp_bank_topup_active_market_unique')
+      .on(table.marketId)
+      .where(sql`${table.active}`),
+    check(
+      'mcp_bank_topup_destinations_mcp_per_currency_unit_check',
+      sql`${table.mcpPerCurrencyUnit} > 0 AND ${table.mcpPerCurrencyUnit} <= 1000000`,
+    ),
+  ],
+);
+
+export const mcpBankTopups = pgTable(
+  'mcp_bank_topups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id),
+    branchId: uuid('branch_id')
+      .notNull()
+      .references(() => merchantBranches.id),
+    mcpAccountId: uuid('mcp_account_id')
+      .notNull()
+      .references(() => mcpAccounts.id),
+    destinationId: uuid('destination_id')
+      .notNull()
+      .references(() => mcpBankTopupDestinations.id),
+    requestedByAccountId: uuid('requested_by_account_id')
+      .notNull()
+      .references(() => accounts.id),
+    amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
+    currency: char('currency', { length: 3 }).notNull(),
+    mcpAmount: numeric('mcp_amount', { precision: 38, scale: 10 }).notNull(),
+    bankReference: text('bank_reference').notNull(),
+    normalizedBankReference: text('normalized_bank_reference').notNull(),
+    receiptType: text('receipt_type').notNull(),
+    receiptBytes: binary('receipt_bytes').notNull(),
+    receiptHash: text('receipt_hash').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    payloadHash: text('payload_hash').notNull(),
+    status: text('status').notNull().default('PENDING'),
+    verifiedBy: uuid('verified_by').references(() => adminUsers.id),
+    reviewedBy: uuid('reviewed_by').references(() => adminUsers.id),
+    reviewNote: text('review_note'),
+    ledgerEntryId: uuid('ledger_entry_id')
+      .unique()
+      .references(() => mcpLedgerEntries.id),
+    createdAt: utcTimestamp('created_at').notNull().defaultNow(),
+    updatedAt: utcTimestamp('updated_at').notNull().defaultNow(),
+  },
+  (table) => [
+    unique('mcp_bank_topups_mcp_account_id_idempotency_key_key').on(
+      table.mcpAccountId,
+      table.idempotencyKey,
+    ),
+    index('mcp_bank_topup_queue_idx').on(
+      table.marketId,
+      table.status,
+      table.createdAt.desc(),
+    ),
+    index('mcp_bank_topup_branch_idx').on(
+      table.branchId,
+      table.createdAt.desc(),
+    ),
+    uniqueIndex('mcp_bank_topup_payment_unique')
+      .on(table.marketId, table.normalizedBankReference)
+      .where(sql`${table.status} IN ('VERIFIED', 'COMPLETED')`),
+    uniqueIndex('mcp_bank_topup_receipt_unique')
+      .on(table.marketId, table.receiptHash)
+      .where(sql`${table.status} IN ('VERIFIED', 'COMPLETED')`),
+    check('mcp_bank_topups_amount_check', sql`${table.amount} > 0`),
+    check('mcp_bank_topups_mcp_amount_check', sql`${table.mcpAmount} > 0`),
+    check(
+      'mcp_bank_topups_receipt_type_check',
+      sql`${table.receiptType} IN ('image/png', 'image/jpeg', 'image/webp', 'application/pdf')`,
+    ),
+    check(
+      'mcp_bank_topups_receipt_bytes_check',
+      sql`octet_length(${table.receiptBytes}) BETWEEN 1 AND 5242880`,
+    ),
+    check(
+      'mcp_bank_topups_status_check',
+      sql`${table.status} IN ('PENDING', 'VERIFIED', 'NEEDS_INFO', 'REJECTED', 'COMPLETED')`,
+    ),
+    check(
+      'mcp_bank_topups_check',
+      sql`${table.reviewedBy} IS NULL OR ${table.verifiedBy} IS DISTINCT FROM ${table.reviewedBy}`,
+    ),
   ],
 );
 
@@ -5270,6 +5450,9 @@ export const schema = {
   mcpAccounts,
   mcpLedgerEntries,
   mcpRechargeRequests,
+  merchantStorefrontVersions,
+  mcpBankTopupDestinations,
+  mcpBankTopups,
   mcpRefundRequests,
   mcpAdjustmentRequests,
   mcpAdjustmentDecisions,

@@ -4917,6 +4917,53 @@ export interface MerchantTransactionListPageDto {
 }
 
 /** POST /merchant/transactions/preview — preview session request. */
+export type StorefrontKind = 'AVATAR' | 'BANNER' | 'PRODUCT' | 'PROMOTION';
+
+export interface MerchantStorefrontItemDto {
+  id: string;
+  itemId: string;
+  branchId: string;
+  branchName: string;
+  kind: StorefrontKind;
+  title: string;
+  description: string;
+  status: 'DRAFT' | 'PENDING' | 'PUBLISHED' | 'REJECTED' | 'ARCHIVED';
+  referencePrice: string | null;
+  position: number;
+  expiresAt: string | null;
+  reviewNote: string | null;
+}
+
+export interface McpBankDestinationDto {
+  id: string;
+  currency: string;
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  mcpPerCurrencyUnit: string;
+}
+
+export interface McpBankTopupDto {
+  id: string;
+  branchId: string;
+  branchName: string;
+  amount: string;
+  currency: string;
+  mcpAmount: string;
+  bankReference: string;
+  bankName: string;
+  destinationLast4: string;
+  status: 'PENDING' | 'VERIFIED' | 'NEEDS_INFO' | 'REJECTED' | 'COMPLETED';
+  reviewNote: string | null;
+  ledgerEntryId: string | null;
+  createdAt: string;
+}
+
+export interface CommerceEvidenceDto {
+  type: string;
+  base64: string;
+}
+
 export interface MerchantTransactionPreviewRequest {
   amount: string;
   memberQrToken: string;
