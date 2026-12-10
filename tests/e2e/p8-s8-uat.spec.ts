@@ -22,7 +22,9 @@ import {
   merchantAccountAccess,
   merchantApplications,
   merchantApplicationSubmissions,
+  merchantBranchCategories,
   merchantBranches,
+  merchantCategories,
   merchantGroups,
   mcpAccounts,
   merchantPackageAssignments,
@@ -85,6 +87,10 @@ const isolatedCommerce =
   process.env.E2E_ISOLATED_COMMERCE === '1' &&
   /^\/ipoint_p8s8_commerce_[a-z0-9_]+$/.test(new URL(databaseUrl).pathname) &&
   ['127.0.0.1', 'localhost'].includes(new URL(databaseUrl).hostname);
+const marketplace =
+  /^\/ipoint_p8s8_marketplace_[a-z0-9_]+$/.test(
+    new URL(databaseUrl).pathname,
+  ) && ['127.0.0.1', 'localhost'].includes(new URL(databaseUrl).hostname);
 const ledgerBackedOpening = multiCash || isolatedCommerce;
 
 let primaryMarketId = '';
@@ -267,13 +273,17 @@ async function seedMember(api: APIRequestContext) {
   return { email, ...completeBody };
 }
 
-async function seedMerchant() {
-  merchantEmail = `merchant-${randomUUID().slice(0, 10)}@example.com`;
+async function seedMerchant(
+  name = 'UAT Browser Coffee',
+  rate = '10',
+  openingLedger = ledgerBackedOpening,
+) {
+  const email = `merchant-${randomUUID().slice(0, 10)}@example.com`;
   const accountRows = await database.db
     .insert(accounts)
     .values({
       publicId: `acct_${randomUUID()}`,
-      email: merchantEmail,
+      email,
       accountCountry: 'MY',
       status: 'ACTIVE',
       emailVerifiedAt: new Date(),
@@ -293,7 +303,7 @@ async function seedMerchant() {
     .values({
       accountId,
       marketId: primaryMarketId,
-      name: 'UAT Browser Coffee',
+      name,
     })
     .returning({ id: merchantGroups.id });
   await database.db.insert(merchantAccountAccess).values({
@@ -301,19 +311,19 @@ async function seedMerchant() {
     merchantGroupId: groupRows[0]?.id ?? '',
     accessType: 'PRIMARY_OWNER',
   });
-  merchantPublicId = `OF${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  const publicId = `OF${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   const branchRows = await database.db
     .insert(merchantBranches)
     .values({
       merchantGroupId: groupRows[0]?.id ?? '',
-      merchantId: merchantPublicId,
+      merchantId: publicId,
       marketId: primaryMarketId,
-      name: 'UAT Browser Coffee',
+      name,
       status: 'ACTIVE',
       isPubliclyVisible: true,
     })
     .returning({ id: merchantBranches.id });
-  merchantBranchId = branchRows[0]?.id ?? '';
+  const merchantBranchId = branchRows[0]!.id;
   await database.db.insert(merchantProfiles).values({
     merchantBranchId,
   });
@@ -326,8 +336,8 @@ async function seedMerchant() {
     .values({
       merchantBranchId,
       marketId: primaryMarketId,
-      totalBalance: ledgerBackedOpening ? '0' : '5000',
-      availableBalance: ledgerBackedOpening ? '0' : '5000',
+      totalBalance: openingLedger ? '0' : '5000',
+      availableBalance: openingLedger ? '0' : '5000',
       status: 'ACTIVE',
     })
     .returning({ id: mcpAccounts.id });
@@ -343,7 +353,7 @@ async function seedMerchant() {
     .insert(serviceFeeVersions)
     .values({
       serviceFeeProfileId: profileRows[0]?.id ?? '',
-      rate: '10',
+      rate,
       effectiveFrom: new Date(Date.now() - 60_000),
       status: 'ACTIVE',
       marketId: primaryMarketId,
@@ -355,18 +365,8 @@ async function seedMerchant() {
     status: 'ACTIVE',
     isDefault: true,
   });
-  await database.db.insert(rewardRuleVersions).values({
-    name: 'UAT Browser Reward Rule',
-    effectiveFrom: new Date(Date.now() - 60_000),
-    rewardRate: '0.05',
-    capType: 'FLAT',
-    capValue: '1000',
-    minimumReward: '0',
-    marketId: primaryMarketId,
-    createdBy: admin.adminUserId,
-  });
-  merchantMcpAccountId = mcpRows[0]!.id;
-  if (ledgerBackedOpening) {
+  const mcpAccountId = mcpRows[0]!.id;
+  if (openingLedger) {
     await database.pool.query(
       `SELECT entry_id FROM append_mcp_ledger_entry(
         $1::uuid, 'MANUAL_CREDIT'::mcp_entry_type, 'CREDIT'::mcp_direction,
@@ -374,13 +374,14 @@ async function seedMerchant() {
         'SYSTEM', NULL, 'SYNTHETIC_OPENING_BALANCE', now(), NULL, '{}'::jsonb
       )`,
       [
-        merchantMcpAccountId,
+        mcpAccountId,
         merchantBranchId,
         `uat-opening:${merchantBranchId}`,
         createHash('sha256').update(merchantBranchId).digest('hex'),
       ],
     );
   }
+  return { email, branchId: merchantBranchId, publicId, mcpAccountId };
 }
 
 async function seedRedemption() {
@@ -486,10 +487,25 @@ test.beforeAll(async ({ request }) => {
   admin = await createAdminAccount('UAT Browser Admin');
   await grantSuperAdmin(admin, primaryMarketId);
   mfaSecret = await enrollMfa(request, admin);
+  await database.db.insert(rewardRuleVersions).values({
+    name: 'UAT Browser Reward Rule',
+    effectiveFrom: new Date(Date.now() - 60_000),
+    rewardRate: '0.05',
+    capType: 'FLAT',
+    capValue: '1000',
+    minimumReward: '0',
+    marketId: primaryMarketId,
+    createdBy: admin.adminUserId,
+  });
+  if (marketplace) return;
   const primary = await seedMember(request);
   memberEmail = primary.email;
   memberPublicId = primary.publicMemberId;
-  await seedMerchant();
+  const merchant = await seedMerchant();
+  merchantEmail = merchant.email;
+  merchantBranchId = merchant.branchId;
+  merchantPublicId = merchant.publicId;
+  merchantMcpAccountId = merchant.mcpAccountId;
   await seedRedemption();
   // Member wallet fixture for the wallet read surface.
   const memberRows = await database.db
@@ -1954,6 +1970,695 @@ test('DELIVERY merchant requests full corrections and revisits their status', as
 });
 
 const multiCashTest = multiCash ? test : test.skip;
+const marketplaceTest = marketplace ? test : test.skip;
+marketplaceTest(
+  'MARKETPLACE synthetic 30 members, 12 stores and 60 sales',
+  async ({ browser, request }, info) => {
+    test.setTimeout(420_000);
+    const designs = [
+      ['Kopi Bunga', 'Coffee and tea', '☕', '#893d29', 'Pandan latte'],
+      ['Pasar Madu', 'Fresh groceries', '🍊', '#527529', 'Citrus basket'],
+      ['Benang Studio', 'Fashion', '🧵', '#694582', 'Linen tote'],
+      ['Seri Botanika', 'Beauty retail', '🌸', '#9c466e', 'Rose balm'],
+      ['Sisir Salon', 'Personal care', '✂', '#265f69', 'Wash and style'],
+      ['Langkah Fit', 'Sports and fitness', '🏸', '#a04614', 'Court session'],
+      ['Suis Digital', 'Electronics', '🎧', '#315891', 'Wireless headphones'],
+      ['Rumah Rotan', 'Home and decor', '🪴', '#7a6333', 'Rattan planter'],
+      ['Roda Kilat', 'Vehicle services', '🚙', '#4e586c', 'Quick wash'],
+      ['Peta Hujung', 'Travel', '🧳', '#1f7461', 'City walk voucher'],
+      ['Cakar Comel', 'Pet supplies', '🐾', '#905329', 'Pet care kit'],
+      ['Kertas Pagi', 'Books and gifts', '📚', '#93404e', 'Notebook set'],
+    ] as const;
+    const number = (units: bigint, scale: number) => {
+      const sign = units < 0n ? '-' : '';
+      const digits = (units < 0n ? -units : units)
+        .toString()
+        .padStart(scale + 1, '0');
+      return sign + digits.slice(0, -scale) + '.' + digits.slice(-scale);
+    };
+    const trim = (value: string) =>
+      value.replace(/(\.\d*?[1-9])0+$/u, '$1').replace(/\.0+$/u, '');
+    const equal = (actual: string, expected: string, label: string) =>
+      expect.soft(trim(actual), label).toBe(trim(expected));
+    const sent = (access: string, key = randomUUID()) => ({
+      authorization: `Bearer ${access}`,
+      'x-market-id': primaryMarketId,
+      'idempotency-key': key,
+    });
+    async function authenticate(email: string, isMember: boolean) {
+      const result = await request.post(
+        `${apiBase}/auth/${isMember ? 'member/' : ''}login`,
+        {
+          data: {
+            email,
+            password: isMember ? memberPassword : merchantPassword,
+          },
+        },
+      );
+      expect(result.status()).toBe(200);
+      return String((await result.json()).accessToken);
+    }
+    const memberFixtures = [];
+    for (let i = 0; i < 30; i++) {
+      const member = await seedMember(request);
+      memberFixtures.push({
+        ...member,
+        access: await authenticate(member.email, true),
+        pending: 0n,
+      });
+    }
+    const shops = [];
+    for (const [
+      i,
+      [name, category, icon, color, product],
+    ] of designs.entries()) {
+      const rate = [5n, 10n, 15n][i % 3]!;
+      const merchant = await seedMerchant(name, String(rate), true);
+      const [assigned] = await database.db
+        .insert(merchantCategories)
+        .values({
+          marketId: primaryMarketId,
+          code: `QA_${i + 1}`,
+          name: category,
+          sortOrder: i,
+        })
+        .returning({ id: merchantCategories.id });
+      await database.db.insert(merchantBranchCategories).values({
+        marketId: primaryMarketId,
+        merchantBranchId: merchant.branchId,
+        categoryId: assigned!.id,
+        isPrimary: true,
+      });
+      shops.push({
+        ...merchant,
+        name,
+        category,
+        icon,
+        color,
+        product,
+        rate,
+        access: await authenticate(merchant.email, false),
+        debit: 0n,
+        gross: 0n,
+        media: [] as { id: string; title: string; hash: string }[],
+      });
+    }
+    const memberPage = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+    });
+    const adminPage = await browser.newPage({
+      viewport: { width: 1340, height: 900 },
+    });
+    const evidence: {
+      rows: Record<string, unknown>[];
+      [field: string]: unknown;
+    } = { rows: [] };
+    const apiLoginMember = async (page: Page, email: string) => {
+      await page.goto(memberWeb + '/login');
+      await page.getByLabel('Email', { exact: true }).fill(email);
+      await page.getByLabel('Password', { exact: true }).fill(memberPassword);
+      await page.locator('button[type="submit"]').click();
+      await expect(
+        page.getByRole('navigation', { name: 'Bottom navigation' }),
+      ).toBeVisible();
+    };
+    const home = () =>
+      memberPage.getByRole('navigation', { name: 'Bottom navigation' });
+    const image = async (
+      shop: (typeof shops)[number],
+      title: string,
+      productImage: boolean,
+    ) => {
+      const data = await memberPage.evaluate(
+        ({ icon, color, title, productImage }) => {
+          const canvas = Object.assign(document.createElement('canvas'), {
+            width: productImage ? 680 : 480,
+            height: 480,
+          });
+          const context = canvas.getContext('2d')!;
+          context.fillStyle = color;
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.fillStyle = '#fff6e3';
+          context.beginPath();
+          context.arc(canvas.width / 2, 206, 120, 0, Math.PI * 2);
+          context.fill();
+          context.textAlign = 'center';
+          context.textBaseline = 'middle';
+          context.font = '104px "Segoe UI Emoji", sans-serif';
+          context.fillText(icon, canvas.width / 2, 211);
+          context.font = 'bold 28px sans-serif';
+          context.fillText(title, canvas.width / 2, 380);
+          return canvas.toDataURL('image/png').split(',')[1]!;
+        },
+        { icon: shop.icon, color: shop.color, title, productImage },
+      );
+      return Buffer.from(data, 'base64');
+    };
+    const purchaseRoute = `${apiBase}/merchant/transactions`;
+    try {
+      await apiLoginMember(memberPage, memberFixtures[0]!.email);
+      await home()
+        .getByRole('link', { name: 'Merchants', exact: true })
+        .click();
+      for (const shop of shops) {
+        for (const kind of ['AVATAR', 'PRODUCT'] as const) {
+          const title = kind === 'AVATAR' ? shop.name : shop.product;
+          const bytes = await image(shop, title, kind === 'PRODUCT');
+          const root = `${apiBase}/merchant/branches/${shop.branchId}/storefront`;
+          const draft = await request.post(root, {
+            headers: sent(shop.access),
+            multipart: {
+              kind,
+              title,
+              description: 'Synthetic marketplace QA illustration',
+              ...(kind === 'PRODUCT' ? { referencePrice: '19.95' } : {}),
+              file: {
+                name: 'fixture.png',
+                mimeType: 'image/png',
+                buffer: bytes,
+              },
+            },
+          });
+          expect(draft.status(), `${shop.name} ${kind} upload`).toBe(201);
+          const { id } = await draft.json();
+          expect(
+            (
+              await request.post(`${root}/${id}/submit`, {
+                headers: sent(shop.access),
+              })
+            ).status(),
+          ).toBe(200);
+          shop.media.push({
+            id,
+            title,
+            hash: createHash('sha256').update(bytes).digest('hex'),
+          });
+        }
+      }
+      const firstImage = `${apiBase}/members/storefront-media/${shops[0]!.media[0]!.id}`;
+      expect(
+        (
+          await request.get(firstImage, {
+            headers: sent(memberFixtures[0]!.access),
+          })
+        ).status(),
+      ).toBe(404);
+      expect(
+        (
+          await request.get(
+            `${apiBase}/merchant/branches/${shops[0]!.branchId}/storefront`,
+            {
+              headers: sent(shops[1]!.access),
+            },
+          )
+        ).status(),
+      ).toBe(403);
+      await adminLogin(adminPage);
+      await adminPage
+        .getByRole('link', { name: 'Store content review', exact: true })
+        .click();
+      for (const shop of shops) {
+        for (const { title } of shop.media) {
+          const card = adminPage.locator('.commerce-queue-card').filter({
+            has: adminPage.getByRole('heading', { name: title, exact: true }),
+          });
+          await card.getByRole('button', { name: 'Inspect content' }).click();
+          await expect(
+            card.getByRole('img', { name: title, exact: true }),
+          ).toBeVisible();
+          await card
+            .getByRole('button', { name: 'Publish to members' })
+            .click();
+          await expect(card).toContainText('Published');
+        }
+      }
+      await home().getByRole('link', { name: 'Home', exact: true }).click();
+      await home()
+        .getByRole('link', { name: 'Merchants', exact: true })
+        .click();
+      for (const [i, shop] of shops.entries()) {
+        const card = memberPage
+          .locator('.ip-merchant-card')
+          .filter({ hasText: shop.name });
+        await expect(card.locator('img[src^="blob:"]')).toBeVisible();
+        const token = memberFixtures[i]!.access;
+        for (const media of shop.media) {
+          const result = await request.get(
+            `${apiBase}/members/storefront-media/${media.id}`,
+            { headers: sent(token) },
+          );
+          expect(result.status()).toBe(200);
+          expect(
+            createHash('sha256')
+              .update(Buffer.from((await result.json()).base64, 'base64'))
+              .digest('hex'),
+          ).toBe(media.hash);
+        }
+      }
+      await memberPage.screenshot({
+        path: info.outputPath('member-stores.png'),
+        fullPage: true,
+      });
+      await memberPage
+        .getByRole('button', { name: 'Coffee and tea', exact: true })
+        .click();
+      await expect(memberPage.locator('.ip-merchant-card')).toHaveCount(1);
+      await memberPage.getByText(shops[0]!.name, { exact: true }).click();
+      await expect(
+        memberPage.getByRole('heading', { name: shops[0]!.product }),
+      ).toBeVisible();
+      await memberPage.screenshot({
+        path: info.outputPath('member-store-detail.png'),
+        fullPage: true,
+      });
+      evidence.media = {
+        shops: 12,
+        verifiedImages: 24,
+        pendingDenied: true,
+        wrongOwnerDenied: true,
+      };
+
+      async function issueQr(memberIndex: number, fromUi: boolean) {
+        const member = memberFixtures[memberIndex]!;
+        if (!fromUi) {
+          const response = await request.post(`${apiBase}/members/me/qr`, {
+            headers: sent(member.access),
+            data: {},
+          });
+          expect(response.status()).toBe(200);
+          return String((await response.json()).qr.display_token);
+        }
+        const page = await browser.newPage({
+          viewport: { width: 390, height: 844 },
+        });
+        try {
+          await apiLoginMember(page, member.email);
+          await page
+            .getByRole('button', { name: 'Show my QR', exact: true })
+            .click();
+          await page
+            .getByRole('button', { name: /^(Generate a new code|Refresh)$/ })
+            .click();
+          const svg = page.locator('.ip-qr-page svg[role="img"]');
+          const pixels = await svg.evaluate(async (node) => {
+            const image = new Image();
+            image.src =
+              'data:image/svg+xml;charset=utf-8,' +
+              encodeURIComponent(new XMLSerializer().serializeToString(node));
+            await image.decode();
+            const canvas = Object.assign(document.createElement('canvas'), {
+              width: 480,
+              height: 480,
+            });
+            const ctx = canvas.getContext('2d')!;
+            ctx.drawImage(image, 0, 0, 480, 480);
+            return Array.from(ctx.getImageData(0, 0, 480, 480).data);
+          });
+          const code = jsQR(Uint8ClampedArray.from(pixels), 480, 480);
+          if (!code) throw new Error('Member QR pixels did not decode.');
+          return code.data;
+        } finally {
+          await page.context().close();
+        }
+      }
+
+      const amounts = [1995n, 1010n, 3746n, 504n, 12345n];
+      for (const [shopIndex, shop] of shops.entries()) {
+        const page = await browser.newPage({
+          viewport: { width: 390, height: 844 },
+        });
+        try {
+          const click = (name: string) =>
+            page.getByRole('button', { name, exact: true }).click();
+          await page.goto(merchantWeb);
+          await page
+            .getByLabel('Login email', { exact: true })
+            .fill(shop.email);
+          await page
+            .getByLabel('Password', { exact: true })
+            .fill(merchantPassword);
+          await page
+            .getByLabel('Branch ID', { exact: true })
+            .fill(shop.branchId);
+          await page
+            .getByLabel('Market ID', { exact: true })
+            .fill(primaryMarketId);
+          await click('Login');
+          await page
+            .getByRole('link', { name: 'Transaction', exact: true })
+            .click();
+          for (const [round, cents] of amounts.entries()) {
+            const ui = round === 0;
+            const sequence =
+              (round * shops.length + shopIndex) % memberFixtures.length;
+            // Preserve two purchases per member while adding same-shop returns
+            // to the deterministic cross-store mix.
+            const memberIndex =
+              round === 4 && shopIndex < 6
+                ? sequence - 18
+                : round === 2 && shopIndex >= 6
+                  ? sequence + 18
+                  : sequence;
+            const member = memberFixtures[memberIndex]!;
+            const alias = `QA-${String(shopIndex + 1).padStart(2, '0')}-${round + 1}`;
+            const amount = number(cents, 2);
+            const fee = (cents * shop.rate + 50n) / 100n;
+            const points = cents * 50_000n;
+            const qr = await issueQr(memberIndex, ui);
+            let quote;
+            let sale;
+            if (ui) {
+              await page
+                .getByTestId('transaction-history-empty')
+                .getByRole('button', { name: 'New transaction', exact: true })
+                .click();
+              await page.getByLabel('Member QR token').fill(qr);
+              await click('Identify member');
+              for (const key of amount) await click(key);
+              const quoted = page.waitForResponse(
+                (response) =>
+                  response.url() === purchaseRoute + '/preview' &&
+                  response.request().method() === 'POST',
+              );
+              await click('Preview transaction');
+              const response = await quoted;
+              expect(response.status()).toBe(201);
+              quote = await response.json();
+              const quotePanel = page.getByTestId('transaction-preview-quote');
+              await expect(quotePanel).toContainText(
+                `${trim(number(fee, 2))} MCP`,
+              );
+              await expect(quotePanel).toContainText(
+                `${trim(number(points, 10))} iPoint`,
+              );
+              if (shopIndex === 0 || shopIndex === 2)
+                await page.screenshot({
+                  path: info.outputPath(`merchant-quote-${shop.rate}.png`),
+                  fullPage: true,
+                });
+              const confirmed = page.waitForResponse(
+                (result) =>
+                  result.url().endsWith('/confirm') &&
+                  result.request().method() === 'POST',
+              );
+              const confirm = page.getByTestId('transaction-confirm');
+              if (!shopIndex) await confirm.dblclick();
+              else await confirm.click();
+              const confirmation = await confirmed;
+              expect(confirmation.status()).toBe(201);
+              sale = await confirmation.json();
+              const receipt = page.getByTestId('transaction-receipt');
+              await expect(receipt).toContainText('CONFIRMED');
+              await expect(receipt).toContainText(
+                `${trim(number(points, 10))} iPoint`,
+              );
+              if (shopIndex === 2)
+                await page.screenshot({
+                  path: info.outputPath('merchant-receipt.png'),
+                  fullPage: true,
+                });
+            } else {
+              const payload = {
+                amount,
+                memberQrToken: qr,
+                marketId: primaryMarketId,
+                transactionNote: alias,
+              };
+              const offered = await request.post(purchaseRoute + '/preview', {
+                headers: sent(shop.access),
+                data: payload,
+              });
+              expect(offered.status()).toBe(201);
+              quote = await offered.json();
+              const confirmUrl = `${purchaseRoute}/${quote.previewSessionId}/confirm`;
+              const headers = sent(shop.access);
+              if (round === 1 && shopIndex === 0) {
+                const other = await request.post(confirmUrl, {
+                  headers: sent(shops[1]!.access),
+                  data: {},
+                });
+                expect([403, 404]).toContain(other.status());
+              }
+              const confirm = () =>
+                request.post(confirmUrl, { headers, data: {} });
+              if (round === 1) {
+                const [first, replay] = await Promise.all([
+                  confirm(),
+                  confirm(),
+                ]);
+                expect(first.status()).toBe(201);
+                if (replay.status() === 201) {
+                  expect((await replay.json()).transactionNumber).toBe(
+                    (await first.json()).transactionNumber,
+                  );
+                } else {
+                  expect(replay.status()).toBe(409);
+                  const retried = await confirm();
+                  expect(retried.status()).toBe(201);
+                  expect((await retried.json()).transactionNumber).toBe(
+                    (await first.json()).transactionNumber,
+                  );
+                }
+                sale = await first.json();
+              } else {
+                const confirmed = await confirm();
+                expect(confirmed.status()).toBe(201);
+                sale = await confirmed.json();
+              }
+            }
+            equal(quote.amount, amount, alias);
+            equal(quote.serviceFeeRate, String(shop.rate), alias);
+            equal(quote.estimatedMcpDebit, number(fee, 2), alias);
+            equal(quote.expectedDailyRewardAmount, number(points, 10), alias);
+            shop.debit += fee;
+            shop.gross += cents;
+            member.pending += points;
+            const posted = (
+              await database.pool.query(
+                `SELECT t.purchase_amount::text AS amount, f.amount::text AS fee, d.amount::text AS debit,
+                    w.amount::text AS points, p.status::text AS plan, t.member_id=$2::uuid AS owner,
+                    (SELECT count(*)::int FROM transaction_mcp_debits WHERE transaction_id=t.id) AS debit_count,
+                    (SELECT count(*)::int FROM member_wallet_entries WHERE reference_type='TRANSACTION' AND reference_id=t.id::text) AS points_count
+             FROM transactions t JOIN transaction_service_fees f ON f.transaction_id=t.id
+             JOIN transaction_mcp_debits d ON d.transaction_id=t.id
+             JOIN member_wallet_entries w ON w.reference_type='TRANSACTION' AND w.reference_id=t.id::text
+             JOIN reward_plans p ON p.source_type='TRANSACTION' AND p.source_id=t.id
+             WHERE t.transaction_number=$1::bigint AND t.merchant_branch_id=$3`,
+                [sale.transactionNumber, member.memberId, shop.branchId],
+              )
+            ).rows[0];
+            expect(posted, alias).toBeTruthy();
+            equal(posted.amount, amount, alias);
+            equal(posted.fee, number(fee, 2), alias);
+            equal(posted.debit, number(fee, 2), alias);
+            equal(posted.points, number(points, 10), alias);
+            expect.soft(posted, alias).toMatchObject({
+              owner: true,
+              plan: 'SCHEDULED',
+              debit_count: 1,
+              points_count: 1,
+            });
+            evidence.rows.push({
+              alias,
+              store: shop.name,
+              member: `M${memberIndex + 1}`,
+              method: ui ? 'phone-ui' : 'real-api',
+              rate: String(shop.rate),
+              number: String(sale.transactionNumber),
+              expected: {
+                amount,
+                fee: number(fee, 2),
+                points: number(points, 10),
+              },
+              actual: posted,
+            });
+          }
+          await click('Back to history');
+          await expect(page.getByTestId('transaction-history-row')).toHaveCount(
+            5,
+          );
+          for (const row of evidence.rows.slice(-5)) {
+            await expect(
+              page.getByRole('button', {
+                name: `View receipt ${row.number}`,
+                exact: true,
+              }),
+            ).toBeVisible();
+          }
+          const balance = (
+            await database.pool.query(
+              `SELECT a.available_balance::text AS available, a.total_balance::text AS total, sum(l.available_delta)::text AS ledger
+           FROM mcp_accounts a JOIN mcp_ledger_entries l ON l.mcp_account_id=a.id
+           WHERE a.id=$1 GROUP BY a.id`,
+              [shop.mcpAccountId],
+            )
+          ).rows[0];
+          for (const actual of Object.values(balance))
+            equal(String(actual), number(500000n - shop.debit, 2), shop.name);
+        } finally {
+          await page.context().close();
+        }
+      }
+      for (const [index, member] of memberFixtures.entries()) {
+        const wallet = (
+          await database.pool.query(
+            'SELECT pending_balance::text AS pending, available_balance::text AS available FROM member_wallet_accounts WHERE member_id=$1 AND market_id=$2',
+            [member.memberId, primaryMarketId],
+          )
+        ).rows[0];
+        equal(
+          wallet.pending,
+          number(member.pending, 10),
+          `M${index + 1} pending`,
+        );
+        equal(wallet.available, '0', `M${index + 1} available`);
+      }
+      for (const index of [0, 12, 29]) {
+        const page = await browser.newPage({
+          viewport: { width: 390, height: 844 },
+        });
+        try {
+          await apiLoginMember(page, memberFixtures[index]!.email);
+          await page
+            .getByRole('navigation', { name: 'Bottom navigation' })
+            .getByRole('link', { name: 'Wallet', exact: true })
+            .click();
+          const card = page.getByTestId('wallet-balance-card');
+          await expect(
+            card
+              .locator('dt')
+              .filter({ hasText: /^Pending$/ })
+              .locator('+ dd'),
+          ).toHaveText(trim(number(memberFixtures[index]!.pending, 10)));
+          await expect(card).toContainText('0 iPoint');
+          if (index === 0)
+            await page.screenshot({
+              path: info.outputPath('member-wallet.png'),
+              fullPage: true,
+            });
+        } finally {
+          await page.context().close();
+        }
+      }
+      const actualCount = (
+        await database.pool.query(
+          'SELECT count(*)::int AS count FROM transactions WHERE merchant_branch_id=ANY($1::uuid[])',
+          [shops.map((shop) => shop.branchId)],
+        )
+      ).rows[0].count;
+      expect(actualCount).toBe(60);
+      evidence.expectedTotals = {
+        gross: number(
+          shops.reduce((sum, shop) => sum + shop.gross, 0n),
+          2,
+        ),
+        debits: number(
+          shops.reduce((sum, shop) => sum + shop.debit, 0n),
+          2,
+        ),
+        pending: number(
+          memberFixtures.reduce((sum, member) => sum + member.pending, 0n),
+          10,
+        ),
+        perRate: [5n, 10n, 15n].map((rate) => ({
+          rate: String(rate),
+          gross: number(
+            shops
+              .filter((shop) => shop.rate === rate)
+              .reduce((sum, shop) => sum + shop.gross, 0n),
+            2,
+          ),
+          debits: number(
+            shops
+              .filter((shop) => shop.rate === rate)
+              .reduce((sum, shop) => sum + shop.debit, 0n),
+            2,
+          ),
+        })),
+      };
+      await adminPage
+        .getByRole('navigation', { name: 'Admin navigation', exact: true })
+        .getByText('Reconciliation', { exact: true })
+        .click();
+      const workspace = adminPage.locator('.ops-space');
+      for (const [kind, evidenceCount] of [
+        ['MCP', 24],
+        ['IPOINT', 60],
+        ['TRANSACTION_LEDGER', 120],
+      ] as const) {
+        const create = workspace.locator('form').filter({
+          has: adminPage.getByRole('button', {
+            name: 'Create run',
+            exact: true,
+          }),
+        });
+        if (!(await create.isVisible()))
+          await workspace
+            .getByText('New reconciliation run', { exact: true })
+            .click();
+        await create.getByLabel('Reconciliation type').selectOption(kind);
+        await create.getByLabel('Start (local time)').fill('2025-01-01T00:00');
+        await create.getByLabel('End (local time)').fill('2031-01-01T00:00');
+        await create
+          .getByLabel('Reason', { exact: true })
+          .fill('Synthetic marketplace simulation');
+        await create
+          .getByRole('button', { name: 'Create run', exact: true })
+          .click();
+        await workspace.locator('tbody tr').first().getByRole('button').click();
+        await workspace
+          .getByRole('button', { name: 'Execute run', exact: true })
+          .click();
+        await expect(
+          workspace.getByRole('heading', {
+            name: `Evidence (${evidenceCount})`,
+            exact: true,
+          }),
+        ).toBeVisible();
+        const run = (
+          await database.pool.query(
+            'SELECT status::text,matched_count,mismatched_count,exception_count,expected_total::text,actual_total::text,difference_total::text FROM reconciliation_runs WHERE market_id=$1 AND kind=$2 ORDER BY created_at DESC LIMIT 1',
+            [primaryMarketId, kind],
+          )
+        ).rows[0];
+        evidence[kind] = run;
+        expect.soft(run.status).toBe('COMPLETED');
+        expect.soft(run, `${kind} reconciliation`).toMatchObject({
+          matched_count: evidenceCount,
+          mismatched_count: 0,
+          exception_count: 0,
+        });
+        if (kind === 'TRANSACTION_LEDGER') {
+          evidence.transactionLedgerMismatch = (
+            await database.pool.query(
+              `SELECT i.reference_type, count(*)::int AS count, sum(i.difference_amount)::text AS difference
+           FROM reconciliation_run_items i JOIN reconciliation_runs r ON r.id=i.run_id
+           WHERE r.market_id=$1 AND r.kind='TRANSACTION_LEDGER' AND i.status='MISMATCHED'
+           GROUP BY i.reference_type`,
+              [primaryMarketId],
+            )
+          ).rows;
+          await adminPage.screenshot({
+            path: info.outputPath('admin-transaction-reconciliation.png'),
+            fullPage: true,
+          });
+        }
+        await workspace
+          .getByRole('button', { name: 'Back to runs', exact: true })
+          .click();
+      }
+    } finally {
+      const file = info.outputPath('marketplace-evidence.json');
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(evidence, null, 2));
+      await Promise.allSettled([
+        memberPage.context().close(),
+        adminPage.context().close(),
+      ]);
+    }
+  },
+);
+
 multiCashTest(
   'MULTICASH synthetic members, phone sales and MCP reconciliation',
   async ({ browser, page, request }, info) => {
