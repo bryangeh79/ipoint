@@ -26,6 +26,7 @@ import { AuditService } from '../platform-access/audit.service.js';
 import type {
   TransactionConfirmDto,
   TransactionConfirmResponse,
+  TransactionMemberLookupDto,
   TransactionPreviewDto,
   TransactionPreviewResponse,
 } from './transaction.dto.js';
@@ -75,6 +76,7 @@ interface MemberRow {
   [key: string]: unknown;
   memberId: string;
   publicMemberId: string;
+  displayName: string | null;
   memberStatus: string;
   qrStatus: string;
   expiresAt: Date | string | null;
@@ -168,6 +170,25 @@ export class TransactionService {
     private readonly commissionIntegrator: TransactionCommissionIntegrator,
   ) {}
 
+  async lookupMember(
+    staffAccountId: string,
+    input: TransactionMemberLookupDto,
+    marketId: string,
+  ) {
+    const merchant = await this.resolveMerchantContext(
+      staffAccountId,
+      marketId,
+      undefined,
+      input.branchId,
+    );
+    this.assertMerchantActive(merchant);
+    const member = await this.resolveMember(input.memberQrToken, new Date());
+    return {
+      displayName: member.displayName,
+      protectedMemberReference: maskMemberReference(member.publicMemberId),
+    };
+  }
+
   async createPreview(
     staffAccountId: string,
     input: TransactionPreviewDto,
@@ -182,6 +203,7 @@ export class TransactionService {
       staffAccountId,
       marketContext,
       input.packageId,
+      input.branchId,
     );
     this.assertMerchantActive(merchant);
     this.assertMarketNotTampered(input.marketId, merchant.marketId);
@@ -1143,6 +1165,7 @@ export class TransactionService {
     staffAccountId: string,
     marketContext?: string,
     packageId?: string,
+    branchId?: string,
   ): Promise<MerchantContext> {
     const result = await this.database.db.execute<MerchantContext>(sql`
       SELECT
@@ -1181,6 +1204,15 @@ export class TransactionService {
         transactionErrorCodes.marketMismatch,
         'The requested market does not match an authorized merchant branch.',
       );
+    }
+    if (branchId) {
+      scoped = scoped.filter((row) => row.branchId === branchId);
+      if (!scoped.length) {
+        transactionForbidden(
+          transactionErrorCodes.merchantAccessDenied,
+          'The authenticated account is not authorized for the requested branch.',
+        );
+      }
     }
     if (packageId && scoped.length > 1) {
       const packageRows = await this.database.db.execute<{
@@ -1310,11 +1342,13 @@ export class TransactionService {
       SELECT
         member.id AS "memberId",
         member.public_member_id AS "publicMemberId",
+        profile.display_name AS "displayName",
         member.status::text AS "memberStatus",
         qr.status::text AS "qrStatus",
         qr.expires_at AS "expiresAt"
       FROM member_qr_identities qr
       JOIN members member ON member.id = qr.member_id
+      LEFT JOIN member_profiles profile ON profile.member_id = member.id
       WHERE ${identityMatch}
       LIMIT 1
     `);

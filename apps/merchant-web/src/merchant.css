@@ -648,7 +648,24 @@
   margin-block-start: var(--ip-space-2);
 }
 
-.merchant-amount-hint {
+.merchant-identified-member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ip-space-2);
+  padding: var(--ip-space-2);
+  border: 1px solid var(--ip-color-border);
+  border-radius: var(--ip-radius-sm);
+  background: var(--ip-color-primary-soft);
+}
+
+.merchant-identified-member > div {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.merchant-identified-member p {
   margin: 0;
   font-size: var(--ip-font-size-body-sm);
 }

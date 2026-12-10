@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   detail: vi.fn(),
   preview: vi.fn(),
+  lookupMember: vi.fn(),
   confirm: vi.fn(),
   api: {
     tokens: undefined as unknown,
@@ -30,6 +31,7 @@ vi.mock('./api/client', () => ({
     list: mocks.list,
     detail: mocks.detail,
     preview: mocks.preview,
+    lookupMember: mocks.lookupMember,
     confirm: mocks.confirm,
   },
 }));
@@ -189,6 +191,10 @@ describe('TransactionsPage', () => {
     previewMock.mockResolvedValue(MOCK_PREVIEW);
     confirmMock.mockResolvedValue(MOCK_CONFIRM);
     detailMock.mockResolvedValue(MOCK_CONFIRM.receiptData);
+    mocks.lookupMember.mockResolvedValue({
+      displayName: 'Test Member',
+      protectedMemberReference: 'M-****-1234',
+    });
   });
 
   afterEach(() => {
@@ -218,7 +224,7 @@ describe('TransactionsPage', () => {
     expect(screen.getByText('No transactions yet')).toBeInTheDocument();
   });
 
-  it('enters an exact amount, selects an eligible profile and previews after the QR step on phones', async () => {
+  it('keeps the amount-first flow with exact amounts and explicit member identification on phones', async () => {
     mocks.api.request.mockResolvedValueOnce({
       items: [
         {
@@ -238,7 +244,9 @@ describe('TransactionsPage', () => {
       ],
     });
     render(<TransactionsPage context={CONTEXT} mobile startCheckout />);
-    expect(screen.queryByLabelText('Member QR token')).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', { name: 'Enter amount first' }),
+    );
     for (const key of ['1', '2', '0', '.', '5', '0']) {
       await user.click(screen.getByRole('button', { name: key }));
     }
@@ -250,6 +258,8 @@ describe('TransactionsPage', () => {
     await user.click(scan);
     expect(await screen.findByText(/Camera unavailable/)).toBeInTheDocument();
     await user.type(screen.getByLabelText('Member QR token'), 'test-qr');
+    await user.click(screen.getByRole('button', { name: 'Identify member' }));
+    expect(await screen.findByText('Test Member')).toBeInTheDocument();
     await user.click(
       screen.getByRole('button', { name: 'Preview transaction' }),
     );
@@ -257,7 +267,47 @@ describe('TransactionsPage', () => {
       await screen.findByRole('heading', { name: 'Review transaction' }),
     ).toBeInTheDocument();
     expect(previewMock).toHaveBeenCalledWith(
-      { amount: '120.50', memberQrToken: 'test-qr', packageId: 'standard' },
+      {
+        amount: '120.50',
+        memberQrToken: 'test-qr',
+        packageId: 'standard',
+        branchId: CONTEXT.branchId,
+      },
+      CONTEXT.marketId,
+      expect.any(String),
+    );
+    expect(confirmMock).not.toHaveBeenCalled();
+  });
+
+  it('identifies a member before showing the keypad and clears that identity on rescan', async () => {
+    mocks.api.request.mockResolvedValueOnce({ items: [] });
+    render(<TransactionsPage context={CONTEXT} mobile startCheckout />);
+    expect(screen.queryByLabelText('Enter Amount')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Member QR token'), 'first-qr');
+    await user.click(screen.getByRole('button', { name: 'Identify member' }));
+    expect(await screen.findByText('Test Member')).toBeInTheDocument();
+    expect(mocks.lookupMember).toHaveBeenCalledWith(
+      { branchId: CONTEXT.branchId, memberQrToken: 'first-qr' },
+      CONTEXT.marketId,
+    );
+    expect(previewMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '8' }));
+    await user.click(screen.getByRole('button', { name: 'Rescan' }));
+    expect(screen.queryByText('Test Member')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Member QR token')).toHaveValue('');
+    mocks.lookupMember.mockResolvedValueOnce({
+      displayName: 'Another Member',
+      protectedMemberReference: 'M-****-5678',
+    });
+    await user.type(screen.getByLabelText('Member QR token'), 'second-qr');
+    await user.click(screen.getByRole('button', { name: 'Identify member' }));
+    expect(await screen.findByText('Another Member')).toBeInTheDocument();
+    expect(screen.getByLabelText('Enter Amount')).toHaveValue('8');
+    await user.click(
+      screen.getByRole('button', { name: 'Preview transaction' }),
+    );
+    expect(previewMock).toHaveBeenCalledWith(
+      { amount: '8', memberQrToken: 'second-qr', branchId: CONTEXT.branchId },
       CONTEXT.marketId,
       expect.any(String),
     );

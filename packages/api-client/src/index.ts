@@ -4920,9 +4920,15 @@ export interface MerchantTransactionListPageDto {
 export interface MerchantTransactionPreviewRequest {
   amount: string;
   memberQrToken: string;
+  branchId?: string;
   packageId?: string;
   marketId?: string;
   transactionNote?: string;
+}
+
+export interface MerchantTransactionMemberLookupDto {
+  displayName: string | null;
+  protectedMemberReference: string;
 }
 
 /** POST /merchant/transactions/preview response — server quote. */
@@ -5006,6 +5012,20 @@ export class MerchantTransactionApiClient {
     return (
       await this.client.get<MerchantTransactionListItemDto>(
         `/merchant/transactions/${encodeURIComponent(transactionNumber)}`,
+      )
+    ).data;
+  }
+
+  /** Resolve the scanned member for an authorized branch without creating a quote. */
+  async lookupMember(
+    input: { branchId: string; memberQrToken: string },
+    marketId: string,
+  ): Promise<MerchantTransactionMemberLookupDto> {
+    return (
+      await this.client.post<MerchantTransactionMemberLookupDto>(
+        '/merchant/transactions/member-lookup',
+        input,
+        { marketId },
       )
     ).data;
   }

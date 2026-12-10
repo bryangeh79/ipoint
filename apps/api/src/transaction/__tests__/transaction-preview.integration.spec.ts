@@ -77,7 +77,10 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
 
   beforeAll(async () => {
     vi.stubEnv('DATABASE_URL', databaseUrl ?? '');
-    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:56379');
+    vi.stubEnv(
+      'REDIS_URL',
+      process.env['REDIS_URL'] ?? 'redis://127.0.0.1:56379',
+    );
     vi.stubEnv(
       'AUTH_OTP_PEPPER',
       'transaction-preview-test-pepper-32-characters',
@@ -111,6 +114,47 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
   afterAll(async () => {
     await app?.close();
     vi.unstubAllEnvs();
+  });
+
+  it('looks up a member with only checkout identity fields and leaves transaction state unchanged', async () => {
+    const body = { branchId: fixture.branchId, memberQrToken: fixture.qrToken };
+    const endpoint = '/api/v1/merchant/transactions/member-lookup';
+    const lookup = (token: string, marketId = fixture.marketId) =>
+      supertest(server)
+        .post(endpoint)
+        .set('authorization', `Bearer ${token}`)
+        .set('x-market-id', marketId)
+        .send(body);
+    const result = await lookup(fixture.merchantToken).expect(200);
+    expect(result.body).toEqual({
+      displayName: 'Preview Member',
+      protectedMemberReference: expect.stringMatching(/\*{2}/u) as unknown,
+    });
+    expect(result.headers['cache-control']).toBe('no-store');
+    await supertest(server).post(endpoint).send(body).expect(401);
+    await lookup(fixture.outsiderToken).expect(403);
+    await lookup(fixture.merchantToken, fixture.otherMarketId).expect(403);
+    await supertest(server)
+      .post(endpoint)
+      .set('authorization', `Bearer ${fixture.merchantToken}`)
+      .set('x-market-id', fixture.marketId)
+      .send({ ...body, branchId: randomUUID() })
+      .expect(403);
+    await database.db
+      .update(memberQrIdentities)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(memberQrIdentities.memberId, fixture.memberId));
+    await lookup(fixture.merchantToken).expect(400);
+    const state = await database.pool.query<{
+      previews: string;
+      transactions: string;
+    }>(
+      `SELECT
+        (SELECT count(*) FROM transaction_preview_sessions WHERE merchant_branch_id = $1) AS previews,
+        (SELECT count(*) FROM transactions WHERE merchant_branch_id = $1) AS transactions`,
+      [fixture.branchId],
+    );
+    expect(state.rows[0]).toEqual({ previews: '0', transactions: '0' });
   });
 
   it('creates a valid Preview for a single-package merchant', async () => {

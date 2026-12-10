@@ -819,19 +819,25 @@ for (const phone of [false, true]) {
     await transactionTab.click();
     await page.getByRole('button', { name: 'New transaction' }).first().click();
     if (phone) {
+      await expect(
+        page.getByText('Member identified', { exact: true }),
+      ).toBeVisible();
       for (const digit of ['1', '0', '0', '.', '0', '0']) {
         await page.getByRole('button', { name: digit, exact: true }).click();
       }
-      await page
-        .getByRole('button', { name: 'Scan Member QR', exact: true })
-        .click();
     } else {
       await page.getByLabel('Amount', { exact: true }).fill('100.00');
       await page
         .getByRole('button', { name: 'Open camera', exact: true })
         .click();
+      await expect
+        .poll(
+          async () =>
+            (await page.getByLabel('Member QR token').inputValue()) ===
+            scan.data,
+        )
+        .toBe(true);
     }
-    await expect(page.getByLabel('Member QR token')).toHaveValue(scan.data);
     await expect(page.getByLabel('Member QR camera')).toHaveCount(0);
     await page.getByRole('button', { name: 'Preview transaction' }).click();
     await page.getByRole('button', { name: 'Confirm transaction' }).click();
@@ -1685,12 +1691,15 @@ multiCashTest(
       return code.data;
     }
     async function openAmount(amount: string, token: string, note: string) {
+      await page.getByLabel('Member QR token').fill(token);
+      await click('Identify member');
+      await expect(
+        page.getByText('Member identified', { exact: true }),
+      ).toBeVisible();
       for (const key of amount) await click(key);
       await expect(
         page.getByLabel('Enter Amount', { exact: true }),
       ).toHaveValue(amount);
-      await click('Scan Member QR');
-      await page.getByLabel('Member QR token').fill(token);
       if (note) {
         await page.getByText('Add note', { exact: true }).click();
         await page.getByLabel('Note (optional)').fill(note);
@@ -1739,10 +1748,10 @@ multiCashTest(
         await click('New transaction');
         await openAmount(amount, token, idx === 0 ? '' : order.code);
         if (idx === 0) {
-          await click('Back to amount');
-          await expect(page.getByLabel('Enter Amount')).toHaveValue(amount);
-          await click('Scan Member QR');
+          await click('Rescan');
           await page.getByLabel('Member QR token').fill(token);
+          await click('Identify member');
+          await expect(page.getByLabel('Enter Amount')).toHaveValue(amount);
           await click('Preview transaction');
           await expect(
             page.getByTestId('transaction-preview-quote'),

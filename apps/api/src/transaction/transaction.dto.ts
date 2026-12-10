@@ -7,10 +7,21 @@ const decimalString = z
   .max(50)
   .regex(/^[+-]?\d+(?:\.\d+)?$/u, 'amount must be a decimal string');
 
+const memberQrToken = z.string().trim().min(1).max(2048);
+
+export const transactionMemberLookupSchema = z
+  .object({ branchId: z.string().uuid(), memberQrToken })
+  .strict();
+
+export type TransactionMemberLookupDto = z.infer<
+  typeof transactionMemberLookupSchema
+>;
+
 export const transactionPreviewSchema = z
   .object({
     amount: decimalString,
-    memberQrToken: z.string().trim().min(1).max(2048),
+    memberQrToken,
+    branchId: z.string().uuid().optional(),
     packageId: z.string().uuid().optional(),
     marketId: z.string().uuid().optional(),
     transactionNote: z.string().max(200).optional(),

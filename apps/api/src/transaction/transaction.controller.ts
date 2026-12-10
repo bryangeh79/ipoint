@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Headers,
+  HttpCode,
   Inject,
   Ip,
   Param,
@@ -25,6 +26,8 @@ import { TransactionCorrectionService } from './transaction-correction.service.j
 import {
   transactionConfirmSchema,
   type TransactionConfirmDto,
+  transactionMemberLookupSchema,
+  type TransactionMemberLookupDto,
   transactionPreviewReferenceSchema,
   transactionPreviewSchema,
   type TransactionPreviewDto,
@@ -148,6 +151,31 @@ export class TransactionController {
       transactionNumber,
       'REFUND',
     );
+  }
+
+  @Post('member-lookup')
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  lookupMember(
+    @CurrentActor() actor: RequestActor | undefined,
+    @Body(new ZodValidationPipe(transactionMemberLookupSchema))
+    input: TransactionMemberLookupDto,
+    @Headers('x-market-id') marketContext: string | undefined,
+  ) {
+    if (!actor || actor.type !== 'ACCOUNT') {
+      transactionForbidden(
+        transactionErrorCodes.merchantAccessDenied,
+        'An authenticated merchant staff account is required.',
+      );
+    }
+    const marketId = marketContext?.trim();
+    if (!marketId) {
+      transactionForbidden(
+        transactionErrorCodes.marketMismatch,
+        'Merchant market context is required to identify a member.',
+      );
+    }
+    return this.transactions.lookupMember(actor.accountId, input, marketId);
   }
 
   @Post('preview')

@@ -67,6 +67,9 @@ export function TransactionsPage({
   mobile?: boolean;
   startCheckout?: boolean;
 }) {
+  const scanFirst =
+    mobile ||
+    Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
   const [view, setView] = useState<TransactionsView>(
     startCheckout ? { name: 'form' } : { name: 'history' },
   );
@@ -153,6 +156,7 @@ export function TransactionsPage({
         {
           amount: text(data, 'amount'),
           memberQrToken: text(data, 'memberQrToken'),
+          ...(scanFirst ? { branchId: context.branchId } : {}),
           ...(packageId ? { packageId } : {}),
           ...(note ? { transactionNote: note } : {}),
         },
@@ -224,12 +228,16 @@ export function TransactionsPage({
         />
       ) : null}
       {view.name === 'form' ? (
-        mobile ? (
+        scanFirst ? (
           <MobileCheckout
             context={context}
             error={error ? <ErrorAlert error={error} /> : null}
             onSubmit={submitPreview}
             onBack={() => setView({ name: 'history' })}
+            onRescan={() => {
+              setAttemptKey(undefined);
+              setError(undefined);
+            }}
           />
         ) : (
           <FormView

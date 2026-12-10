@@ -1,7 +1,11 @@
 import { Alert, Button, FormField, Input, Textarea } from '@ipoint/ui';
+import {
+  describeApiError,
+  type MerchantTransactionMemberLookupDto,
+} from '@ipoint/api-client';
 import { ArrowLeft, Delete, ScanLine } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api } from './api/client';
+import { api, merchantTransactionApi } from './api/client';
 import { trimAmount } from './amount';
 import { QrCamera } from './qr-camera';
 
@@ -23,16 +27,23 @@ export function MobileCheckout({
   error,
   onSubmit,
   onBack,
+  onRescan,
 }: {
   context: { branchId: string; marketId: string };
   error: ReactNode;
   onSubmit: (data: FormData) => Promise<void>;
   onBack: () => void;
+  onRescan: () => void;
 }) {
   const [amount, setAmount] = useState('');
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState(true);
+  const [amountFirst, setAmountFirst] = useState(false);
   const [token, setToken] = useState('');
-  const [camera, setCamera] = useState(false);
+  const [camera, setCamera] = useState(true);
+  const [member, setMember] = useState<MerchantTransactionMemberLookupDto>();
+  const [lookupError, setLookupError] = useState<unknown>();
+  const lookingUp = useRef(false);
+  const [lookupPending, setLookupPending] = useState(false);
   const [profiles, setProfiles] = useState<ServiceProfile[]>();
   const [profileFailed, setProfileFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -77,12 +88,52 @@ export function MobileCheckout({
   };
 
   const back = () => {
-    if (scanning) {
-      setCamera(false);
-      setToken('');
-      setScanning(false);
+    if (scanning && amountFirst) {
+      useAmountFirst();
+    } else if (!scanning && member) {
+      scanAgain();
     } else {
       onBack();
+    }
+  };
+
+  const useAmountFirst = () => {
+    setAmountFirst(true);
+    setCamera(false);
+    setToken('');
+    setLookupError(undefined);
+    setScanning(false);
+  };
+
+  const scanAgain = () => {
+    onRescan();
+    setMember(undefined);
+    setToken('');
+    setLookupError(undefined);
+    setCamera(true);
+    setScanning(true);
+  };
+
+  const identify = async (rawToken: string) => {
+    const scannedToken = rawToken.trim();
+    if (!scannedToken || lookingUp.current) return;
+    lookingUp.current = true;
+    setLookupPending(true);
+    setLookupError(undefined);
+    setCamera(false);
+    setToken(scannedToken);
+    try {
+      const identified = await merchantTransactionApi.lookupMember(
+        { branchId: context.branchId, memberQrToken: scannedToken },
+        context.marketId,
+      );
+      setMember(identified);
+      setScanning(false);
+    } catch (caught) {
+      setLookupError(caught);
+    } finally {
+      lookingUp.current = false;
+      setLookupPending(false);
     }
   };
 
@@ -94,9 +145,15 @@ export function MobileCheckout({
         <button
           className="merchant-back"
           type="button"
-          aria-label={scanning ? 'Back to amount' : 'Back to history'}
+          aria-label={
+            scanning && amountFirst
+              ? 'Back to amount'
+              : !scanning && member
+                ? 'Back to scanning'
+                : 'Back to history'
+          }
           onClick={back}
-          disabled={pending}
+          disabled={pending || lookupPending}
         >
           <ArrowLeft size={22} />
         </button>
@@ -109,46 +166,31 @@ export function MobileCheckout({
               {camera ? (
                 <QrCamera
                   onRead={(value) => {
-                    setToken(value);
-                    setCamera(false);
+                    void identify(value);
                   }}
                 />
               ) : (
                 <ScanLine size={56} strokeWidth={1.25} aria-hidden="true" />
               )}
             </div>
-            <p>
-              {token
-                ? 'Member code received'
-                : 'Align QR code within the frame'}
-            </p>
+            <p>Align the member’s QR code within the frame</p>
             <Button
               type="button"
               variant="secondary"
               onClick={() => setCamera(!camera)}
-              disabled={pending}
+              disabled={lookupPending}
             >
               {camera ? 'Stop camera' : 'Open camera'}
             </Button>
           </div>
-          {error}
+          {lookupError ? (
+            <Alert tone="error">{describeApiError(lookupError).detail}</Alert>
+          ) : null}
           <form
             className="merchant-qr-form"
-            onSubmit={async (event) => {
+            onSubmit={(event) => {
               event.preventDefault();
-              if (submitting.current || !token.trim()) return;
-              const data = new FormData(event.currentTarget);
-              data.set('amount', amount);
-              if (selected) data.set('packageId', selected);
-              setCamera(false);
-              submitting.current = true;
-              setPending(true);
-              try {
-                await onSubmit(data);
-              } finally {
-                submitting.current = false;
-                setPending(false);
-              }
+              void identify(token);
             }}
           >
             <FormField label="Member QR token" htmlFor="merchant-qr-token">
@@ -161,37 +203,68 @@ export function MobileCheckout({
                 autoComplete="off"
                 maxLength={2048}
                 required
+                disabled={lookupPending}
               />
             </FormField>
-            <details className="merchant-checkout-note">
-              <summary>Add note</summary>
-              <FormField
-                label="Note (optional)"
-                htmlFor="merchant-checkout-note"
-              >
-                <Textarea
-                  id="merchant-checkout-note"
-                  name="note"
-                  rows={2}
-                  maxLength={200}
-                />
-              </FormField>
-            </details>
-            <Button type="submit" disabled={pending}>
-              {pending ? 'Working…' : 'Preview transaction'}
+            <Button type="submit" disabled={!token.trim() || lookupPending}>
+              {lookupPending ? 'Checking member…' : 'Identify member'}
             </Button>
+            {!amountFirst ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={useAmountFirst}
+                disabled={lookupPending}
+              >
+                Enter amount first
+              </Button>
+            ) : null}
           </form>
         </>
       ) : (
         <form
           className="merchant-amount-form"
-          onSubmit={(event) => {
+          onSubmit={async (event) => {
             event.preventDefault();
-            if (!canNext) return;
-            setCamera(true);
-            setScanning(true);
+            if (!canNext || submitting.current) return;
+            if (!member) {
+              scanAgain();
+              return;
+            }
+            const data = new FormData(event.currentTarget);
+            data.set('amount', amount);
+            data.set('memberQrToken', token);
+            if (selected) data.set('packageId', selected);
+            submitting.current = true;
+            setPending(true);
+            try {
+              await onSubmit(data);
+            } finally {
+              submitting.current = false;
+              setPending(false);
+            }
           }}
         >
+          {member ? (
+            <div className="merchant-identified-member">
+              <div>
+                <p>Member identified</p>
+                {member.displayName ? (
+                  <strong>{member.displayName}</strong>
+                ) : null}
+                <span>{member.protectedMemberReference}</span>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={scanAgain}
+                disabled={pending}
+              >
+                Rescan
+              </Button>
+            </div>
+          ) : null}
+          {error}
           {profiles === undefined && !profileFailed ? (
             <p role="status">Loading service fee profiles…</p>
           ) : null}
@@ -244,9 +317,6 @@ export function MobileCheckout({
               onChange={(event) => updateAmount(event.target.value)}
             />
           </FormField>
-          <p className="merchant-muted merchant-amount-hint">
-            Enter the amount, then scan the member’s QR code with your camera.
-          </p>
           <div className="merchant-number-pad" aria-label="Amount keypad">
             {keys.map((key) => (
               <button
@@ -271,9 +341,29 @@ export function MobileCheckout({
               </button>
             ))}
           </div>
-          <Button type="submit" disabled={!canNext}>
-            Scan Member QR
+          <Button type="submit" disabled={!canNext || pending}>
+            {pending
+              ? 'Working…'
+              : member
+                ? 'Preview transaction'
+                : 'Scan Member QR'}
           </Button>
+          {member ? (
+            <details className="merchant-checkout-note">
+              <summary>Add note</summary>
+              <FormField
+                label="Note (optional)"
+                htmlFor="merchant-checkout-note"
+              >
+                <Textarea
+                  id="merchant-checkout-note"
+                  name="note"
+                  rows={2}
+                  maxLength={200}
+                />
+              </FormField>
+            </details>
+          ) : null}
         </form>
       )}
     </section>

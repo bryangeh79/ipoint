@@ -30,3 +30,11 @@ The mobile merchant sign-in screen uses Bryan's approved horizontal iPoint logo 
 The narrow checkout opens the camera when the cashier selects Scan Member QR after entering the amount. The wide checkout offers Open camera beside the existing QR input. Both use the same decoder and retain token entry through paste or a checkout scanner. A successful scan fills the token field and stops the camera. The existing preview and explicit confirmation steps still control transaction creation.
 
 Both BW-MC1 browser cases passed against a dedicated database. They streamed the real test member QR into a simulated camera, verified token capture, and completed the isolated preview, confirmation, receipt and history flow. All 26 merchant web tests passed, including checkout without a camera. Typecheck and the production build passed. The preview was updated locally. Physical camera and iPhone permission prompts remain for device verification.
+
+## Scan-first merchant checkout, 2026-12-10
+
+Narrow browser checkout and standalone merchant PWA now open the scan step first. An authorized checkout lookup returns the member's display name and masked reference for the selected active branch and market. The amount keypad appears below the verified identity, with a rescan action that clears the previous identity and preview attempt. Cashiers may still start with the amount, and wide browser checkout retains its existing amount and QR fields.
+
+The lookup is read-only and returns no transaction data. Preview verifies the QR again and preserves the selected branch, and the existing confirmation remains responsible for recording the sale. No member or admin UI changes are required.
+
+The 390 px and desktop browser checkout cases, correction case, and isolated four-sale multi-member reconciliation passed. A paired local member and merchant preview verified that a fresh member QR displays the identity and keypad before any preview or sale. The 42-case transaction API suite covered lookup denial, expiration and zero writes. Merchant web passed 27 tests, the API client passed 101, and typechecks, builds and runtime OpenAPI validation passed. The browser camera was simulated. Physical-device verification remains open.
