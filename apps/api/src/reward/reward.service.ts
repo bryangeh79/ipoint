@@ -132,12 +132,17 @@ export class RewardService {
       .where(
         and(
           isNull(rewardRuleVersions.archivedAt),
+          isNull(rewardRuleVersions.packageReference),
+          isNull(rewardRuleVersions.merchantBranchId),
           lte(rewardRuleVersions.effectiveFrom, effectiveDate),
           sql`(${rewardRuleVersions.effectiveTo} is null or ${rewardRuleVersions.effectiveTo} > ${effectiveDate})`,
           sql`(${rewardRuleVersions.marketId} is null or ${rewardRuleVersions.marketId} = ${marketId})`,
         ),
       )
-      .orderBy(desc(rewardRuleVersions.effectiveFrom))
+      .orderBy(
+        sql`${rewardRuleVersions.marketId} IS NOT NULL DESC`,
+        desc(rewardRuleVersions.effectiveFrom),
+      )
       .limit(1);
 
     const ruleVersionRow = rows[0];

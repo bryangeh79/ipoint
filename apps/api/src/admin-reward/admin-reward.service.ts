@@ -5,6 +5,7 @@ import {
   marketAccess,
   markets,
   merchantApiIdempotencyKeys,
+  merchantBranches,
   rewardRuleVersions,
   type Database,
 } from '@ipoint/database';
@@ -12,6 +13,7 @@ import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from '../platform-access/audit.service.js';
 import { RbacService } from '../platform-access/rbac.service.js';
+import { REWARD_PACKAGE_REFERENCE_MAX_RATE } from '../reward/purchase-reward-rules.js';
 import type { RuleListQueryDto, JobListQueryDto } from './admin-reward.dto.js';
 import {
   adminRewardActivationNotFutureError,
@@ -28,6 +30,7 @@ import {
   adminRewardRatePrecisionError,
   adminRewardReasonRequiredError,
   adminRewardRuleVersionNotFoundError,
+  adminRewardScopeInvalidError,
 } from './admin-reward.errors.js';
 import type {
   AdminRewardActor,
@@ -138,6 +141,12 @@ export class AdminRewardService {
           row.marketId
             ? eq(rewardRuleVersions.marketId, row.marketId)
             : isNull(rewardRuleVersions.marketId),
+          row.packageReference
+            ? eq(rewardRuleVersions.packageReference, row.packageReference)
+            : isNull(rewardRuleVersions.packageReference),
+          row.merchantBranchId
+            ? eq(rewardRuleVersions.merchantBranchId, row.merchantBranchId)
+            : isNull(rewardRuleVersions.merchantBranchId),
         ),
       )
       .orderBy(desc(rewardRuleVersions.createdAt))
@@ -234,9 +243,30 @@ export class AdminRewardService {
     const market = await this.marketRow(marketId);
     if (!market) throw adminRewardMarketNotFoundError();
 
+    const { packageReference, merchantBranchId } = input;
+    if (packageReference && merchantBranchId)
+      throw adminRewardScopeInvalidError();
+    if (merchantBranchId) {
+      const [branch] = await this.database.db
+        .select({ id: merchantBranches.id })
+        .from(merchantBranches)
+        .where(
+          and(
+            eq(merchantBranches.id, merchantBranchId),
+            eq(merchantBranches.marketId, marketId),
+          ),
+        )
+        .limit(1);
+      if (!branch) throw adminRewardScopeInvalidError();
+    }
+
     // ── 5+6. Exact 0%–0.05%/day, ≤6 decimals (BigInt only) ───────────
     const rateScaled = scaledDecimal(input.rewardRate); // throws on precision
-    if (rateScaled > scaledDecimal(REWARD_RATE_GOVERNANCE_MAX)) {
+    const maximum = packageReference
+      ? REWARD_PACKAGE_REFERENCE_MAX_RATE[packageReference]
+      : REWARD_RATE_GOVERNANCE_MAX;
+    if (!maximum) throw adminRewardScopeInvalidError();
+    if (rateScaled > scaledDecimal(maximum)) {
       throw adminRewardRateExceedsGovernanceLimitError();
     }
 
@@ -261,6 +291,8 @@ export class AdminRewardService {
       minimumReward: input.minimumReward,
       marketId,
       reason,
+      ...(packageReference ? { packageReference } : {}),
+      ...(merchantBranchId ? { merchantBranchId } : {}),
     });
 
     const scope = `${REWARD_OWNER_IDEMPOTENCY_SCOPE}:${marketId}:${adminActor.adminUserId}`;
@@ -319,6 +351,12 @@ export class AdminRewardService {
           and(
             eq(rewardRuleVersions.marketId, marketId),
             isNull(rewardRuleVersions.archivedAt),
+            packageReference
+              ? eq(rewardRuleVersions.packageReference, packageReference)
+              : isNull(rewardRuleVersions.packageReference),
+            merchantBranchId
+              ? eq(rewardRuleVersions.merchantBranchId, merchantBranchId)
+              : isNull(rewardRuleVersions.merchantBranchId),
           ),
         )
         .orderBy(desc(rewardRuleVersions.effectiveFrom))
@@ -344,6 +382,8 @@ export class AdminRewardService {
           minimumReward: input.minimumReward,
           marketId,
           createdBy: adminActor.adminUserId,
+          ...(packageReference ? { packageReference } : {}),
+          ...(merchantBranchId ? { merchantBranchId } : {}),
           reason,
           archivedAt: null,
         })
@@ -364,6 +404,8 @@ export class AdminRewardService {
           rewardRate: version.rewardRate,
           capType: version.capType,
           capValue: version.capValue,
+          packageReference,
+          merchantBranchId,
           effectiveFrom: version.effectiveFrom.toISOString(),
           payloadHash,
         }),
@@ -412,7 +454,7 @@ export class AdminRewardService {
 
     if (!row) throw adminRewardRuleVersionNotFoundError();
 
-    // Load all versions with the same name scope (same name + same marketId scope)
+    // Names are descriptive. Keep history in the same market and rule scope.
     const versions = await this.database.db
       .select()
       .from(rewardRuleVersions)
@@ -422,6 +464,12 @@ export class AdminRewardService {
           row.marketId
             ? eq(rewardRuleVersions.marketId, row.marketId)
             : isNull(rewardRuleVersions.marketId),
+          row.packageReference
+            ? eq(rewardRuleVersions.packageReference, row.packageReference)
+            : isNull(rewardRuleVersions.packageReference),
+          row.merchantBranchId
+            ? eq(rewardRuleVersions.merchantBranchId, row.merchantBranchId)
+            : isNull(rewardRuleVersions.merchantBranchId),
         ),
       )
       .orderBy(desc(rewardRuleVersions.createdAt))
@@ -582,6 +630,12 @@ export class AdminRewardService {
       capValue: row.capValue,
       minimumReward: row.minimumReward,
       marketId: row.marketId,
+      ...(row.packageReference
+        ? { packageReference: row.packageReference }
+        : {}),
+      ...(row.merchantBranchId
+        ? { merchantBranchId: row.merchantBranchId }
+        : {}),
       createdBy: row.createdBy,
       isArchived: row.archivedAt !== null,
       createdAt: row.createdAt.toISOString(),

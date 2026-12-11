@@ -115,7 +115,7 @@ export class AdminRewardController {
   @ApiOperation({
     summary: 'Create a new reward rule version (secured owner command)',
     description:
-      'Secured Phase 3 reward-rule owner command. The Idempotency-Key header is mandatory (same key + same payload replays the original result; same key + different payload returns 409). A reason between 1 and 500 characters is required and stored durably on the version row. The reward rate must be an exact %/day decimal between 0% and 0.05% with at most six decimals. Activation must be at a strictly future market-local 00:00 in the selected market timezone; the response returns the resolved UTC instant AND the market-local wall time. Effective windows are strictly increasing per market (append-only, no overlap).',
+      'The Idempotency-Key header and a recorded reason are required. Activation must be at a strictly future market-local 00:00. An optional packageReference or merchantBranchId scopes the rule within the selected market. Effective windows are append-only and strictly increasing within each scope.',
   })
   @ApiResponse({
     status: 201,
@@ -258,6 +258,7 @@ export class AdminRewardController {
         case 'ADMIN_REWARD_RULE_VERSION_NOT_FOUND':
         case 'ADMIN_REWARD_JOB_NOT_FOUND':
         case 'ADMIN_REWARD_MARKET_NOT_FOUND':
+        case 'ADMIN_REWARD_SCOPE_INVALID':
           throw new NotFoundException(body);
         case 'ADMIN_REWARD_MARKET_ACCESS_DENIED':
         case 'ADMIN_REWARD_PERMISSION_DENIED':

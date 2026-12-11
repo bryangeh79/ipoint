@@ -1,3 +1,5 @@
+import type { RewardPackageReference } from '../reward/purchase-reward-rules.js';
+
 export type AdminRewardRuleVersionStatus = 'ACTIVE' | 'ARCHIVED';
 
 export type AdminRewardErrorCode =
@@ -12,6 +14,7 @@ export type AdminRewardErrorCode =
   // ─── D-052/D-050 secured owner command ─────────────────────────────
   | 'ADMIN_REWARD_PERMISSION_DENIED'
   | 'ADMIN_REWARD_MARKET_NOT_FOUND'
+  | 'ADMIN_REWARD_SCOPE_INVALID'
   | 'ADMIN_REWARD_MARKET_SELECTION_REQUIRED'
   | 'ADMIN_REWARD_MARKET_CONTEXT_MISMATCH'
   | 'ADMIN_REWARD_IDEMPOTENCY_KEY_REQUIRED'
@@ -66,6 +69,8 @@ export interface CreateRuleVersionCommand {
   capValue: string;
   minimumReward: string;
   marketId: string;
+  packageReference?: RewardPackageReference;
+  merchantBranchId?: string;
   reason?: string;
   idempotencyKey?: string;
 }
@@ -82,6 +87,8 @@ export interface AdminRewardRuleVersionListItem {
   capValue: string;
   minimumReward: string;
   marketId: string | null;
+  packageReference?: string | null;
+  merchantBranchId?: string | null;
   createdBy: string;
   isArchived: boolean;
   createdAt: string;

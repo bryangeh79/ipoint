@@ -262,7 +262,7 @@ export function RewardConfigPage() {
             <Table aria-label="Reward schedule">
               <thead>
                 <tr>
-                  <th scope="col">Package</th>
+                  <th scope="col">Rule scope</th>
                   <th scope="col">Rate (%/day)</th>
                   <th scope="col">Window status</th>
                   <th scope="col">Effective window (market-local)</th>
@@ -273,7 +273,9 @@ export function RewardConfigPage() {
                 {rules.map((rule) => (
                   <tr key={rule.id}>
                     <td data-testid={`reward-package-${rule.id}`}>
-                      {rule.package_reference ?? '—'}
+                      {rule.merchant_branch_id
+                        ? 'Merchant override'
+                        : (rule.package_reference ?? 'Market default')}
                     </td>
                     <td data-testid={`reward-rate-${rule.id}`}>
                       {rule.reward_rate}

@@ -1,5 +1,12 @@
 import { AdminRewardError } from './admin-reward.types.js';
 
+export function adminRewardScopeInvalidError(): AdminRewardError {
+  return new AdminRewardError(
+    'ADMIN_REWARD_SCOPE_INVALID',
+    'The reward rule must target an eligible package or a merchant branch in the selected market.',
+  );
+}
+
 export function adminRewardRuleVersionNotFoundError(): AdminRewardError {
   return new AdminRewardError(
     'ADMIN_REWARD_RULE_VERSION_NOT_FOUND',

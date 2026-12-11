@@ -61,8 +61,9 @@ export class TransactionConfirmationRewardWriter {
         marketId: input.marketId,
         merchantId: input.merchantBranchId,
         status: 'SCHEDULED',
-        totalEarned: normalizedDailyReward,
+        totalEarned: '0',
         capAmount: normalizedRewardCap,
+        nextSettlementBusinessDate: input.rewardStartBusinessDate,
         ruleVersionId: input.rewardRuleVersionId,
         snapshot: {
           transaction_amount: normalizedAmount,
@@ -83,7 +84,6 @@ export class TransactionConfirmationRewardWriter {
             rounding_mode: 'HALF_UP',
           },
         },
-        activatedAt: input.transactionTime,
         createdAt: input.transactionTime,
         updatedAt: input.transactionTime,
       })

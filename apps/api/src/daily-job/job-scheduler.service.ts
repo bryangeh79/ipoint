@@ -129,16 +129,29 @@ export class JobSchedulerService
       }); // YYYY-MM-DD format
 
       const [datePart = ''] = localNow.split(', ');
-      const localDateStr = datePart;
-
-      await this.enqueueJob({
-        name: JOB_QUEUE_NAME,
-        data: {
-          marketId: market.id,
-          localBusinessDate: localDateStr,
-          marketTimezone: market.timezone,
-        },
-      });
+      // A blocked historical plan must not hide another plan's due date.
+      const { rows: dates } = await this.database.db.execute<{
+        date: string;
+      }>(sql`
+        SELECT next_settlement_business_date::text AS date FROM reward_plans
+         WHERE market_id = ${market.id} AND status IN ('SCHEDULED','ACTIVE')
+           AND next_settlement_business_date <= ${datePart}::date
+        UNION
+        SELECT ${datePart}::date::text WHERE NOT EXISTS (SELECT 1 FROM daily_job_runs
+          WHERE market_id = ${market.id} AND job_type = ${JOB_TYPE_DAILY_REWARD_ACCRUAL}
+            AND local_business_date = ${datePart}::date AND status = 'COMPLETED')
+        ORDER BY date
+      `);
+      for (const due of dates) {
+        await this.enqueueJob({
+          name: JOB_QUEUE_NAME,
+          data: {
+            marketId: market.id,
+            localBusinessDate: due.date,
+            marketTimezone: market.timezone,
+          },
+        });
+      }
     }
   }
 
@@ -149,15 +162,14 @@ export class JobSchedulerService
     name: string;
     data: Record<string, unknown>;
   }): Promise<void> {
-    // Use same-day deduplication in the queue to avoid duplicate enqueues
+    // Deduplicate waiting jobs. Active rows may be left behind by a crashed
+    // worker, so let a successor run and rely on settlement idempotency.
     await this.database.db.execute(sql`
       INSERT INTO ipoint_jobs.job_queue (name, data, state)
-      VALUES (
-        ${params.name},
-        ${JSON.stringify(params.data)}::jsonb,
-        'created'
-      )
-      ON CONFLICT DO NOTHING
+      SELECT ${params.name}, ${JSON.stringify(params.data)}::jsonb, 'created'
+      WHERE NOT EXISTS (SELECT 1 FROM ipoint_jobs.job_queue
+        WHERE name = ${params.name} AND data = ${JSON.stringify(params.data)}::jsonb
+          AND state = 'created')
     `);
   }
 
@@ -316,6 +328,11 @@ export class JobSchedulerService
       localBusinessDate,
       marketTimezone,
     });
+    if (result.failedCount > 0) {
+      throw new Error(
+        `${result.failedCount} reward plans could not be settled for ${localBusinessDate}.`,
+      );
+    }
 
     await this.database.db.execute(sql`
       UPDATE ipoint_jobs.job_queue

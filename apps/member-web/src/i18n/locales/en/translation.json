@@ -534,6 +534,7 @@
     "entryGeneric": "Wallet entry",
     "entryTypes": {
       "PENDING": "Pending",
+      "PENDING_RELEASE": "Pending reservation released",
       "AVAILABLE": "Available",
       "REVERSED": "Reversed",
       "COMPENSATION": "Compensation",

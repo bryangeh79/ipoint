@@ -452,17 +452,7 @@ export class DiscoveryService {
     );
 
     const result = await this.database.pool.query<DiscoveryRow>(
-      `with current_reward_rule as (
-         select reward_rate::text as rate
-         from reward_rule_versions
-         where market_id = $1
-           and archived_at is null
-           and effective_from <= now()
-           and (effective_to is null or effective_to > now())
-         order by effective_from desc, created_at desc
-         limit 1
-       )
-       select
+      `select
          b.merchant_id,
          mg.name as display_name,
          b.name as branch_name,
@@ -472,7 +462,7 @@ export class DiscoveryService {
          b.is_offline,
          ${distanceExpression} as distance,
          packages.packages,
-         (select rate from current_reward_rule) as daily_reward_rate,
+         current_reward_rule.rate as daily_reward_rate,
          mp.logo_url,
          mp.banner_url,
          mp.about_us,
@@ -502,7 +492,11 @@ export class DiscoveryService {
                     'isDefault', mpa.is_default
                   )
                   order by mpa.is_default desc, sfp.name, mpa.id
-                ) as packages
+                ) as packages,
+                case when count(*) = 1 then min(sfp.code)
+                  when count(*) filter (where mpa.is_default) = 1
+                    then min(sfp.code) filter (where mpa.is_default)
+                end as reward_package_reference
            from merchant_package_assignments mpa
            join service_fee_versions sfv
              on sfv.id = mpa.service_fee_version_id
@@ -517,6 +511,22 @@ export class DiscoveryService {
             and (sfp.market_id is null or sfp.market_id = b.market_id)
          having count(*) > 0
        ) packages on true
+       left join lateral (
+         select reward_rate::text as rate
+         from reward_rule_versions
+         where archived_at is null
+           and effective_from <= now()
+           and (effective_to is null or effective_to > now())
+           and ((market_id = b.market_id and (
+             merchant_branch_id = b.id
+             or (merchant_branch_id is null and (
+               package_reference is null or package_reference = packages.reward_package_reference
+             ))
+           )) or (market_id is null and merchant_branch_id is null and package_reference is null))
+         order by merchant_branch_id is not null desc, package_reference is not null desc,
+                  market_id is not null desc, effective_from desc, created_at desc, id desc
+         limit 1
+       ) current_reward_rule on true
        left join lateral (
          select jsonb_build_object('id', c.id, 'code', c.code, 'name', c.name) as category
            from merchant_branch_categories bc

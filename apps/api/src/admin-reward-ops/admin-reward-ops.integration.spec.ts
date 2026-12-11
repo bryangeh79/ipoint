@@ -444,14 +444,14 @@ describe.skipIf(!databaseUrl)(
       const ruleV1 = byId.get(v1) as Record<string, unknown>;
       const ruleV2 = byId.get(v2) as Record<string, unknown>;
       expect(ruleV1.reward_rate).toBe('0.0125');
-      expect(ruleV1.package_reference).toBe('A');
+      expect(ruleV1.package_reference).toBeNull();
       expect(ruleV1.effective_from_utc).toBe('2026-01-01T00:00:00.000Z');
       expect(ruleV1.effective_from_local).toBe('2026-01-01 08:00:00');
       // Chain: V1's window ends when V2 starts.
       expect(ruleV1.effective_until_utc).toBe('2026-06-01T00:00:00.000Z');
       expect(ruleV1.window_status).toBe('SUPERSEDED');
       expect(ruleV2.reward_rate).toBe('0.025');
-      expect(ruleV2.package_reference).toBe('B');
+      expect(ruleV2.package_reference).toBeNull();
       expect(ruleV2.window_status).toBe('ACTIVE');
       expect(ruleV2.effective_until_utc).toBeNull();
     });
@@ -748,6 +748,20 @@ describe.skipIf(!databaseUrl)(
         .send(createPayload({ rate: '0.02', effective_date: date1 }))
         .expect(201);
       const firstId = (first.body as { id: string }).id;
+
+      const parallelPackage = await supertest(server)
+        .post(rulesUrl(market))
+        .set(authorized(admin.token))
+        .set('Idempotency-Key', `key-${randomUUID()}`)
+        .send(
+          createPayload({
+            package_reference: 'A',
+            rate: '0.0125',
+            effective_date: date1,
+          }),
+        )
+        .expect(201);
+      expect(parallelPackage.body.package_reference).toBe('A');
 
       // Same start date → overlap.
       const overlap = await supertest(server)

@@ -1130,6 +1130,8 @@ export class AdminRiskControlsService {
          FROM reward_rule_versions a
          JOIN reward_rule_versions b
            ON b.market_id = a.market_id
+          AND b.package_reference IS NOT DISTINCT FROM a.package_reference
+          AND b.merchant_branch_id IS NOT DISTINCT FROM a.merchant_branch_id
           AND b.id <> a.id
           AND a.effective_from < coalesce(b.effective_to, 'infinity'::timestamptz)
           AND b.effective_from < coalesce(a.effective_to, 'infinity'::timestamptz)

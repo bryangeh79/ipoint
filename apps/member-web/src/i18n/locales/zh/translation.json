@@ -534,6 +534,7 @@
     "entryGeneric": "钱包流水",
     "entryTypes": {
       "PENDING": "待入账",
+      "PENDING_RELEASE": "解除待入账",
       "AVAILABLE": "可用",
       "REVERSED": "已冲正",
       "COMPENSATION": "补偿",

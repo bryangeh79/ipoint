@@ -15,7 +15,6 @@ import {
 } from './admin-reward-ops.types.js';
 import {
   canonicalPayloadHash,
-  derivePackageReference,
   localWallString,
   normalizeRateString,
   resolveLocalMidnight,
@@ -151,7 +150,7 @@ describe('market-local midnight resolution (P7-S6B)', () => {
   });
 });
 
-describe('payload hash and package-reference derivation (P7-S6B)', () => {
+describe('payload hash (P7-S6B)', () => {
   it('canonicalizes the payload hash independent of key order', () => {
     const left = canonicalPayloadHash({
       rate: '0.025',
@@ -173,14 +172,6 @@ describe('payload hash and package-reference derivation (P7-S6B)', () => {
         effective_date: '2026-09-02',
       }),
     ).not.toBe(left);
-  });
-
-  it('derives the package reference only from the deterministic surface name', () => {
-    expect(derivePackageReference('Package A Reward Rate')).toBe('A');
-    expect(derivePackageReference('Package F Reward Rate')).toBe('F');
-    expect(derivePackageReference('Package G Reward Rate')).toBeNull();
-    expect(derivePackageReference('MY 2026 Q3 Rate')).toBeNull();
-    expect(derivePackageReference('Package A Special')).toBeNull();
   });
 });
 

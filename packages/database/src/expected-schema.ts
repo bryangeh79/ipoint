@@ -368,6 +368,7 @@ export const expectedSchema = {
     'created_at',
     'updated_at',
   ],
+  member_verified_identity_claims: ['document_fingerprint', 'member_id'],
   member_kyc_cases: [
     'id',
     'member_id',
@@ -513,11 +514,11 @@ export const expectedSchema = {
     'created_at',
     'updated_at',
     'is_publicly_visible',
-    'first_listed_at',
     'is_online',
     'is_offline',
     'coordinates',
     'display_order',
+    'first_listed_at',
   ],
   merchant_profiles: [
     'id',
@@ -896,6 +897,8 @@ export const expectedSchema = {
     'archived_at',
     'created_at',
     'reason',
+    'package_reference',
+    'merchant_branch_id',
   ],
 
   // ─── Phase 3: Reward Plans ──────────────────────────────────────────
@@ -916,6 +919,7 @@ export const expectedSchema = {
     'reversed_at',
     'created_at',
     'updated_at',
+    'next_settlement_business_date',
   ],
 
   // ─── Phase 3: Reward Sources ────────────────────────────────────────
@@ -1002,6 +1006,7 @@ export const expectedSchema = {
     'idempotency_key',
     'audit_correlation_id',
     'created_at',
+    'applied_rate',
   ],
   market_transaction_settings: [
     'market_id',

@@ -460,7 +460,12 @@ export function WalletPage() {
                               </time>
                             </div>
                             <div>
-                              <strong>{trimAmount(entry.amount)} iPoint</strong>
+                              <strong>
+                                {entry.entryType === 'PENDING_RELEASE'
+                                  ? '−'
+                                  : ''}
+                                {trimAmount(entry.amount)} iPoint
+                              </strong>
                               <span>
                                 {t('wallet.balanceAfter')}{' '}
                                 {trimAmount(entry.balanceAfter)}

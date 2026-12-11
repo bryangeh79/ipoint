@@ -81,8 +81,6 @@ interface McpPostingRow {
 interface WalletCompensationRow {
   [key: string]: unknown;
   walletAccountId: string;
-  originalEntryId: string;
-  amount: string;
   pendingBalance: string;
   availableBalance: string;
 }
@@ -592,93 +590,104 @@ export class TransactionCorrectionService {
     now: Date,
   ): Promise<string | null> {
     const walletResult = await tx.execute<WalletCompensationRow>(sql`
-      SELECT
-        wallet.id AS "walletAccountId",
-        original_entry.id AS "originalEntryId",
-        original_entry.amount,
-        wallet.pending_balance AS "pendingBalance",
-        wallet.available_balance AS "availableBalance"
-      FROM member_wallet_entries original_entry
-      JOIN member_wallet_accounts wallet
-        ON wallet.id = original_entry.wallet_account_id
-      WHERE original_entry.reference_type = 'TRANSACTION'
-        AND original_entry.reference_id = ${correction.transactionId}
-        AND original_entry.idempotency_key = ${`reward:tx:${correction.transactionId}`}
-      LIMIT 1
-      FOR UPDATE OF wallet
+      SELECT id AS "walletAccountId", pending_balance AS "pendingBalance",
+             available_balance AS "availableBalance"
+        FROM member_wallet_accounts
+       WHERE member_id = ${correction.memberId} AND market_id = ${correction.marketId}
+       FOR UPDATE
     `);
     const wallet = walletResult.rows[0];
     if (!wallet) return null;
 
-    const amount = new Decimal(wallet.amount);
-    const pending = new Decimal(wallet.pendingBalance);
-    const available = new Decimal(wallet.availableBalance);
-    let balanceBefore: string;
-    let balanceAfter: string;
-    let walletUpdate: {
-      pendingBalance?: string;
-      availableBalance?: string;
-      reversedBalance: ReturnType<typeof sql>;
-      version: ReturnType<typeof sql>;
-      updatedAt: Date;
-    };
-    if (pending.greaterThanOrEqualTo(amount)) {
-      balanceBefore = pending.toFixed(10);
-      balanceAfter = pending.minus(amount).toFixed(10);
-      walletUpdate = {
-        pendingBalance: balanceAfter,
-        reversedBalance: sql`${memberWalletAccounts.reversedBalance} + ${amount.toFixed(10)}::numeric`,
-        version: sql`${memberWalletAccounts.version} + 1`,
-        updatedAt: now,
-      };
-    } else if (available.greaterThanOrEqualTo(amount)) {
-      balanceBefore = available.toFixed(10);
-      balanceAfter = available.minus(amount).toFixed(10);
-      walletUpdate = {
-        availableBalance: balanceAfter,
-        reversedBalance: sql`${memberWalletAccounts.reversedBalance} + ${amount.toFixed(10)}::numeric`,
-        version: sql`${memberWalletAccounts.version} + 1`,
-        updatedAt: now,
-      };
-    } else {
+    const {
+      rows: [amounts],
+    } = await tx.execute<{ pending: string; available: string }>(sql`
+      SELECT
+        COALESCE(SUM(entry.amount) FILTER (WHERE entry.entry_type = 'PENDING'), 0)::text AS pending,
+        COALESCE(SUM(entry.amount) FILTER (WHERE entry.entry_type = 'AVAILABLE'), 0)::text AS available
+      FROM member_wallet_entries entry
+      LEFT JOIN reward_daily_accruals accrual ON entry.reference_type = 'DAILY_REWARD_ACCRUAL'
+        AND entry.reference_id = accrual.id::text AND accrual.reward_plan_id = ${correction.rewardPlanId}
+        AND accrual.market_id = ${correction.marketId} AND accrual.member_id = ${correction.memberId}
+      WHERE entry.wallet_account_id = ${wallet.walletAccountId}
+        AND entry.member_id = ${correction.memberId} AND entry.market_id = ${correction.marketId}
+        AND (accrual.id IS NOT NULL OR (
+          entry.idempotency_key = ${`reward:tx:${correction.transactionId}`}
+          AND entry.reference_type = 'TRANSACTION' AND entry.reference_id = ${correction.transactionId}
+          AND NOT EXISTS (SELECT 1 FROM member_wallet_entries released
+            WHERE released.idempotency_key = ${`reward:pending-release:${correction.transactionId}`})
+        ))
+    `);
+    const Money = Decimal.clone({
+      precision: 80,
+      rounding: Decimal.ROUND_HALF_UP,
+    });
+    const pendingAmount = new Money(amounts?.pending ?? 0);
+    const availableAmount = new Money(amounts?.available ?? 0);
+    const total = pendingAmount.plus(availableAmount);
+    if (total.isZero()) return null;
+    const pending = new Money(wallet.pendingBalance).minus(pendingAmount);
+    const available = new Money(wallet.availableBalance).minus(availableAmount);
+    if (pending.lt(0) || available.lt(0)) {
       throw new Error('The member wallet cannot fund the compensating entry.');
     }
 
     const sequence = await tx.execute<{ nextSequence: string }>(sql`
       SELECT (COALESCE(MAX(entry_sequence), 0) + 1)::text AS "nextSequence"
-      FROM member_wallet_entries
-      WHERE wallet_account_id = ${wallet.walletAccountId}
+        FROM member_wallet_entries WHERE wallet_account_id = ${wallet.walletAccountId}
     `);
+    let nextSequence = BigInt(sequence.rows[0]?.nextSequence ?? '1');
+    const key = `transaction:correction:wallet:${correction.requestId}`;
+    const balances = [
+      { amount: pendingAmount, before: wallet.pendingBalance, after: pending },
+      {
+        amount: availableAmount,
+        before: wallet.availableBalance,
+        after: available,
+      },
+    ];
+    let firstEntryId: string | null = null;
+    for (const balance of balances) {
+      if (balance.amount.isZero()) continue;
+      const [entry]: { id: string }[] = await tx
+        .insert(memberWalletEntries)
+        .values({
+          walletAccountId: wallet.walletAccountId,
+          memberId: correction.memberId,
+          marketId: correction.marketId,
+          entrySequence: nextSequence++,
+          entryType: 'COMPENSATION',
+          amount: balance.amount.toFixed(10),
+          balanceBefore: balance.before,
+          balanceAfter: balance.after.toFixed(10),
+          idempotencyKey: firstEntryId ? `${key}:available` : key,
+          referenceType: 'TRANSACTION_CORRECTION',
+          referenceId: correction.requestId,
+          description: `${correction.requestType} compensation for transaction ${correction.transactionNumber}`,
+          reason: `TRANSACTION_${correction.requestType}`,
+          actorId: 'SYSTEM',
+          marketTimezone: correction.marketTimezone,
+          createdAt: now,
+        })
+        .returning({ id: memberWalletEntries.id });
+      if (!entry)
+        throw new Error(
+          'The compensating wallet ledger entry was not created.',
+        );
+      firstEntryId ??= entry.id;
+    }
+
     await tx
       .update(memberWalletAccounts)
-      .set(walletUpdate)
-      .where(eq(memberWalletAccounts.id, wallet.walletAccountId));
-    const inserted = await tx
-      .insert(memberWalletEntries)
-      .values({
-        walletAccountId: wallet.walletAccountId,
-        memberId: correction.memberId,
-        marketId: correction.marketId,
-        entrySequence: BigInt(sequence.rows[0]?.nextSequence ?? '1'),
-        entryType: 'COMPENSATION',
-        amount: amount.toFixed(10),
-        balanceBefore,
-        balanceAfter,
-        idempotencyKey: `transaction:correction:wallet:${correction.requestId}`,
-        referenceType: 'TRANSACTION_CORRECTION',
-        referenceId: correction.requestId,
-        description: `${correction.requestType} compensation for transaction ${correction.transactionNumber}`,
-        reason: `TRANSACTION_${correction.requestType}`,
-        actorId: 'SYSTEM',
-        marketTimezone: correction.marketTimezone,
-        createdAt: now,
+      .set({
+        pendingBalance: pending.toFixed(10),
+        availableBalance: available.toFixed(10),
+        reversedBalance: sql`${memberWalletAccounts.reversedBalance} + ${total.toFixed(10)}::numeric`,
+        version: sql`${memberWalletAccounts.version} + 1`,
+        updatedAt: now,
       })
-      .returning({ id: memberWalletEntries.id });
-    const walletEntryId = inserted[0]?.id;
-    if (!walletEntryId) {
-      throw new Error('The compensating wallet ledger entry was not created.');
-    }
-    return walletEntryId;
+      .where(eq(memberWalletAccounts.id, wallet.walletAccountId));
+    return firstEntryId;
   }
 
   private assertTransactionNumber(transactionNumber: string): void {

@@ -2553,8 +2553,9 @@ export interface AdminRewardRuleVersionDto {
   cap_type: string;
   cap_value: string;
   minimum_reward: string;
-  /** `A`–`F` when created through this surface; null otherwise. */
+  /** `A`–`F` when explicitly scoped to a package. */
   package_reference: string | null;
+  merchant_branch_id?: string;
   /** Resolved UTC instant of the market-local 00:00 activation. */
   effective_from_utc: string;
   /** Market-local wall time of the activation (IANA market timezone). */
@@ -4395,6 +4396,7 @@ export class MemberAdsContentApiClient {
 
 export type MemberWalletEntryType =
   | 'PENDING'
+  | 'PENDING_RELEASE'
   | 'AVAILABLE'
   | 'REVERSED'
   | 'COMPENSATION'

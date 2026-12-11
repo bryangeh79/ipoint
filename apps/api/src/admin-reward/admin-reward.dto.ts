@@ -45,9 +45,15 @@ export const createRuleVersionSchema = z
       .regex(/^\d+(\.\d+)?$/u, 'Must be a positive numeric string')
       .default('0'),
     marketId: z.string().uuid({ message: 'A selected market is required' }),
+    packageReference: z.enum(['A', 'B', 'C', 'D', 'E', 'F']).optional(),
+    merchantBranchId: z.string().uuid().optional(),
     reason: z.string().trim().min(1, 'Reason is required').max(500),
   })
   .strict()
+  .refine((data) => !(data.packageReference && data.merchantBranchId), {
+    message: 'Select a package or a merchant branch',
+    path: ['merchantBranchId'],
+  })
   .refine(
     (data) => {
       if (data.capType === 'NONE' && data.capValue !== '0') return false;

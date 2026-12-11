@@ -62,6 +62,13 @@ export interface EligibleRewardPlan {
   totalEarned: string;
   capAmount: string | null;
   snapshot: Record<string, unknown> | null;
+  purchase?: {
+    id: string;
+    merchantBranchId: string;
+    principal: string;
+    cap: string;
+    packageReference: string | null;
+  } | null;
 }
 
 export interface ProcessDailyAccrualsParams {

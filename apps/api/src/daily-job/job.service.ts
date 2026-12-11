@@ -9,9 +9,14 @@ import {
   memberWalletAccounts,
   memberWalletEntries,
   markets,
+  transactions,
+  serviceFeeVersions,
+  serviceFeeProfiles,
   type Database,
 } from '@ipoint/database';
 import { DatabaseService } from '../database/database.service.js';
+import { resolveLocalMidnight } from '../admin-reward/admin-reward.service.js';
+import { settlePurchaseReward } from './purchase-reward-settlement.js';
 import {
   JOB_TYPE_DAILY_REWARD_ACCRUAL,
   type DailyAccrualResult,
@@ -216,6 +221,29 @@ export class JobService {
     return this.database.runTransaction(async (tx) => {
       // 1. Create job run record
       const jobRun = await this.createJobRunInTx(tx, params);
+      if (jobRun.status === 'COMPLETED') {
+        const [due] = await tx
+          .select({ id: rewardPlans.id })
+          .from(rewardPlans)
+          .where(
+            and(
+              eq(rewardPlans.marketId, params.marketId),
+              eq(
+                rewardPlans.nextSettlementBusinessDate,
+                params.localBusinessDate,
+              ),
+              sql`${rewardPlans.status} IN ('SCHEDULED','ACTIVE')`,
+            ),
+          )
+          .limit(1);
+        if (!due)
+          return {
+            jobRunId: jobRun.id,
+            processedCount: 0,
+            failedCount: 0,
+            results: [],
+          };
+      }
 
       // Update to RUNNING
       const [runningRun] = await tx
@@ -235,14 +263,20 @@ export class JobService {
         .select({ timezone: markets.timezone, id: markets.id })
         .from(markets)
         .where(eq(markets.id, params.marketId))
-        .limit(1);
+        .limit(1)
+        .for('no key update');
 
       if (!market) {
         throw new Error(`Market ${params.marketId} not found`);
       }
 
       // 3. Scan eligible reward plans
-      const eligiblePlans = await this.scanEligiblePlansInTx(tx, params);
+      const eligibility = { ...params, marketTimezone: market.timezone };
+      const eligiblePlans = await this.scanEligiblePlansInTx(
+        tx,
+        eligibility,
+        jobRun.status === 'COMPLETED',
+      );
 
       if (eligiblePlans.length === 0) {
         // No eligible plans — mark as completed with zero counts
@@ -251,8 +285,8 @@ export class JobService {
           .set({
             status: 'COMPLETED',
             completedAt: new Date(),
-            totalEntitlements: 0,
-            processedCount: 0,
+            totalEntitlements: jobRun.processedCount,
+            processedCount: jobRun.processedCount,
             failedCount: 0,
             updatedAt: new Date(),
           })
@@ -267,6 +301,9 @@ export class JobService {
       }
 
       const totalEligible = eligiblePlans.length;
+      const midnight = eligiblePlans.some((plan) => plan.purchase)
+        ? resolveLocalMidnight(params.localBusinessDate, market.timezone)
+        : null;
       let processedCount = 0;
       let failedCount = 0;
       const results: DailyAccrualResult[] = [];
@@ -274,6 +311,27 @@ export class JobService {
       // 4. Process each eligible plan
       for (const plan of eligiblePlans) {
         try {
+          if (plan.purchase) {
+            if (!midnight || midnight.getTime() > Date.now()) {
+              throw new Error(
+                'The reward business day has no eligible market-local midnight yet.',
+              );
+            }
+            const purchase = plan.purchase;
+            const accrual = await settlePurchaseReward(
+              tx,
+              plan,
+              purchase,
+              eligibility,
+              midnight,
+            );
+            results.push({
+              accrual: accrual ? this.mapAccrual(accrual) : null,
+            });
+            // Zero-rate and already-closed plans have no new monetary entry.
+            processedCount += 1;
+            continue;
+          }
           const result = await this.processSinglePlanInTx(
             tx,
             plan,
@@ -301,8 +359,8 @@ export class JobService {
         .set({
           status: failedCount > 0 ? 'FAILED' : 'COMPLETED',
           completedAt: new Date(),
-          totalEntitlements: totalEligible,
-          processedCount,
+          totalEntitlements: jobRun.processedCount + totalEligible,
+          processedCount: jobRun.processedCount + processedCount,
           failedCount,
           errorDetail:
             failedCount > 0
@@ -357,6 +415,11 @@ export class JobService {
         .limit(1);
 
       if (existing[0]) {
+        if (
+          existing[0].status === 'COMPLETED' ||
+          existing[0].status === 'FAILED'
+        )
+          return existing[0];
         throw jobRunAlreadyExistsError(
           JOB_TYPE_DAILY_REWARD_ACCRUAL,
           params.marketId,
@@ -375,6 +438,7 @@ export class JobService {
   private async scanEligiblePlansInTx(
     tx: DbTransaction,
     params: ProcessDailyAccrualsParams,
+    onlyTrackedDay: boolean,
   ): Promise<EligibleRewardPlan[]> {
     const rows = await tx
       .select({
@@ -385,14 +449,60 @@ export class JobService {
         totalEarned: rewardPlans.totalEarned,
         capAmount: rewardPlans.capAmount,
         snapshot: rewardPlans.snapshot,
+        purchase: {
+          id: transactions.id,
+          merchantBranchId: transactions.merchantBranchId,
+          principal: transactions.rewardPrincipal,
+          cap: transactions.rewardCap,
+          packageReference: sql<
+            string | null
+          >`COALESCE(${transactions.merchantPackageSnapshot}->>'packageReference', ${serviceFeeProfiles.code})`,
+        },
       })
       .from(rewardPlans)
+      .leftJoin(
+        transactions,
+        and(
+          sql`${rewardPlans.sourceType} = 'TRANSACTION'`,
+          eq(rewardPlans.sourceId, transactions.id),
+          eq(rewardPlans.marketId, transactions.marketId),
+          eq(rewardPlans.memberId, transactions.memberId),
+          eq(rewardPlans.merchantId, transactions.merchantBranchId),
+        ),
+      )
+      .leftJoin(
+        serviceFeeVersions,
+        sql`${serviceFeeVersions.id}::text = ${transactions.merchantPackageSnapshot}->>'serviceFeeVersionId'`,
+      )
+      .leftJoin(
+        serviceFeeProfiles,
+        eq(serviceFeeProfiles.id, serviceFeeVersions.serviceFeeProfileId),
+      )
       .where(
         and(
           eq(rewardPlans.marketId, params.marketId),
-          sql`${rewardPlans.status} IN ('ACTIVE', 'CAPPED')`,
+          onlyTrackedDay
+            ? eq(
+                rewardPlans.nextSettlementBusinessDate,
+                params.localBusinessDate,
+              )
+            : undefined,
+          sql`(
+            (${transactions.id} IS NULL AND ${rewardPlans.nextSettlementBusinessDate} IS NULL
+              AND ${rewardPlans.status} IN ('ACTIVE', 'CAPPED')
+              AND (${rewardPlans.sourceType} <> 'TRANSACTION' OR NOT EXISTS (
+                SELECT 1 FROM transactions source_transaction WHERE source_transaction.id = ${rewardPlans.sourceId}
+              )))
+            OR (${transactions.id} IS NOT NULL AND ${rewardPlans.status} IN ('SCHEDULED', 'ACTIVE')
+              AND ${transactions.status} IN ('CONFIRMED', 'REFUND_REQUESTED', 'REVERSAL_REQUESTED')
+              AND ${transactions.rewardStartBusinessDate} <= ${params.localBusinessDate}::date
+              AND (${rewardPlans.nextSettlementBusinessDate} IS NULL OR ${rewardPlans.nextSettlementBusinessDate} <= ${params.localBusinessDate}::date)
+              AND (${transactions.confirmedAt} AT TIME ZONE ${params.marketTimezone})::date < ${params.localBusinessDate}::date)
+          )`,
         ),
-      );
+      )
+      .orderBy(rewardPlans.memberId, rewardPlans.id)
+      .for('update', { of: rewardPlans });
 
     // Filter out plans that already have an accrual for this date
     // (idempotency — same-day duplicate prevention)
@@ -424,6 +534,7 @@ export class JobService {
         totalEarned: r.totalEarned,
         capAmount: r.capAmount,
         snapshot: r.snapshot as Record<string, unknown> | null,
+        purchase: r.purchase,
       }));
   }
 

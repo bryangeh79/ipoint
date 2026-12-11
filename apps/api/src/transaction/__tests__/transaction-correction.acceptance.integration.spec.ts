@@ -38,6 +38,8 @@ import { AUTH_RATE_LIMITER } from '../../auth/auth.constants.js';
 import { AuthService } from '../../auth/auth.service.js';
 import type { InMemoryRateLimiter } from '../../auth/rate-limit.port.js';
 import { DatabaseService } from '../../database/database.service.js';
+import { JobService } from '../../daily-job/job.service.js';
+import { JobSchedulerService } from '../../daily-job/job-scheduler.service.js';
 import { TransactionCorrectionService } from '../transaction-correction.service.js';
 
 const databaseUrl = process.env['DATABASE_URL'];
@@ -308,6 +310,131 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
     expect(state.walletCompensations).toBe('1');
   });
 
+  it('settles a scheduled purchase once per eligible midnight, caps it and refunds only its released points', async () => {
+    const jobs = app.get(JobService);
+    const timezone = 'Asia/Kuala_Lumpur';
+    const start = Date.now() - 6 * 86_400_000;
+    const day = (offset: number) =>
+      new Date(start + offset * 86_400_000).toISOString().slice(0, 10);
+    const midnight = (offset: number) =>
+      new Date(`${day(offset)}T00:00:00+08:00`);
+    const run = (offset: number) =>
+      jobs.processDailyAccruals({
+        marketId: fixture.marketId,
+        localBusinessDate: day(offset),
+        marketTimezone: timezone,
+      });
+
+    fixture = await createFixture({
+      purchaseAt: new Date(midnight(0).getTime() + 3_600_000),
+      capValue: '0.06',
+    });
+    const [marketRule] = await database.db
+      .select()
+      .from(rewardRuleVersions)
+      .where(eq(rewardRuleVersions.marketId, fixture.marketId));
+    await database.db.insert(rewardRuleVersions).values([
+      {
+        name: 'First-day merchant rule',
+        marketId: fixture.marketId,
+        merchantBranchId: fixture.branchId,
+        createdBy: marketRule!.createdBy,
+        effectiveFrom: midnight(1),
+        rewardRate: '0.025',
+      },
+      {
+        name: 'Next-day merchant rule',
+        marketId: fixture.marketId,
+        merchantBranchId: fixture.branchId,
+        createdBy: marketRule!.createdBy,
+        effectiveFrom: midnight(2),
+        rewardRate: '0.05',
+      },
+    ]);
+
+    await confirmPurchase(
+      fixture.marketId,
+      fixture.ownerToken,
+      fixture.qrToken,
+      new Date(midnight(4).getTime() + 3_600_000),
+    );
+
+    const scheduler = app.get(JobSchedulerService);
+    await scheduler.ensureQueueSchema();
+    const staleData = {
+      marketId: fixture.marketId,
+      localBusinessDate: day(1),
+      marketTimezone: timezone,
+    };
+    await database.pool.query(
+      "INSERT INTO ipoint_jobs.job_queue(name, data, state) VALUES ('daily-reward-accrual',$1,'active')",
+      [staleData],
+    );
+    await scheduler.enqueueDailyAccrualJobs();
+    const queued = await database.pool.query(
+      `SELECT data->>'localBusinessDate' AS date
+       FROM ipoint_jobs.job_queue WHERE data->>'marketId' = $1 AND state = 'created'`,
+      [fixture.marketId],
+    );
+    expect(queued.rows).toEqual(
+      expect.arrayContaining([{ date: day(1) }, { date: day(5) }]),
+    );
+
+    expect(await run(0)).toMatchObject({ processedCount: 0, failedCount: 0 });
+    expect(await run(2)).toMatchObject({ processedCount: 0, failedCount: 1 });
+    const sameDay = await Promise.all([run(1), run(1)]);
+    expect(
+      sameDay.reduce((sum, result) => sum + result.processedCount, 0),
+    ).toBe(1);
+    expect(await financialState()).toMatchObject({
+      rewardPlanStatus: 'ACTIVE',
+    });
+    expect(await run(2)).toMatchObject({ processedCount: 1, failedCount: 0 });
+    expect(await run(3)).toMatchObject({ processedCount: 0, failedCount: 0 });
+    const accruals = await database.pool.query(
+      `SELECT a.market_local_date::text AS date,
+      a.applied_rate, a.amount FROM reward_daily_accruals a
+      JOIN reward_plans p ON p.id = a.reward_plan_id WHERE p.source_id = $1
+      ORDER BY a.market_local_date`,
+      [fixture.transactionId],
+    );
+    expect(accruals.rows).toEqual([
+      { date: day(1), applied_rate: '0.0250000000', amount: '0.0250000000' },
+      { date: day(2), applied_rate: '0.0500000000', amount: '0.0350000000' },
+    ]);
+    const balances = async () =>
+      (
+        await database.pool.query(
+          `SELECT pending_balance,available_balance,reversed_balance
+       FROM member_wallet_accounts WHERE market_id = $1`,
+          [fixture.marketId],
+        )
+      ).rows[0];
+    expect(await balances()).toMatchObject({
+      pending_balance: '0.0500000000',
+      available_balance: '0.0600000000',
+    });
+    expect(await financialState()).toMatchObject({
+      rewardPlanStatus: 'CAPPED',
+    });
+
+    await request('REFUND', fixture.ownerToken).expect(201);
+    const id = await correctionId();
+    const key = randomUUID();
+    await corrections.executeCorrection(id, key);
+    await corrections.executeCorrection(id, key);
+    expect(await balances()).toEqual({
+      pending_balance: '0.0500000000',
+      available_balance: '0.0000000000',
+      reversed_balance: '0.0600000000',
+    });
+    expect(await financialState()).toMatchObject({
+      rewardPlanStatus: 'REVERSED',
+      walletCompensations: '1',
+    });
+    expect(await run(4)).toMatchObject({ processedCount: 0, failedCount: 0 });
+  });
+
   it('28. leaves transaction, package, fee and reward snapshots unchanged', async () => {
     const before = await immutableSnapshot();
     await request('REVERSAL', fixture.ownerToken).expect(201);
@@ -403,7 +530,9 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
     });
   });
 
-  async function createFixture(): Promise<Fixture> {
+  async function createFixture(
+    options: { purchaseAt?: Date; capValue?: string } = {},
+  ): Promise<Fixture> {
     const marketId = await insertMarket();
     const adminAccountId = await insertAccount();
     const adminRows = await database.db
@@ -473,7 +602,7 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
       totalBalance: '500',
       status: 'ACTIVE',
     });
-    await insertPackage(branchId, marketId);
+    await insertPackage(branchId, marketId, options.purchaseAt);
 
     const memberRows = await database.db
       .insert(members)
@@ -500,10 +629,12 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
     });
     await database.db.insert(rewardRuleVersions).values({
       name: 'Correction Reward Rule',
-      effectiveFrom: new Date(Date.now() - 60_000),
+      effectiveFrom: new Date(
+        (options.purchaseAt?.getTime() ?? Date.now()) - 60_000,
+      ),
       rewardRate: '0.05',
       capType: 'FLAT',
-      capValue: '1000',
+      capValue: options.capValue ?? '1000',
       minimumReward: '0',
       marketId,
       createdBy: adminRows[0]?.id ?? '',
@@ -521,25 +652,11 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
           .accessToken;
       }),
     );
-    const preview = await supertest(server)
-      .post('/api/v1/merchant/transactions/preview')
-      .set('authorization', `Bearer ${tokens[0]}`)
-      .set('idempotency-key', randomUUID())
-      .set('x-market-id', marketId)
-      .send({ amount: '100.00', memberQrToken: qrToken, marketId })
-      .expect(201);
-    const confirmation = await supertest(server)
-      .post(
-        `/api/v1/merchant/transactions/${String(
-          (preview.body as Record<string, unknown>)['previewSessionId'],
-        )}/confirm`,
-      )
-      .set('authorization', `Bearer ${tokens[0]}`)
-      .set('idempotency-key', randomUUID())
-      .send({})
-      .expect(201);
-    const transactionNumber = String(
-      (confirmation.body as Record<string, unknown>)['transactionNumber'],
+    const transactionNumber = await confirmPurchase(
+      marketId,
+      tokens[0] ?? '',
+      qrToken,
+      options.purchaseAt,
     );
     const transactionResult = await database.pool.query<{ id: string }>(
       'SELECT id FROM transactions WHERE transaction_number = $1::bigint',
@@ -558,6 +675,40 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
       transactionId: transactionResult.rows[0]?.id ?? '',
       transactionNumber,
     };
+  }
+
+  async function confirmPurchase(
+    marketId: string,
+    token: string,
+    qrToken: string,
+    purchaseAt?: Date,
+  ): Promise<string> {
+    if (purchaseAt)
+      vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(purchaseAt);
+    try {
+      const preview = await supertest(server)
+        .post('/api/v1/merchant/transactions/preview')
+        .set('authorization', `Bearer ${token}`)
+        .set('idempotency-key', randomUUID())
+        .set('x-market-id', marketId)
+        .send({ amount: '100.00', memberQrToken: qrToken, marketId })
+        .expect(201);
+      const confirmation = await supertest(server)
+        .post(
+          `/api/v1/merchant/transactions/${String(
+            (preview.body as Record<string, unknown>)['previewSessionId'],
+          )}/confirm`,
+        )
+        .set('authorization', `Bearer ${token}`)
+        .set('idempotency-key', randomUUID())
+        .send({})
+        .expect(201);
+      return String(
+        (confirmation.body as Record<string, unknown>)['transactionNumber'],
+      );
+    } finally {
+      if (purchaseAt) vi.useRealTimers();
+    }
   }
 
   async function insertMarket(): Promise<string> {
@@ -609,6 +760,7 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
   async function insertPackage(
     branchId: string,
     marketId: string,
+    purchaseAt?: Date,
   ): Promise<void> {
     const profileRows = await database.db
       .insert(serviceFeeProfiles)
@@ -623,7 +775,7 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
       .values({
         serviceFeeProfileId: profileRows[0]?.id ?? '',
         rate: '10',
-        effectiveFrom: new Date(Date.now() - 60_000),
+        effectiveFrom: new Date((purchaseAt?.getTime() ?? Date.now()) - 60_000),
         status: 'ACTIVE',
         marketId,
       })

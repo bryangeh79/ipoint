@@ -42,6 +42,7 @@ describe('P8-S2 exact decimal helpers', () => {
 
   it('signs wallet entry deltas by entry type', () => {
     expect(signedDelta('AVAILABLE', '50.0000000000')).toBe('50.0000000000');
+    expect(signedDelta('PENDING_RELEASE', '0.0187300000')).toBe('-0.0187300000');
     expect(signedDelta('REDEMPTION_DEBIT', '25.0000000000')).toBe(
       '-25.0000000000',
     );

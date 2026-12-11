@@ -21,15 +21,7 @@
  * (`numeric(38,10)` rows, string DTOs) — never JavaScript numbers.
  */
 
-/** §7.1 package-reference maxima (LOCKED under D-046; `%/day`). */
-export const REWARD_PACKAGE_REFERENCE_MAX_RATE = {
-  A: '0.0125',
-  B: '0.025',
-  C: '0.05',
-  D: '0.05',
-  E: '0.05',
-  F: '0.05',
-} as const;
+export { REWARD_PACKAGE_REFERENCE_MAX_RATE } from '../reward/purchase-reward-rules.js';
 
 /** §7.1 absolute governance ceiling (`%/day`). Above this needs new governance. */
 export const REWARD_RATE_GOVERNANCE_MAX = '0.05';
@@ -123,11 +115,9 @@ export interface AdminRewardRuleVersionDto {
   cap_type: string;
   cap_value: string;
   minimum_reward: string;
-  /**
-   * `A`–`F` when the version was created through this surface (deterministic
-   * `Package <X> Reward Rate` name); `null` for any other rule version.
-   */
+  /** `A`–`F` when the version is explicitly scoped to a package. */
   package_reference: string | null;
+  merchant_branch_id?: string;
   /** Resolved UTC instant of the market-local 00:00 activation. */
   effective_from_utc: string;
   /** Market-local wall time of the activation (IANA market timezone). */

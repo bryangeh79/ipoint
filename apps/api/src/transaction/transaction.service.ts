@@ -41,6 +41,11 @@ import {
   transactionNotFound,
 } from './transaction.errors.js';
 import { TRANSACTION_EXECUTION_OPTIONS } from './transaction-reliability.js';
+import {
+  findPurchaseRewardRules,
+  purchaseRewardAmount,
+  type PurchaseRewardRule,
+} from '../reward/purchase-reward-rules.js';
 
 interface MerchantContext {
   [key: string]: unknown;
@@ -68,6 +73,7 @@ interface PackageRow {
   serviceFeeVersionId: string | null;
   specialPercentageId: string | null;
   packageName: string | null;
+  packageReference: string | null;
   specialName: string | null;
   rate: string;
 }
@@ -80,15 +86,6 @@ interface MemberRow {
   memberStatus: string;
   qrStatus: string;
   expiresAt: Date | string | null;
-}
-
-interface RewardRuleRow {
-  [key: string]: unknown;
-  id: string;
-  rewardRate: string;
-  capType: 'NONE' | 'FLAT' | 'RATIO';
-  capValue: string;
-  minimumReward: string;
 }
 
 interface ConfirmPreviewRow {
@@ -254,17 +251,33 @@ export class TransactionService {
       merchant.branchId,
       merchant.marketId,
     );
-    const rewardRule = await this.resolveRewardRule(merchant.marketId, now);
+    const rules = await findPurchaseRewardRules(
+      this.database.db,
+      merchant.marketId,
+      merchant.branchId,
+      selectedPackage.packageReference,
+      now,
+    );
+    const rewardRule = rules[0];
+    if (!rewardRule) {
+      transactionNotFound(
+        transactionErrorCodes.rewardRuleMissing,
+        'No effective reward rule is configured for the merchant market.',
+      );
+    }
 
     const serviceFeeAmount = amount
       .mul(selectedPackage.rate)
       .div(100)
       .toDecimalPlaces(settings.currencyScale, Decimal.ROUND_HALF_UP);
-    const rewardCap = this.calculateRewardCap(amount, rewardRule);
-    const dailyRewardAmount = this.calculateDailyReward(
+    const rewardCap = this.calculateRewardCap(
       amount,
+      rules.find((rule) => rule.capType !== 'NONE'),
+    );
+    const dailyRewardAmount = purchaseRewardAmount(
+      amount.toString(),
       rewardRule,
-      rewardCap,
+      rewardCap.toFixed(10),
     );
     const estimatedBalanceAfter = new Decimal(mcpBalance).minus(
       serviceFeeAmount,
@@ -287,7 +300,7 @@ export class TransactionService {
       serviceFeeAmount.minus(mcpBalance),
     ).toFixed(settings.currencyScale);
     const normalizedRewardCap = rewardCap.toFixed(10);
-    const normalizedDailyReward = dailyRewardAmount.toFixed(10);
+    const normalizedDailyReward = dailyRewardAmount;
     const packageName =
       selectedPackage.packageName ??
       selectedPackage.specialName ??
@@ -296,6 +309,7 @@ export class TransactionService {
       assignmentId: selectedPackage.assignmentId,
       assignmentVersion: selectedPackage.assignmentVersion,
       serviceFeeVersionId: selectedPackage.serviceFeeVersionId,
+      packageReference: selectedPackage.packageReference,
       specialPercentageId: selectedPackage.specialPercentageId,
       name: packageName,
       rate: selectedPackage.rate,
@@ -695,6 +709,10 @@ export class TransactionService {
           'Only an active member may participate in a transaction.',
         );
       }
+      const rewardStartBusinessDate = nextBusinessDate(
+        now,
+        preview.marketTimezone,
+      );
 
       const idempotencyRows = await tx
         .insert(transactionIdempotencyRecords)
@@ -817,7 +835,7 @@ export class TransactionService {
           rewardPrincipal: preview.rewardPrincipal,
           rewardCap: preview.rewardCap,
           dailyRewardAmount: preview.dailyRewardAmount,
-          rewardStartBusinessDate: preview.rewardStartBusinessDate,
+          rewardStartBusinessDate,
           marketTimezone: preview.marketTimezone,
           roundingMode: 'HALF_UP',
           confirmedAt: now,
@@ -916,7 +934,7 @@ export class TransactionService {
           rewardRate: preview.rewardRate,
           dailyRewardAmount: preview.dailyRewardAmount,
           rewardCap: preview.rewardCap,
-          rewardStartBusinessDate: preview.rewardStartBusinessDate,
+          rewardStartBusinessDate,
           marketTimezone: preview.marketTimezone,
         });
       await tx.insert(transactionRewardLinks).values({
@@ -946,7 +964,7 @@ export class TransactionService {
           mcpBalanceAfter: mcpPosting.projectedAvailableBalance,
           rewardRuleVersionId: preview.rewardRuleVersionId,
           dailyRewardAmount: preview.dailyRewardAmount,
-          rewardStartBusinessDate: preview.rewardStartBusinessDate,
+          rewardStartBusinessDate,
         },
         result: 'SUCCESS',
         requestId: requestContext.requestId,
@@ -1031,7 +1049,7 @@ export class TransactionService {
           rewardRate: preview.rewardRate,
           dailyRewardAmount: preview.dailyRewardAmount,
           rewardCap: preview.rewardCap,
-          rewardStartBusinessDate: preview.rewardStartBusinessDate,
+          rewardStartBusinessDate,
         },
         merchantReceiptNumber: input.merchantReceiptNumber ?? null,
         transactionNote: preview.transactionNote,
@@ -1051,7 +1069,7 @@ export class TransactionService {
         mcpBalanceAfter,
         dailyRewardAmount: preview.dailyRewardAmount,
         rewardCap: preview.rewardCap,
-        rewardStartBusinessDate: preview.rewardStartBusinessDate,
+        rewardStartBusinessDate,
         receiptData,
       };
 
@@ -1390,6 +1408,7 @@ export class TransactionService {
         assignment.service_fee_version_id AS "serviceFeeVersionId",
         assignment.special_percentage_id AS "specialPercentageId",
         profile.name AS "packageName",
+        profile.code AS "packageReference",
         special.description AS "specialName",
         COALESCE(version.rate, special.rate) AS rate
       FROM merchant_package_assignments assignment
@@ -1468,43 +1487,17 @@ export class TransactionService {
     return account.availableBalance;
   }
 
-  private async resolveRewardRule(
-    marketId: string,
-    now: Date,
-  ): Promise<RewardRuleRow> {
-    const result = await this.database.db.execute<RewardRuleRow>(sql`
-      SELECT
-        id,
-        reward_rate AS "rewardRate",
-        cap_type::text AS "capType",
-        cap_value AS "capValue",
-        minimum_reward AS "minimumReward"
-      FROM reward_rule_versions
-      WHERE market_id = ${marketId}
-        AND archived_at IS NULL
-        AND effective_from <= ${now}
-        AND (effective_to IS NULL OR effective_to > ${now})
-      ORDER BY effective_from DESC, created_at DESC
-      LIMIT 1
-    `);
-    const rule = result.rows[0];
-    if (!rule) {
-      transactionNotFound(
-        transactionErrorCodes.rewardRuleMissing,
-        'No effective reward rule is configured for the merchant market.',
-      );
-    }
-    return rule;
-  }
-
-  private calculateRewardCap(amount: Decimal, rule: RewardRuleRow): Decimal {
-    if (rule.capType === 'FLAT') {
+  private calculateRewardCap(
+    amount: Decimal,
+    rule: PurchaseRewardRule | undefined,
+  ): Decimal {
+    if (rule?.capType === 'FLAT') {
       return new Decimal(rule.capValue).toDecimalPlaces(
         10,
         Decimal.ROUND_HALF_UP,
       );
     }
-    if (rule.capType === 'RATIO') {
+    if (rule?.capType === 'RATIO') {
       return amount
         .mul(rule.capValue)
         .toDecimalPlaces(10, Decimal.ROUND_HALF_UP);
@@ -1513,21 +1506,6 @@ export class TransactionService {
       transactionErrorCodes.rewardRuleInvalid,
       'The effective reward rule must define a transaction reward cap.',
     );
-  }
-
-  private calculateDailyReward(
-    amount: Decimal,
-    rule: RewardRuleRow,
-    rewardCap: Decimal,
-  ): Decimal {
-    let daily = amount
-      .mul(rule.rewardRate)
-      .div(100)
-      .toDecimalPlaces(10, Decimal.ROUND_HALF_UP);
-    const minimum = new Decimal(rule.minimumReward);
-    if (daily.lt(minimum)) daily = minimum;
-    if (daily.gt(rewardCap)) daily = rewardCap;
-    return daily.toDecimalPlaces(10, Decimal.ROUND_HALF_UP);
   }
 }
 

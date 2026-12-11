@@ -155,7 +155,15 @@ export class AdminRewardOpsService {
         ? -1
         : nonArchived.findIndex((candidate) => candidate.id === row.id);
       const chainNext =
-        chainIndex >= 0 ? nonArchived[chainIndex + 1] : undefined;
+        chainIndex < 0
+          ? undefined
+          : nonArchived
+              .slice(chainIndex + 1)
+              .find(
+                (next) =>
+                  next.packageReference === row.packageReference &&
+                  next.merchantBranchId === row.merchantBranchId,
+              );
       const explicitEndMs = row.effectiveTo ? row.effectiveTo.getTime() : null;
       // A version is superseded by the next chain step only when the next
       // version starts before the explicit window end (frozen resolution:
@@ -190,7 +198,10 @@ export class AdminRewardOpsService {
         cap_type: row.capType,
         cap_value: String(row.capValue),
         minimum_reward: String(row.minimumReward),
-        package_reference: derivePackageReference(row.name),
+        package_reference: row.packageReference,
+        ...(row.merchantBranchId
+          ? { merchant_branch_id: row.merchantBranchId }
+          : {}),
         effective_from_utc: row.effectiveFrom.toISOString(),
         effective_from_local: effectiveFromLocal,
         effective_until_utc: windowEnd ? windowEnd.toISOString() : null,
@@ -292,6 +303,7 @@ export class AdminRewardOpsService {
         capValue: '0',
         minimumReward: '0',
         marketId,
+        packageReference: input.package_reference,
         reason: input.reason,
         idempotencyKey,
       });
@@ -392,7 +404,6 @@ export class AdminRewardOpsService {
     }
   }
 }
-
 // ─── Exact-decimal helpers (string only — never float arithmetic) ──
 
 /**
@@ -408,20 +419,4 @@ export function scaledDecimal(value: string): bigint {
     BigInt(whole) * BigInt(REWARD_RATE_SCALE) +
     BigInt(fraction.padEnd(6, '0') || '0')
   );
-}
-
-/**
- * Derive the §7.1 package reference from the deterministic surface name.
- *
- * Exported for direct unit testing; not part of the adapter's public
- * surface.
- */
-export function derivePackageReference(name: string): string | null {
-  if (!name.startsWith(REWARD_RULE_SURFACE_NAME_PREFIX)) return null;
-  if (!name.endsWith(REWARD_RULE_SURFACE_NAME_SUFFIX)) return null;
-  const code = name.slice(
-    REWARD_RULE_SURFACE_NAME_PREFIX.length,
-    name.length - REWARD_RULE_SURFACE_NAME_SUFFIX.length,
-  );
-  return /^[A-F]$/u.test(code) ? code : null;
 }

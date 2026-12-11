@@ -42,5 +42,6 @@
   "0040_commission_dispatch_correction.sql": "150a97294d2b68098e998c482e51be37c61a9d1739a93f8595d9f3fb2cbfd0f3",
   "0041_storefront_and_bank_topup.sql": "359efeb8ed79a11c9f62b4c00d885334ba80547bfc325391db624ae5b378cf5a",
   "0042_merchant_first_listed_at.sql": "e21258fcfeded34b1889f546f4059957c2a0e3ef961fdb064cfe527dd231872c",
-  "0043_member_verified_identity_claims.sql": "5472da7e2240c6010cd768f3617bb725d6e651a2e46989533584a75f597b62f0"
+  "0043_member_verified_identity_claims.sql": "5472da7e2240c6010cd768f3617bb725d6e651a2e46989533584a75f597b62f0",
+  "0044_purchase_reward_settlement.sql": "9f8dee06b038965d9744e69fe7449e34542b404b8dc8cd3aada59d82961a4150"
 }

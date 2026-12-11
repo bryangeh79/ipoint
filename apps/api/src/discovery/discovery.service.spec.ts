@@ -138,7 +138,10 @@ describe('DiscoveryService', () => {
     const sql = query.mock.calls.find(([text]) =>
       text.includes('from merchant_branches'),
     )?.[0];
-    expect(sql).toMatch(/from reward_rule_versions\s+where market_id = \$1/u);
+    expect(sql).toContain('market_id = b.market_id');
+    expect(sql).toContain(
+      'package_reference = packages.reward_package_reference',
+    );
     expect(sql).toContain('archived_at is null');
     expect(sql).toContain('effective_from <= now()');
     expect(sql).toContain('effective_to > now()');

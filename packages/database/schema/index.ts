@@ -359,6 +359,7 @@ export const memberWalletEntryType = pgEnum('member_wallet_entry_type', [
   'ADJUSTMENT',
   'REDEMPTION_DEBIT',
   'REDEMPTION_REFUND',
+  'PENDING_RELEASE',
 ]);
 
 export const dailyJobStatus = pgEnum('daily_job_status', [
@@ -3021,6 +3022,8 @@ export const rewardRuleVersions = pgTable(
     marketId: uuid('market_id').references(() => markets.id, {
       onDelete: 'restrict',
     }),
+    packageReference: text('package_reference'),
+    merchantBranchId: uuid('merchant_branch_id'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => adminUsers.id, { onDelete: 'restrict' }),
@@ -3032,6 +3035,20 @@ export const rewardRuleVersions = pgTable(
       table.marketId,
       table.effectiveFrom,
     ),
+    index('reward_rule_versions_purchase_scope_idx')
+      .on(table.marketId, table.merchantBranchId, table.packageReference, table.effectiveFrom.desc())
+      .where(sql`${table.archivedAt} IS NULL`),
+    foreignKey({
+      columns: [table.merchantBranchId, table.marketId],
+      foreignColumns: [merchantBranches.id, merchantBranches.marketId],
+      name: 'reward_rule_versions_branch_market_fk',
+    }).onDelete('restrict'),
+    check('reward_rule_versions_purchase_scope_check', sql`
+      (${table.packageReference} IS NULL AND ${table.merchantBranchId} IS NULL)
+      OR (${table.marketId} IS NOT NULL AND (
+        (${table.packageReference} IS NOT NULL AND ${table.packageReference} IN ('A','B','C','D','E','F') AND ${table.merchantBranchId} IS NULL)
+        OR (${table.merchantBranchId} IS NOT NULL AND ${table.packageReference} IS NULL)
+      ))`),
     check('reward_rule_versions_rate_check', sql`${table.rewardRate} >= 0`),
     check(
       'reward_rule_versions_cap_value_check',
@@ -3072,6 +3089,7 @@ export const rewardPlans = pgTable(
       .notNull()
       .default('0'),
     capAmount: numeric('cap_amount', { precision: 38, scale: 10 }),
+    nextSettlementBusinessDate: date('next_settlement_business_date'),
     snapshot: jsonb('snapshot'),
     ruleVersionId: uuid('rule_version_id').references(
       () => rewardRuleVersions.id,
@@ -3096,6 +3114,8 @@ export const rewardPlans = pgTable(
       table.status,
     ),
     index('reward_plans_status_idx').on(table.status),
+    index('reward_plans_next_purchase_settlement_idx').on(table.marketId, table.nextSettlementBusinessDate)
+      .where(sql`${table.nextSettlementBusinessDate} IS NOT NULL AND ${table.status} IN ('SCHEDULED', 'ACTIVE')`),
     check('reward_plans_total_earned_check', sql`${table.totalEarned} >= 0`),
   ],
 );
@@ -3215,6 +3235,7 @@ export const rewardDailyAccruals = pgTable(
     marketLocalDate: date('market_local_date').notNull(),
     executedAtUtc: utcTimestamp('executed_at_utc').notNull(),
     amount: numeric('amount', { precision: 38, scale: 10 }).notNull(),
+    appliedRate: numeric('applied_rate', { precision: 38, scale: 10 }),
     ledgerEntryType: memberWalletEntryType('ledger_entry_type').notNull(),
     idempotencyKey: text('idempotency_key').notNull(),
     auditCorrelationId: uuid('audit_correlation_id'),
@@ -3238,6 +3259,7 @@ export const rewardDailyAccruals = pgTable(
       table.marketLocalDate,
     ),
     check('reward_daily_accruals_amount_check', sql`${table.amount} > 0`),
+    check('reward_daily_accruals_applied_rate_check', sql`${table.appliedRate} >= 0`),
     check(
       'reward_daily_accruals_idempotency_check',
       sql`char_length(${table.idempotencyKey}) > 0`,

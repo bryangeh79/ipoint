@@ -49,7 +49,11 @@ const CREDIT_ENTRY_TYPES = new Set([
   'ADJUSTMENT',
   'REDEMPTION_REFUND',
 ]);
-const DEBIT_ENTRY_TYPES = new Set(['REVERSED', 'REDEMPTION_DEBIT']);
+const DEBIT_ENTRY_TYPES = new Set([
+  'REVERSED',
+  'REDEMPTION_DEBIT',
+  'PENDING_RELEASE',
+]);
 
 @Injectable()
 export class AdminReconciliationOpsService {
