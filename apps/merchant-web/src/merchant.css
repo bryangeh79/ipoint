@@ -317,28 +317,19 @@
 }
 
 .merchant-top-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ip-space-0-5);
-  color: var(--ip-color-text);
-  font-weight: 800;
-}
-
-.merchant-top-brand__logo {
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 4.25rem;
-  height: 1.625rem;
-  overflow: hidden;
-  mix-blend-mode: multiply;
+  gap: var(--ip-space-1);
+  color: var(--ip-color-text);
+  font-size: var(--ip-font-size-body-sm);
+  font-weight: 700;
 }
 
-.merchant-top-brand__logo img {
-  flex: none;
-  width: 6rem;
-  max-width: none;
-  height: auto;
+.merchant-top-brand img {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: var(--ip-radius-sm);
 }
 
 .merchant-wordmark {

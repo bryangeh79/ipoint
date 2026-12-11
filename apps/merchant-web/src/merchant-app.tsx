@@ -46,6 +46,7 @@ import {
 import { api, merchantTransactionApi } from './api/client';
 import { money, trimAmount } from './amount';
 import ipointWordmark from './assets/ipoint-wordmark.png';
+import ipointIcon from './assets/ipoint-icon.png';
 import { MerchantIndustryFields } from './merchant-industry-fields';
 import { StorefrontPage, WalletTopups } from './merchant-commerce';
 import { useMerchantMobile } from './mobile';
@@ -133,15 +134,8 @@ export function MerchantApp() {
         <TopBar
           brand={
             <span className="merchant-top-brand">
-              <span className="merchant-top-brand__logo">
-                <img
-                  src={ipointWordmark}
-                  alt="iPoint"
-                  width={1672}
-                  height={941}
-                />
-              </span>
-              <span>Merchant</span>
+              <img src={ipointIcon} alt="" width={36} height={36} />
+              <span>iPoint Merchant</span>
             </span>
           }
           actions={

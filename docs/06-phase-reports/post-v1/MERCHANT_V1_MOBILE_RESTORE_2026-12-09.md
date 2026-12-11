@@ -29,6 +29,14 @@ The mobile merchant sign-in screen uses Bryan's approved horizontal iPoint logo 
 
 The Merchant top bar now uses the same approved horizontal logo asset as sign-in and retains the Merchant label. The change is confined to the Merchant top bar and its styles. Merchant Web typecheck, Vite production build and all 28 tests passed. An authenticated isolated Chromium preview verified image decoding and no horizontal overflow at 320, 390 and 1280 px. The 390 × 844 More view is shown in the local `output/playwright/merchant-header-logo-mobile.png` capture. During login-to-overview smoke testing, the isolated fixture's branch KYC read returned HTTP 500. The logo was verified on the authenticated More view. The KYC issue remains open.
 
+## Merchant KYC status recovery and member-style wordmark
+
+The isolated storefront fixture has 18 append-only synthetic KYC submissions containing only a QA marker. The merchant read assumed a complete snapshot and attempted to mask missing fields, which returned HTTP 500 and blocked the overview. The initial fixture transaction was rolled back by the existing append-only rule. The merchant read now validates current and previous snapshots before projection and returns `data: null` for invalid snapshots while retaining their recorded review status and dates. Complete snapshots still follow the existing masking and resubmission rules. The legacy admin reviewer response and authorization guards were preserved. Astra independently reviewed the read consumers and the evidence-route compatibility concern.
+
+An authenticated Chromium login for Pandan Nook Café against the isolated fixture received HTTP 200 with its existing `APPROVED` review. The overview rendered as Active and the Verification Center rendered Application and KYC as Approved. The top bar uses the byte-identical square member logo asset and the label `iPoint Merchant`. The browser verified the header at 320, 390 and 1280 px and remained on the 390 × 844 overview. Local evidence is `output/playwright/merchant-kyc-repaired-overview.png` and `output/playwright/merchant-kyc-repaired-verification.png`.
+
+All 28 Merchant Web tests, 23 targeted API tests and 10 fresh-database Merchant API integration tests passed. The latter exercised valid KYC submissions, masking, resubmission and access controls. Merchant typecheck and Member-style merchant build and API build passed. The standalone admin KYC review screens and a physical phone were outside this isolated browser check.
+
 ## Merchant checkout camera entry, 2026-12-10
 
 The narrow checkout opens the camera when the cashier selects Scan Member QR after entering the amount. The wide checkout offers Open camera beside the existing QR input. Both use the same decoder and retain token entry through paste or a checkout scanner. A successful scan fills the token field and stops the camera. The existing preview and explicit confirmation steps still control transaction creation.

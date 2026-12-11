@@ -82,6 +82,55 @@ describe('MerchantService', () => {
       }) as unknown,
     });
   });
+
+  it('keeps the approved KYC status and hides invalid stored snapshots', async () => {
+    const date = new Date('2026-12-11T00:00:00Z');
+    const submission = (
+      id: string,
+      version: number,
+      submittedData: unknown,
+    ) => ({
+      id,
+      submissionVersion: version,
+      submittedAt: date,
+      status: 'SUBMITTED',
+      submittedData,
+    });
+    const submissions = [
+      submission('latest', 2, { qa_fixture: true }),
+      submission('previous', 1, {
+        pic_identity: { identity_number: 'PRIVATE' },
+      }),
+    ];
+    const reviews = [
+      {
+        id: 'review',
+        merchantKycSubmissionId: 'latest',
+        reviewerAdminUserId: 'reviewer',
+        decision: 'APPROVED',
+        reason: 'Fixture approved',
+        decidedAt: date,
+      },
+    ];
+    const orderBy = vi
+      .fn()
+      .mockReturnValueOnce({ limit: vi.fn().mockResolvedValue(submissions) })
+      .mockResolvedValueOnce(reviews);
+    const database = {
+      db: { select: () => ({ from: () => ({ where: () => ({ orderBy }) }) }) },
+    } as unknown as DatabaseService;
+
+    await expect(
+      createService(database).getKyc('branch-1'),
+    ).resolves.toMatchObject({
+      current: {
+        status: 'APPROVED',
+        data: null,
+        review: { decision: 'APPROVED' },
+      },
+      previous: { status: 'SUBMITTED', data: null },
+    });
+  });
 });
 
 function databaseWithOwnershipResult(limit: ReturnType<typeof vi.fn>) {

@@ -44,11 +44,12 @@ import type {
   UpdateMerchantProfileDto,
 } from './dto/profile.dto.js';
 import type { RegisterMerchantDto } from './dto/registration.dto.js';
-import type {
-  CreateMerchantDocumentIntentDto,
-  MerchantKycQueueDto,
-  ReviewMerchantKycDto,
-  SubmitMerchantKycDto,
+import {
+  submitMerchantKycSchema,
+  type CreateMerchantDocumentIntentDto,
+  type MerchantKycQueueDto,
+  type ReviewMerchantKycDto,
+  type SubmitMerchantKycDto,
 } from './dto/kyc.dto.js';
 import {
   merchantBadRequest,
@@ -1092,13 +1093,13 @@ export class MerchantService {
     );
     const showFull = currentReview?.decision === 'RESUBMISSION_REQUIRED';
     return {
-      current: kycSubmissionResponse(
+      current: merchantKycSubmissionResponse(
         currentSubmission,
         currentReview,
         !showFull,
       ),
       previous: submissions[1]
-        ? kycSubmissionResponse(
+        ? merchantKycSubmissionResponse(
             submissions[1],
             reviews.find(
               (review) => review.merchantKycSubmissionId === submissions[1]?.id,
@@ -1312,7 +1313,7 @@ export class MerchantService {
       (review) => review.merchantKycSubmissionId === current.submission.id,
     );
     return {
-      ...kycSubmissionResponse(current.submission, currentReview, false),
+      ...kycSubmissionResponse(current.submission, currentReview),
       branch_id: current.branch.id,
       merchant_id: current.branch.merchantId,
       market_id: current.branch.marketId,
@@ -1323,7 +1324,6 @@ export class MerchantService {
               (review) =>
                 review.merchantKycSubmissionId === rows[1]?.submission.id,
             ),
-            false,
           )
         : null,
     };
@@ -2036,19 +2036,30 @@ function merchantDocumentNotFound(): never {
   });
 }
 
-function kycSubmissionResponse(
+function merchantKycSubmissionResponse(
   submission: MerchantKycSubmissionRow,
   review: MerchantKycReviewRow | undefined,
   mask: boolean,
 ) {
-  const data = submission.submittedData as SubmitMerchantKycDto;
+  const snapshot = submitMerchantKycSchema.safeParse(submission.submittedData);
+  const data = snapshot.success ? snapshot.data : null;
+  return {
+    ...kycSubmissionResponse(submission, review),
+    data: data && mask ? maskMerchantKycSnapshot(data) : data,
+  };
+}
+
+function kycSubmissionResponse(
+  submission: MerchantKycSubmissionRow,
+  review: MerchantKycReviewRow | undefined,
+) {
   const reviewReason = review ? decodeKycReviewReason(review.reason) : null;
   return {
     submission_id: submission.id,
     submission_version: submission.submissionVersion,
     status: review?.decision ?? submission.status,
     submitted_at: submission.submittedAt,
-    data: mask ? maskMerchantKycSnapshot(data) : data,
+    data: submission.submittedData as SubmitMerchantKycDto,
     review: review
       ? {
           review_id: review.id,
