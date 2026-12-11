@@ -25,7 +25,7 @@ export const merchantListQuerySchema = z
     region: optionalText,
     openNow: optionalBoolean,
     sort: z
-      .enum(['relevance', 'newest', 'name', 'distance'])
+      .enum(['relevance', 'newest', 'recently-listed', 'name', 'distance'])
       .default('relevance'),
     latitude: latitudeSchema.optional(),
     longitude: longitudeSchema.optional(),

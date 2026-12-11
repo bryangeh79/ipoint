@@ -21,7 +21,12 @@ export enum OpenNowStatus {
   UNKNOWN = 'UNKNOWN',
 }
 
-export type SortOption = 'relevance' | 'newest' | 'name' | 'distance';
+export type SortOption =
+  | 'relevance'
+  | 'newest'
+  | 'recently-listed'
+  | 'name'
+  | 'distance';
 
 export interface MerchantCategorySummary {
   id: string;

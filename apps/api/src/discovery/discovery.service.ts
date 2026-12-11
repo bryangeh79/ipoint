@@ -578,6 +578,9 @@ export class DiscoveryService {
     if (sort === 'newest') {
       return 'b.created_at desc, lower(b.name), b.id';
     }
+    if (sort === 'recently-listed') {
+      return 'coalesce(b.first_listed_at, b.created_at) desc, lower(b.name), b.id';
+    }
     if (sort === 'name') {
       return 'lower(b.name), b.id';
     }

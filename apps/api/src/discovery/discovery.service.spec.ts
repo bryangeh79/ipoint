@@ -201,6 +201,21 @@ describe('DiscoveryService', () => {
     );
   });
 
+  it('sorts newly listed public merchants by first listing with a legacy fallback', async () => {
+    const { service, query } = makeService();
+    await service.listMerchants(accountId, {
+      ...baseFilters,
+      sort: 'recently-listed',
+    });
+    const discoveryCall = query.mock.calls.find(([text]) =>
+      text.includes('from merchant_branches'),
+    );
+    expect(discoveryCall?.[0]).toContain(
+      'order by coalesce(b.first_listed_at, b.created_at) desc, lower(b.name), b.id',
+    );
+    expect(discoveryCall?.[0]).toContain('b.is_publicly_visible = true');
+  });
+
   it('openNow filter uses the market timezone schedule', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-20T02:00:00.000Z'));

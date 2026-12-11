@@ -28,6 +28,10 @@ vi.mock('react-i18next', () => {
     'merchants.searchLabel': 'Search merchants',
     'merchants.categoryAll': 'All Categories',
     'merchants.categories': 'Categories',
+    'merchants.clearCategory': 'Clear category',
+    'merchants.newStores': 'New merchants',
+    'merchants.browseIndustries': 'Browse by industry',
+    'merchants.viewAll': 'View all',
     'merchants.channelFilter': 'Shopping channel',
     'merchants.channelAll': 'All channels',
     'merchants.channelOnline': 'Online',
@@ -112,6 +116,19 @@ function renderPage(initialUrl = '/merchants') {
   );
 }
 
+function mockMerchantRequests(
+  handler: (path: string) => ReturnType<typeof apiClient.get>,
+  newStores: MerchantListItem[] = [],
+) {
+  return vi
+    .spyOn(apiClient, 'get')
+    .mockImplementation((path) =>
+      path.includes('sort=recently-listed')
+        ? Promise.resolve({ data: makePaginated(newStores) })
+        : handler(path),
+    );
+}
+
 // ===== STATE RENDERING =====
 
 describe('MerchantListPage — state rendering', () => {
@@ -121,7 +138,7 @@ describe('MerchantListPage — state rendering', () => {
 
   it('shows page title', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -140,7 +157,7 @@ describe('MerchantListPage — state rendering', () => {
 
   it('shows merchant cards when data loads', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -159,7 +176,7 @@ describe('MerchantListPage — state rendering', () => {
   });
 
   it('shows configured images and daily rates with a reserved fallback for missing media', async () => {
-    vi.spyOn(apiClient, 'get').mockImplementation((path) =>
+    mockMerchantRequests((path) =>
       Promise.resolve({
         data: path.includes('merchant-categories')
           ? []
@@ -200,7 +217,7 @@ describe('MerchantListPage — state rendering', () => {
 
   it('shows result count', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -224,7 +241,7 @@ describe('MerchantListPage — state rendering', () => {
 
   it('shows error state on API failure', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -240,7 +257,7 @@ describe('MerchantListPage — state rendering', () => {
 
   it('shows retry button on error', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -254,7 +271,7 @@ describe('MerchantListPage — state rendering', () => {
 
   it('shows empty state when no merchants found', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -273,7 +290,7 @@ describe('MerchantListPage — state rendering', () => {
 
   it('shows empty state description', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -300,27 +317,73 @@ describe('MerchantListPage — category filter', () => {
     vi.restoreAllMocks();
   });
 
+  it('previews four new merchants, limits the panel to ten, and groups the other merchants', async () => {
+    vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
+    const recent = Array.from({ length: 11 }, (_, index) =>
+      makeMerchant(`new-${index + 1}`),
+    );
+    mockMerchantRequests(
+      (path) =>
+        Promise.resolve({
+          data: path.includes('/members/merchant-categories')
+            ? []
+            : makePaginated([recent[0]!, makeMerchant('established')]),
+        }),
+      recent,
+    );
+    renderPage();
+
+    const newSection = await screen.findByRole('region', {
+      name: 'New merchants',
+    });
+    expect(within(newSection).getAllByRole('link')).toHaveLength(4);
+    const industry = await screen.findByRole('region', {
+      name: 'Browse by industry',
+    });
+    expect(
+      within(industry).getByRole('heading', { name: 'Food' }),
+    ).toBeVisible();
+    expect(
+      within(industry).getByRole('link', { name: 'Merchant established' }),
+    ).toBeVisible();
+    expect(
+      within(industry).queryByRole('link', { name: 'Merchant new-1' }),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(
+      within(newSection).getByRole('button', { name: 'View all' }),
+    );
+    const panel = screen.getByRole('dialog', { name: 'New merchants' });
+    expect(within(panel).getAllByRole('link')).toHaveLength(10);
+    expect(
+      within(panel).queryByRole('link', { name: 'Merchant new-11' }),
+    ).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('uses market categories as single-tap filters and preserves the channel', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
     const categories: CategoryResponse[] = [
       { id: 'c1', code: 'food', name: 'Food', sortOrder: 1 },
       { id: 'c2', code: 'retail', name: 'Retail', sortOrder: 2 },
     ];
-    const request = vi
-      .spyOn(apiClient, 'get')
-      .mockImplementation((path: string) => {
-        if (path.includes('/members/merchant-categories')) {
-          return Promise.resolve({ data: categories });
-        }
-        if (path.includes('/members/merchants')) {
-          return Promise.resolve({
-            data: makePaginated([makeMerchant('m1')]),
-          });
-        }
-        return Promise.reject(new Error('Unknown path'));
-      });
+    const request = mockMerchantRequests((path: string) => {
+      if (path.includes('/members/merchant-categories')) {
+        return Promise.resolve({ data: categories });
+      }
+      if (path.includes('/members/merchants')) {
+        return Promise.resolve({
+          data: makePaginated([makeMerchant('m1')]),
+        });
+      }
+      return Promise.reject(new Error('Unknown path'));
+    });
     renderPage('/merchants?status=offline');
-    const categoriesGroup = await screen.findByRole('group', {
+    await userEvent.click(
+      screen.getByRole('button', { name: 'All Categories' }),
+    );
+    const categoriesGroup = await screen.findByRole('dialog', {
       name: 'Categories',
     });
     const food = within(categoriesGroup).getByRole('button', { name: 'Food' });
@@ -332,8 +395,10 @@ describe('MerchantListPage — category filter', () => {
       screen.getByRole('combobox', { name: 'Shopping channel' }),
     ).toHaveValue('offline');
     await userEvent.click(food);
-    expect(food).toHaveAttribute('aria-pressed', 'true');
-    expect(all).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Food' }),
+    ).toBeVisible();
     expect(request).toHaveBeenLastCalledWith(
       '/members/merchants?page=1&pageSize=20&category=food&isOffline=true',
       expect.any(Object),
@@ -341,8 +406,10 @@ describe('MerchantListPage — category filter', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Clear filters' }),
     );
-    expect(all).toHaveAttribute('aria-pressed', 'true');
-    expect(request).toHaveBeenLastCalledWith(
+    expect(
+      screen.getByRole('button', { name: 'All Categories' }),
+    ).toBeVisible();
+    expect(request).toHaveBeenCalledWith(
       '/members/merchants?page=1&pageSize=20',
       expect.any(Object),
     );
@@ -350,7 +417,7 @@ describe('MerchantListPage — category filter', () => {
 
   it('keeps loaded merchants available when the next page fails and retries that page', async () => {
     let pageAttempts = 0;
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('merchant-categories'))
         return Promise.resolve({ data: [] });
       if (path.includes('page=1')) {
@@ -382,7 +449,7 @@ describe('MerchantListPage — category filter', () => {
 
   it('merchants API is called with correct params', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -421,7 +488,7 @@ describe('MerchantListPage — offline banner', () => {
   });
 
   it('shows offline banner when offline', async () => {
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -452,7 +519,7 @@ describe('MerchantListPage — keyboard navigation', () => {
   });
 
   it('merchant card is a native link to its detail page', async () => {
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -475,7 +542,7 @@ describe('MerchantListPage — keyboard navigation', () => {
 
   it('opens merchant details with Enter', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -508,7 +575,7 @@ describe('MerchantListPage — accessibility', () => {
 
   it('search field has associated label', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -558,7 +625,7 @@ describe('MerchantListPage — security', () => {
   });
 
   it('no merchant data written to localStorage', async () => {
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -583,7 +650,7 @@ describe('MerchantListPage — security', () => {
   });
 
   it('no merchant data written to sessionStorage', async () => {
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }
@@ -608,7 +675,7 @@ describe('MerchantListPage — security', () => {
   });
 
   it('no internal IDs exposed in DOM', async () => {
-    vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+    mockMerchantRequests((path: string) => {
       if (path.includes('/members/merchant-categories')) {
         return Promise.resolve({ data: [] });
       }

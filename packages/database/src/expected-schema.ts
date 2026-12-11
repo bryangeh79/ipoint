@@ -513,6 +513,7 @@ export const expectedSchema = {
     'created_at',
     'updated_at',
     'is_publicly_visible',
+    'first_listed_at',
     'is_online',
     'is_offline',
     'coordinates',

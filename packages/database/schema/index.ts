@@ -1632,6 +1632,7 @@ export const merchantBranches = pgTable(
       .notNull()
       .default('PENDING_APPLICATION'),
     isPubliclyVisible: boolean('is_publicly_visible').notNull().default(false),
+    firstListedAt: utcTimestamp('first_listed_at'),
     isOnline: boolean('is_online').notNull().default(false),
     isOffline: boolean('is_offline').notNull().default(false),
     coordinates: point('coordinates', { mode: 'xy' }),

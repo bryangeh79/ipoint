@@ -40,5 +40,6 @@
   "0038_reconciliation.sql": "5ba8cc0454acd26dca9212536aea1951b6795eaf2885b12b74c92dc0004c3579",
   "0039_risk_controls.sql": "2e17d45eb0b055197b3e319006184b8af1385a047ec7aef1e22ca4b868ad4f16",
   "0040_commission_dispatch_correction.sql": "150a97294d2b68098e998c482e51be37c61a9d1739a93f8595d9f3fb2cbfd0f3",
-  "0041_storefront_and_bank_topup.sql": "359efeb8ed79a11c9f62b4c00d885334ba80547bfc325391db624ae5b378cf5a"
+  "0041_storefront_and_bank_topup.sql": "359efeb8ed79a11c9f62b4c00d885334ba80547bfc325391db624ae5b378cf5a",
+  "0042_merchant_first_listed_at.sql": "e21258fcfeded34b1889f546f4059957c2a0e3ef961fdb064cfe527dd231872c"
 }

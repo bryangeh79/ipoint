@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -6,13 +6,22 @@ import {
   Badge,
   Button,
   Card,
+  Drawer,
   EmptyState,
   PageHeader,
   SearchField,
   Select,
   Skeleton,
 } from '@ipoint/ui';
-import { Check, ChevronRight, LayoutGrid, MapPin, Store } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  LayoutGrid,
+  MapPin,
+  Store,
+  X,
+} from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useStorefrontImage } from '../api/use-storefront-image';
 import {
@@ -32,6 +41,10 @@ type FetchState =
   | 'loading-more'
   | 'page-error';
 
+const NEW_STORES_LIMIT = 10;
+const NEW_STORES_PREVIEW = 4;
+const INDUSTRY_PREVIEW = 3;
+
 export function MerchantListPage() {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -48,9 +61,15 @@ export function MerchantListPage() {
   const [result, setResult] =
     useState<PaginatedResponse<MerchantListItem> | null>(null);
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
+  const [panel, setPanel] = useState<'categories' | 'new' | null>(null);
+  const closePanel = useCallback(() => setPanel(null), []);
+  const [newStores, setNewStores] = useState<MerchantListItem[]>([]);
+  const [newStoresError, setNewStoresError] = useState(false);
+  const [newStoresAttempt, setNewStoresAttempt] = useState(0);
   const [fetchState, setFetchState] = useState<FetchState>('loading');
   const [online, setOnline] = useState(navigator.onLine);
   const pendingRequest = useRef<AbortController | null>(null);
+  const filtersRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const updateOnline = () => setOnline(navigator.onLine);
@@ -126,6 +145,26 @@ export function MerchantListPage() {
     return () => pendingRequest.current?.abort();
   }, [fetchMerchants]);
 
+  useEffect(() => {
+    if (filtered) return;
+    const controller = new AbortController();
+    setNewStoresError(false);
+    void apiClient
+      .get<
+        PaginatedResponse<MerchantListItem>
+      >(`/members/merchants?page=1&pageSize=${NEW_STORES_LIMIT}&sort=recently-listed`, { signal: controller.signal })
+      .then(
+        ({ data }) => {
+          if (!controller.signal.aborted)
+            setNewStores(data.items.slice(0, NEW_STORES_LIMIT));
+        },
+        () => {
+          if (!controller.signal.aborted) setNewStoresError(true);
+        },
+      );
+    return () => controller.abort();
+  }, [filtered, newStoresAttempt]);
+
   const updateFilter = useCallback(
     (field: 'q' | 'category' | 'status', value: string) => {
       setSearchParams(
@@ -167,10 +206,46 @@ export function MerchantListPage() {
 
   const list =
     fetchState === 'loading' || fetchState === 'error' ? null : result;
-  const listedCategory = categories.some(
+  const selectedCategory = categories.find(
     (category) => category.code === categoryFilter,
   );
   const returnState = { merchantListSearch: searchParams.toString() };
+  const newStoreIds = new Set(newStores.map((store) => store.merchantId));
+  const byCategory = new Map<
+    string,
+    { name: string; stores: MerchantListItem[] }
+  >();
+  const uncategorized: MerchantListItem[] = [];
+  if (!filtered) {
+    for (const merchant of list?.items ?? []) {
+      if (newStoreIds.has(merchant.merchantId)) continue;
+      const category = merchant.category;
+      if (!category) {
+        uncategorized.push(merchant);
+        continue;
+      }
+      const group = byCategory.get(category.code);
+      if (group) group.stores.push(merchant);
+      else
+        byCategory.set(category.code, {
+          name: category.name,
+          stores: [merchant],
+        });
+    }
+  }
+  const categoryOrder = new Map(
+    categories.map((category, index) => [category.code, index]),
+  );
+  const industryGroups = [...byCategory.entries()].sort(
+    ([left], [right]) =>
+      (categoryOrder.get(left) ?? Infinity) -
+        (categoryOrder.get(right) ?? Infinity) || left.localeCompare(right),
+  );
+
+  function selectCategory(code: string) {
+    updateFilter('category', code);
+    closePanel();
+  }
 
   return (
     <div className="ip-merchant-discovery">
@@ -182,7 +257,7 @@ export function MerchantListPage() {
         </Alert>
       )}
 
-      <div className="ip-merchant-filters">
+      <div className="ip-merchant-filters" ref={filtersRef}>
         <div className="ip-merchant-filters__search">
           <SearchField
             value={searchQuery}
@@ -194,45 +269,46 @@ export function MerchantListPage() {
             label={t('merchants.searchLabel')}
             placeholder={t('merchants.searchPlaceholder')}
           />
-          {(categories.length > 0 || categoryFilter) && (
-            <div
-              className="ip-merchant-categories"
-              role="group"
-              aria-label={t('merchants.categories')}
-            >
-              <button
-                type="button"
-                aria-pressed={!categoryFilter}
-                onClick={() => updateFilter('category', '')}
+          <div className="ip-merchant-filter-controls">
+            <div className="ip-merchant-category-control">
+              <Button
+                variant="secondary"
+                aria-haspopup="dialog"
+                aria-expanded={panel === 'categories'}
+                onClick={() => setPanel('categories')}
               >
                 <LayoutGrid size={16} aria-hidden="true" />
-                {t('merchants.categoryAll')}
-              </button>
-              {categoryFilter && !listedCategory && (
+                <span>
+                  {selectedCategory?.name ??
+                    t(
+                      categoryFilter
+                        ? 'merchants.categorySelected'
+                        : 'merchants.categoryAll',
+                    )}
+                </span>
+                <ChevronDown size={14} aria-hidden="true" />
+              </Button>
+              {categoryFilter && (
                 <button
                   type="button"
-                  aria-pressed="true"
-                  onClick={() => updateFilter('category', '')}
+                  className="ip-merchant-clear-category"
+                  aria-label={t('merchants.clearCategory')}
+                  onClick={() => selectCategory('')}
                 >
-                  <Check size={16} aria-hidden="true" />
-                  {t('merchants.categorySelected')}
+                  <X size={16} aria-hidden="true" />
                 </button>
               )}
-              {categories.map((category) => (
-                <button
-                  type="button"
-                  key={category.id}
-                  aria-pressed={category.code === categoryFilter}
-                  onClick={() => updateFilter('category', category.code)}
-                >
-                  {category.code === categoryFilter && (
-                    <Check size={16} aria-hidden="true" />
-                  )}
-                  {category.name}
-                </button>
-              ))}
             </div>
-          )}
+            <Select
+              aria-label={t('merchants.channelFilter')}
+              value={channelFilter}
+              onChange={(event) => updateFilter('status', event.target.value)}
+            >
+              <option value="">{t('merchants.channelAll')}</option>
+              <option value="online">{t('merchants.channelOnline')}</option>
+              <option value="offline">{t('merchants.channelInStore')}</option>
+            </Select>
+          </div>
         </div>
 
         <div className="ip-merchant-filters__results">
@@ -250,17 +326,104 @@ export function MerchantListPage() {
               </button>
             )}
           </div>
-          <Select
-            aria-label={t('merchants.channelFilter')}
-            value={channelFilter}
-            onChange={(event) => updateFilter('status', event.target.value)}
-          >
-            <option value="">{t('merchants.channelAll')}</option>
-            <option value="online">{t('merchants.channelOnline')}</option>
-            <option value="offline">{t('merchants.channelInStore')}</option>
-          </Select>
         </div>
       </div>
+
+      <Drawer
+        placement="bottom"
+        className="ip-merchant-sheet"
+        open={panel === 'categories'}
+        onClose={closePanel}
+        title={t('merchants.categories')}
+        closeLabel={t('common.close')}
+      >
+        <div className="ip-merchant-category-grid">
+          {[
+            { id: 'all', code: '', name: t('merchants.categoryAll') },
+            ...categories,
+          ].map((category) => (
+            <Button
+              key={category.id}
+              variant={
+                categoryFilter === category.code ? 'primary' : 'secondary'
+              }
+              aria-pressed={categoryFilter === category.code}
+              onClick={() => selectCategory(category.code)}
+            >
+              {categoryFilter === category.code ? (
+                <Check size={16} aria-hidden="true" />
+              ) : (
+                <Store size={16} aria-hidden="true" />
+              )}
+              <span>{category.name}</span>
+            </Button>
+          ))}
+        </div>
+      </Drawer>
+
+      {!filtered && newStoresError && list && list.items.length > 0 && (
+        <Alert tone="warning" title={t('merchants.newStoresError')}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setNewStoresAttempt((attempt) => attempt + 1)}
+          >
+            {t('merchants.retryLoad')}
+          </Button>
+        </Alert>
+      )}
+
+      {!filtered && newStores.length > 0 && (
+        <section
+          aria-labelledby="merchant-new-heading"
+          className="ip-merchant-section"
+        >
+          <div className="ip-merchant-section__heading">
+            <h2 id="merchant-new-heading">{t('merchants.newStores')}</h2>
+            {newStores.length > NEW_STORES_PREVIEW && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-haspopup="dialog"
+                onClick={() => setPanel('new')}
+              >
+                {t('merchants.viewAll')}
+              </Button>
+            )}
+          </div>
+          <ul className="ip-merchant-new-grid">
+            {newStores.slice(0, NEW_STORES_PREVIEW).map((merchant) => (
+              <li key={merchant.merchantId}>
+                <MerchantResult
+                  merchant={merchant}
+                  returnState={returnState}
+                  compact
+                />
+              </li>
+            ))}
+          </ul>
+          <Drawer
+            placement="bottom"
+            className="ip-merchant-sheet"
+            open={panel === 'new'}
+            onClose={closePanel}
+            title={t('merchants.newStores')}
+            closeLabel={t('common.close')}
+          >
+            <ul className="ip-merchant-new-grid">
+              {newStores.map((merchant) => (
+                <li key={merchant.merchantId}>
+                  <MerchantResult
+                    merchant={merchant}
+                    returnState={returnState}
+                    compact
+                  />
+                </li>
+              ))}
+            </ul>
+          </Drawer>
+        </section>
+      )}
 
       {fetchState === 'loading' && (
         <div
@@ -304,7 +467,7 @@ export function MerchantListPage() {
         />
       )}
 
-      {list && list.items.length > 0 && (
+      {filtered && list && list.items.length > 0 && (
         <ul className="ip-merchant-list" aria-label={t('merchants.title')}>
           {list.items.map((merchant) => (
             <li key={merchant.merchantId}>
@@ -312,6 +475,60 @@ export function MerchantListPage() {
             </li>
           ))}
         </ul>
+      )}
+
+      {!filtered && (industryGroups.length > 0 || uncategorized.length > 0) && (
+        <section
+          aria-labelledby="merchant-industry-heading"
+          className="ip-merchant-section"
+        >
+          <h2 id="merchant-industry-heading">
+            {t('merchants.browseIndustries')}
+          </h2>
+          {industryGroups.map(([code, { name, stores }]) => (
+            <div className="ip-merchant-industry" key={code}>
+              <div className="ip-merchant-section__heading">
+                <h3>{name}</h3>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t('merchants.viewCategory', { category: name })}
+                  onClick={() => {
+                    selectCategory(code);
+                    filtersRef.current?.scrollIntoView?.({ block: 'start' });
+                  }}
+                >
+                  {t('merchants.viewAll')}
+                </Button>
+              </div>
+              <ul className="ip-merchant-list">
+                {stores.slice(0, INDUSTRY_PREVIEW).map((merchant) => (
+                  <li key={merchant.merchantId}>
+                    <MerchantResult
+                      merchant={merchant}
+                      returnState={returnState}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          {uncategorized.length > 0 && (
+            <div className="ip-merchant-industry">
+              <h3>{t('merchants.otherStores')}</h3>
+              <ul className="ip-merchant-list">
+                {uncategorized.map((merchant) => (
+                  <li key={merchant.merchantId}>
+                    <MerchantResult
+                      merchant={merchant}
+                      returnState={returnState}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
       )}
 
       {list && list.page < list.totalPages && (
@@ -341,9 +558,11 @@ export function MerchantListPage() {
 function MerchantResult({
   merchant,
   returnState,
+  compact = false,
 }: {
   merchant: MerchantListItem;
   returnState: { merchantListSearch: string };
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const [failedImage, setFailedImage] = useState<string | null>(null);
@@ -360,11 +579,11 @@ function MerchantResult({
         : merchant.isOffline
           ? t('merchants.channelInStore')
           : null;
-  const descriptionId = `merchant-meta-${encodeURIComponent(merchant.merchantId)}`;
+  const descriptionId = useId();
 
   return (
     <Link
-      className="ip-card ip-card--interactive ip-merchant-card"
+      className={`ip-card ip-card--interactive ip-merchant-card${compact ? ' ip-merchant-card--compact' : ''}`}
       to={`/merchants/${encodeURIComponent(merchant.merchantId)}`}
       state={returnState}
       aria-label={`${merchant.displayName}${branchName ? ` - ${branchName}` : ''}`}
@@ -395,40 +614,43 @@ function MerchantResult({
               {merchant.category.name}
             </span>
           )}
-          {reward && (
+          {!compact && reward && (
             <span className="ip-merchant-card__reward">
               <strong>{reward}</strong> {t('merchants.dailyReward')}
             </span>
           )}
-          {(channelLabel ||
-            merchant.openNow === 'OPEN' ||
-            merchant.openNow === 'CLOSED' ||
-            merchant.distance !== undefined) && (
-            <div className="ip-merchant-card__meta">
-              {channelLabel && <span>{channelLabel}</span>}
-              {merchant.openNow === 'OPEN' && (
-                <Badge tone="success">{t('merchants.open')}</Badge>
-              )}
-              {merchant.openNow === 'CLOSED' && (
-                <Badge tone="neutral">{t('merchants.closed')}</Badge>
-              )}
-              {merchant.distance !== undefined && (
-                <span className="ip-merchant-card__distance">
-                  <MapPin size={13} aria-hidden="true" />
-                  {t('merchants.distanceKm', {
-                    distance: merchant.distance.toFixed(1),
-                  })}
-                </span>
-              )}
-            </div>
-          )}
+          {!compact &&
+            (channelLabel ||
+              merchant.openNow === 'OPEN' ||
+              merchant.openNow === 'CLOSED' ||
+              merchant.distance !== undefined) && (
+              <div className="ip-merchant-card__meta">
+                {channelLabel && <span>{channelLabel}</span>}
+                {merchant.openNow === 'OPEN' && (
+                  <Badge tone="success">{t('merchants.open')}</Badge>
+                )}
+                {merchant.openNow === 'CLOSED' && (
+                  <Badge tone="neutral">{t('merchants.closed')}</Badge>
+                )}
+                {merchant.distance !== undefined && (
+                  <span className="ip-merchant-card__distance">
+                    <MapPin size={13} aria-hidden="true" />
+                    {t('merchants.distanceKm', {
+                      distance: merchant.distance.toFixed(1),
+                    })}
+                  </span>
+                )}
+              </div>
+            )}
         </div>
       </div>
-      <ChevronRight
-        className="ip-merchant-card__action"
-        size={18}
-        aria-hidden="true"
-      />
+      {!compact && (
+        <ChevronRight
+          className="ip-merchant-card__action"
+          size={18}
+          aria-hidden="true"
+        />
+      )}
     </Link>
   );
 }
