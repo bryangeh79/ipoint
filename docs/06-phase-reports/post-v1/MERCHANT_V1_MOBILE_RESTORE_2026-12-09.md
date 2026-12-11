@@ -25,6 +25,10 @@ Three Playwright cases passed against Nest and a separate PostgreSQL test databa
 
 The mobile merchant sign-in screen uses Bryan's approved horizontal iPoint logo above the Merchant label. The isolated desktop PWA preview serves the updated build. Chromium verified the wordmark loads at 320, 390 and 475 px with no horizontal overflow, the login controls are visible, and registration can return to sign-in. The PWA service worker was active. The production build and all 25 merchant web tests passed. Screenshot evidence is local at `output/playwright/merchant-pwa-login-logo.png`.
 
+## Merchant top-bar wordmark
+
+The Merchant top bar now uses the same approved horizontal logo asset as sign-in and retains the Merchant label. The change is confined to the Merchant top bar and its styles. Merchant Web typecheck, Vite production build and all 28 tests passed. An authenticated isolated Chromium preview verified image decoding and no horizontal overflow at 320, 390 and 1280 px. The 390 × 844 More view is shown in the local `output/playwright/merchant-header-logo-mobile.png` capture. During login-to-overview smoke testing, the isolated fixture's branch KYC read returned HTTP 500. The logo was verified on the authenticated More view. The KYC issue remains open.
+
 ## Merchant checkout camera entry, 2026-12-10
 
 The narrow checkout opens the camera when the cashier selects Scan Member QR after entering the amount. The wide checkout offers Open camera beside the existing QR input. Both use the same decoder and retain token entry through paste or a checkout scanner. A successful scan fills the token field and stops the camera. The existing preview and explicit confirmation steps still control transaction creation.

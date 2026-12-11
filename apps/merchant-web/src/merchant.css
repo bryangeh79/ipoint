@@ -316,6 +316,31 @@
   color: var(--ip-color-text);
 }
 
+.merchant-top-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ip-space-0-5);
+  color: var(--ip-color-text);
+  font-weight: 800;
+}
+
+.merchant-top-brand__logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 4.25rem;
+  height: 1.625rem;
+  overflow: hidden;
+  mix-blend-mode: multiply;
+}
+
+.merchant-top-brand__logo img {
+  flex: none;
+  width: 6rem;
+  max-width: none;
+  height: auto;
+}
+
 .merchant-wordmark {
   display: inline-flex;
   align-items: baseline;

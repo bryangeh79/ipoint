@@ -131,7 +131,19 @@ export function MerchantApp() {
       className={`merchant-app${signInScreen ? ' merchant-app--access' : ''}`}
       topBar={
         <TopBar
-          brand={<Wordmark />}
+          brand={
+            <span className="merchant-top-brand">
+              <span className="merchant-top-brand__logo">
+                <img
+                  src={ipointWordmark}
+                  alt="iPoint"
+                  width={1672}
+                  height={941}
+                />
+              </span>
+              <span>Merchant</span>
+            </span>
+          }
           actions={
             !mobile ? (
               <Badge tone={api.tokens ? 'success' : 'warning'}>
