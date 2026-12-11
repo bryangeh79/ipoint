@@ -1,4 +1,5 @@
 import {
+  ApiError,
   type AdminKycOpsActionId,
   type AdminKycOpsCaseDetailDto,
 } from '@ipoint/api-client';
@@ -83,8 +84,10 @@ export function MemberKycDetailPage() {
     ok: boolean;
     message: string;
   } | null>(null);
-  const [evidenceDetail, setEvidenceDetail] =
-    useState<AdminKycOpsCaseDetailDto | null>(null);
+  const [evidenceSnapshot, setEvidenceSnapshot] = useState<{
+    detail: AdminKycOpsCaseDetailDto;
+    requestKey: number;
+  } | null>(null);
 
   const permissions = session.bootstrap?.effectivePermissions ?? [];
   const canWrite = canPerformSensitiveAdminWrite(environment);
@@ -93,6 +96,7 @@ export function MemberKycDetailPage() {
     if (!marketId || !caseId) return;
     let cancelled = false;
     setLoad({ status: 'loading' });
+    setEvidenceSnapshot(null);
     adminKycOpsApi
       .memberKycDetail(caseId)
       .then((detail) => {
@@ -129,6 +133,12 @@ export function MemberKycDetailPage() {
   const onActionError = useCallback((error: unknown) => {
     const copy = kycErrorCopy(error);
     setFeedback({ ok: false, message: `${copy.title}: ${copy.description}` });
+    if (
+      error instanceof ApiError &&
+      error.body.code === 'ADMIN_KYC_IDENTITY_CONFLICT'
+    ) {
+      setRequestKey((key) => key + 1);
+    }
   }, []);
 
   if (load.status === 'loading') {
@@ -158,7 +168,63 @@ export function MemberKycDetailPage() {
 
   const detail = load.detail;
   // Full identity fields are shown ONLY from the audited evidence response.
+  const evidenceDetail =
+    gate.allowed &&
+    evidenceSnapshot?.requestKey === requestKey &&
+    evidenceSnapshot.detail.id === caseId &&
+    evidenceSnapshot.detail.marketId === marketId
+      ? evidenceSnapshot.detail
+      : null;
   const shown = evidenceDetail ?? detail;
+  const duplicateIdentityReview =
+    detail.status === 'UNDER_REVIEW' &&
+    detail.history.some(
+      (event) =>
+        event.eventType === 'MANUAL_REVIEW_REQUIRED' &&
+        event.metadata.caseVersion === detail.version,
+    );
+  const reviewActions = (
+    <Card
+      className="admin-kyc-section"
+      aria-labelledby="admin-kyc-actions-heading"
+    >
+      <h2 id="admin-kyc-actions-heading">Review actions</h2>
+      {duplicateIdentityReview && (
+        <Alert tone="warning" title="Manual review required">
+          <p>The submitted document matches an existing verified identity claim.</p>
+          <p>Request more information about this application or reject it.</p>
+        </Alert>
+      )}
+      {!canWrite && (
+        <Alert tone="warning" title="Read-only environment" role="status">
+          Open the online desktop Admin Web to take a review action.
+        </Alert>
+      )}
+      <div className="admin-kyc-actions">
+        {actions
+          .filter(
+            (state) =>
+              !duplicateIdentityReview ||
+              state.id === 'request-more-info' ||
+              state.id === 'reject',
+          )
+          .map((state) =>
+            state.available ? (
+              <MemberKycActionForm
+                key={state.id}
+                actionId={state.id}
+                label={state.label}
+                caseId={detail.id}
+                onUpdated={onUpdated}
+                onError={onActionError}
+              />
+            ) : (
+              <MemberKycActionUnavailable key={state.id} state={state} />
+            ),
+          )}
+      </div>
+    </Card>
+  );
 
   return (
     <section
@@ -187,6 +253,8 @@ export function MemberKycDetailPage() {
           {feedback.message}
         </Alert>
       ) : null}
+
+      {duplicateIdentityReview && reviewActions}
 
       <Card
         className="admin-kyc-section"
@@ -351,34 +419,7 @@ export function MemberKycDetailPage() {
         )}
       </Card>
 
-      <Card
-        className="admin-kyc-section"
-        aria-labelledby="admin-kyc-actions-heading"
-      >
-        <h2 id="admin-kyc-actions-heading">Review actions</h2>
-        {!canWrite ? (
-          <Alert tone="warning" title="Read-only environment" role="status">
-            Review actions require the online desktop Admin Web (not the
-            read-only PWA). No write was queued or replayed.
-          </Alert>
-        ) : null}
-        <div className="admin-kyc-actions">
-          {actions.map((state) =>
-            state.available ? (
-              <MemberKycActionForm
-                key={state.id}
-                actionId={state.id}
-                label={state.label}
-                caseId={detail.id}
-                onUpdated={onUpdated}
-                onError={onActionError}
-              />
-            ) : (
-              <MemberKycActionUnavailable key={state.id} state={state} />
-            ),
-          )}
-        </div>
-      </Card>
+      {!duplicateIdentityReview && reviewActions}
 
       <Card
         className="admin-kyc-section"
@@ -395,7 +436,10 @@ export function MemberKycDetailPage() {
           marketId={marketId}
           permitted={gate.allowed}
           onLoaded={(evidence) =>
-            setEvidenceDetail(evidence as AdminKycOpsCaseDetailDto)
+            setEvidenceSnapshot({
+              detail: evidence as AdminKycOpsCaseDetailDto,
+              requestKey,
+            })
           }
           fetchEvidence={(input) =>
             adminKycOpsApi.memberKycEvidence(caseId ?? '', input)
@@ -482,8 +526,9 @@ function MemberKycActionForm({
             />
           </FormField>
           <p className="admin-kyc-muted">
-            Retries reuse the same idempotency key; a new key is issued only
-            after the server confirms the outcome.
+            {actionId === 'request-more-info' || actionId === 'reject'
+              ? 'The member receives standard instructions for this outcome. This reason stays in the internal review record.'
+              : 'Retries reuse the same idempotency key until the server confirms the outcome.'}
           </p>
           <div className="admin-kyc-action__buttons">
             <Button type="submit" disabled={submitting || !reason.trim()}>

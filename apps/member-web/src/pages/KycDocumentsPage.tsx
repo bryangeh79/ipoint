@@ -103,7 +103,8 @@ interface SelectedFile {
 export function KycDocumentsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { state, fetchKyc } = useKyc();
+  const { state } = useKyc();
+  const addingMoreInformation = state.data?.status === 'MORE_INFO_REQUIRED';
   const { uploadState, upload, cancel, clearError } = useDocumentUpload();
 
   const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
@@ -115,9 +116,6 @@ export function KycDocumentsPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const beforeUnloadHandlerRef = useRef<
-    ((e: BeforeUnloadEvent) => void) | null
-  >(null);
 
   // Sync uploaded docs from KYC state
   useEffect(() => {
@@ -126,23 +124,21 @@ export function KycDocumentsPage() {
     }
   }, [state.data?.documents]);
 
-  // Handle beforeunload to cancel uploads
   useEffect(() => {
+    if (!uploadState.isUploading) return;
     const handler = (e: BeforeUnloadEvent) => {
-      if (uploadState.isUploading) {
-        cancel();
-        e.preventDefault();
-        e.returnValue = '';
-      }
+      e.preventDefault();
+      e.returnValue = '';
     };
-    beforeUnloadHandlerRef.current = handler;
     window.addEventListener('beforeunload', handler);
+    window.addEventListener('pagehide', cancel);
     return () => {
       window.removeEventListener('beforeunload', handler);
-      // Abort any in-flight upload on unmount
-      cancel();
+      window.removeEventListener('pagehide', cancel);
     };
   }, [uploadState.isUploading, cancel]);
+
+  useEffect(() => () => cancel(), [cancel]);
 
   const handleFileSelect = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -226,16 +222,21 @@ export function KycDocumentsPage() {
   return (
     <div>
       <PageHeader
-        title={t('kyc.documents.title')}
+        title={t(addingMoreInformation ? 'kyc.documents.supplementTitle' : 'kyc.documents.title')}
         actions={
-          <Button variant="ghost" onClick={() => navigate('/kyc/form')}>
+          <Button
+            variant="ghost"
+            onClick={() => navigate(addingMoreInformation ? '/kyc' : '/kyc/form')}
+          >
             <ArrowLeft size={16} /> {t('common.back')}
           </Button>
         }
       />
 
       <Card>
-        <p style={{ marginBottom: '1rem' }}>{t('kyc.documents.description')}</p>
+        <p style={{ marginBottom: '1rem' }}>
+          {t(addingMoreInformation ? 'kyc.documents.supplementDescription' : 'kyc.documents.description')}
+        </p>
         <p
           style={{
             marginBottom: '1.5rem',
@@ -373,7 +374,7 @@ export function KycDocumentsPage() {
                 <Upload size={16} />
                 {uploadState.isUploading
                   ? t('kyc.documents.uploading')
-                  : t('kyc.documents.uploadButton')}
+                  : t(addingMoreInformation ? 'kyc.documents.registerFile' : 'kyc.documents.uploadButton')}
               </Button>
             </div>
           </div>
@@ -492,11 +493,13 @@ export function KycDocumentsPage() {
           alignItems: 'center',
         }}
       >
-        <Button variant="secondary" onClick={() => navigate('/kyc/form')}>
-          <ArrowLeft size={16} /> {t('kyc.form.title')}
-        </Button>
+        {!addingMoreInformation && (
+          <Button variant="secondary" onClick={() => navigate('/kyc/form')}>
+            <ArrowLeft size={16} /> {t('kyc.form.title')}
+          </Button>
+        )}
         <Button variant="primary" onClick={handleNavigateToSubmit}>
-          {t('kyc.submit.button')}
+          {t(addingMoreInformation ? 'kyc.documents.backToVerification' : 'kyc.submit.button')}
         </Button>
       </div>
     </div>

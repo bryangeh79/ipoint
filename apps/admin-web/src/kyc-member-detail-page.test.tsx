@@ -4,7 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminApp, createAdminMemoryRouter } from './admin-app.js';
 import { adminApi } from './admin-api.js';
-import { kycOpsCaseId, kycOpsMarketA } from './test/kyc-fixtures.js';
+import {
+  kycOpsCaseId,
+  kycOpsMarketA,
+  memberKycDetailFixture,
+} from './test/kyc-fixtures.js';
 import { mockKycOpsApi } from './test/kyc-mock.js';
 
 const DETAIL_URL = `/admin/${kycOpsMarketA}/kyc/members/${kycOpsCaseId}`;
@@ -71,7 +75,11 @@ describe('P7-S5C member KYC detail page', () => {
   });
 
   it('runs the evidence flow: reason, step-up, verified view, audit notice', async () => {
-    const mock = mockKycOpsApi(['member.kyc.read', 'member.kyc.evidence.view']);
+    const mock = mockKycOpsApi([
+      'member.kyc.read',
+      'member.kyc.evidence.view',
+      'member.kyc.decide',
+    ]);
     await signIn();
     await screen.findByRole('heading', { name: /Member KYC case/ });
 
@@ -113,10 +121,20 @@ describe('P7-S5C member KYC detail page', () => {
       'Identity verification review',
     );
     expect(headers.get('x-step-up-token')).toBe('stepup-grant-token');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Start review' }));
+    await userEvent.type(
+      screen.getByLabelText('Reason (required, server-recorded)'),
+      'Review after checking evidence',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Start review' }));
+    await screen.findByText('Under review');
+    expect(screen.queryByText('Jane Mildred Doe')).not.toBeInTheDocument();
+    expect(screen.getByText('J*** M*** D***')).toBeInTheDocument();
   });
 
   it('executes a review action and refreshes the case state', async () => {
-    mockKycOpsApi(['member.kyc.read', 'member.kyc.decide']);
+    const mock = mockKycOpsApi(['member.kyc.read', 'member.kyc.decide']);
     await signIn();
     await screen.findByRole('heading', { name: /Member KYC case/ });
 
@@ -131,6 +149,40 @@ describe('P7-S5C member KYC detail page', () => {
       await screen.findByText(/Start review completed/iu),
     ).toBeInTheDocument();
     expect(await screen.findByText('Under review')).toBeInTheDocument();
+    const write = mock.fetchSpy.mock.calls.find(([url]) =>
+      String(url).endsWith('/start-review'),
+    );
+    expect(new Headers(write?.[1]?.headers).get('authorization')).toBe(
+      'Bearer admin-access-token',
+    );
+  });
+
+  it('puts the duplicate identity reason and allowed decisions before the evidence', async () => {
+    const detail = memberKycDetailFixture();
+    mockKycOpsApi({
+      permissions: ['member.kyc.read', 'member.kyc.decide'],
+      initialDetail: {
+        ...detail,
+        status: 'UNDER_REVIEW',
+        history: [...detail.history, {
+          id: 'manual-review',
+          eventType: 'MANUAL_REVIEW_REQUIRED',
+          summary: 'The verification requires manual review.',
+          metadata: { caseVersion: detail.version },
+          actorType: 'ADMIN_USER',
+          actorId: null,
+          occurredAt: '2026-12-11T00:00:00.000Z',
+        }],
+      },
+    });
+    await signIn();
+    expect(await screen.findByText('Manual review required')).toBeInTheDocument();
+    expect(screen.getByText(/matches an existing verified identity claim/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Request more information' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    const headings = screen.getAllByRole('heading').map((heading) => heading.textContent);
+    expect(headings.indexOf('Review actions')).toBeLessThan(headings.findIndex((heading) => heading?.includes('Identity summary')));
   });
 
   it('shows an unavailable affordance for actions the state does not allow', async () => {

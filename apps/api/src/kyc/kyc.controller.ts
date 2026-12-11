@@ -84,7 +84,7 @@ export class KycController {
 
   @Post('documents')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Add KYC document metadata to the draft' })
+  @ApiOperation({ summary: 'Add KYC document metadata to a draft or a case awaiting more information' })
   async addDocument(
     @CurrentActor() actor: RequestActor,
     @Body(new ZodValidationPipe(createDocumentSchema)) input: CreateDocumentDto,

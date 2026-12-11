@@ -201,8 +201,8 @@ export class KycService {
 
     return this.database.runTransaction(async (tx) => {
       const current = await this.getCaseForUpdate(tx, memberId);
-      if (current.status !== 'DRAFT') {
-        throw kycInvalidStateError(current.status, 'DRAFT');
+      if (current.status !== 'DRAFT' && current.status !== 'MORE_INFO_REQUIRED') {
+        throw kycInvalidStateError(current.status, 'DRAFT or MORE_INFO_REQUIRED');
       }
       const documentCountRows = await tx
         .select({ value: count() })

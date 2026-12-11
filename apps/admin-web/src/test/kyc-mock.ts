@@ -179,7 +179,7 @@ export function mockKycOpsApi(
         const nextStatus = statusMap[action];
         if (nextStatus) {
           memberDetail = {
-            ...memberKycEvidenceFixture(),
+            ...memberDetail,
             status: nextStatus,
             reviewedAt:
               action === 'approve' || action === 'reject'

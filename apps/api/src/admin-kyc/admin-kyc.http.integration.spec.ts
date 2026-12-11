@@ -455,12 +455,33 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
       reviewer.token, winner.caseId, 'approve', 'Confirm the same verified identity',
     ).expect(200);
 
+    const privateReason = `Internal identity review for ${winner.accountId}`;
     await performAction(
-      reviewer.token, loser.caseId, 'request-more-info', 'Request identity clarification',
+      reviewer.token, loser.caseId, 'request-more-info', privateReason,
     ).expect(200);
-    expect((await readMemberKyc(loser.token)).body).toMatchObject({
+    const moreInfo = await readMemberKyc(loser.token);
+    expect(moreInfo.body).toMatchObject({
       status: 'MORE_INFO_REQUIRED',
       reviewNotice: null,
+    });
+    expect(JSON.stringify(moreInfo.body)).not.toContain(privateReason);
+    expect(moreInfo.body).not.toHaveProperty('decisionReason');
+
+    const supplement = await supertest(server)
+      .post('/api/v1/members/me/kyc/documents')
+      .set(authorized(loser.token))
+      .send({
+        documentType: 'IDENTITY_BACK',
+        mimeType: 'application/pdf',
+        size: 512,
+        checksum: randomUUID().replaceAll('-', '').padEnd(64, 'b'),
+      })
+      .expect(200);
+    expect(supplement.body).toMatchObject({
+      status: 'MORE_INFO_REQUIRED',
+      documents: expect.arrayContaining([
+        expect.objectContaining({ documentType: 'IDENTITY_BACK' }),
+      ]),
     });
     await supertest(server)
       .post('/api/v1/members/me/kyc/resubmit')
@@ -474,6 +495,14 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
       status: 'UNDER_REVIEW',
       reviewNotice: null,
     });
+    await performAction(
+      reviewer.token, loser.caseId, 'reject', privateReason,
+    ).expect(200);
+    const rejected = await readMemberKyc(loser.token);
+    expect(rejected.body).toMatchObject({ status: 'REJECTED', reviewNotice: null });
+    expect(JSON.stringify(rejected.body)).not.toContain(privateReason);
+    expect(rejected.body).not.toHaveProperty('decisionReason');
+    expect((await readMemberKyc(winner.token)).body).toMatchObject({ status: 'APPROVED' });
   });
 
   it('commits only one concurrent approve or reject decision for one case', async () => {

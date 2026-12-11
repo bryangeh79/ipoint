@@ -84,8 +84,9 @@ interface KycOverviewContentProps {
   onRefresh: () => void;
   onStart: () => void;
   onContinue: () => void;
-  onEdit: () => void;
+  onAddDocuments: () => void;
   onResubmit: () => void;
+  resubmitting: boolean;
   onSubmit: () => void;
   t: (key: string, options?: Record<string, unknown>) => string;
 }
@@ -95,8 +96,9 @@ function KycOverviewContent({
   onRefresh,
   onStart,
   onContinue,
-  onEdit,
+  onAddDocuments,
   onResubmit,
+  resubmitting,
   onSubmit,
   t,
 }: KycOverviewContentProps) {
@@ -235,12 +237,7 @@ function KycOverviewContent({
             <Badge tone={config.badgeTone}>{statusLabel}</Badge>
           </div>
           <p>{t('kyc.overview.rejected')}</p>
-          {/* Note: rejection reason is displayed from API; no admin internal notes shown */}
-          <div style={{ marginTop: '1rem' }}>
-            <Button variant="primary" onClick={onEdit}>
-              {t('kyc.overview.resubmitAction')}
-            </Button>
-          </div>
+          <p className="ip-mt-2">{t('kyc.overview.rejectedDescription')}</p>
         </Card>
       );
 
@@ -258,9 +255,18 @@ function KycOverviewContent({
             <Badge tone={config.badgeTone}>{statusLabel}</Badge>
           </div>
           <p>{t('kyc.overview.moreInfoRequired')}</p>
+          <p className="ip-mt-2">{t('kyc.overview.moreInfoDescription')}</p>
           <div style={{ marginTop: '1rem' }}>
-            <Button variant="primary" onClick={onEdit}>
+            <Button variant="primary" onClick={onAddDocuments}>
               {t('kyc.overview.moreInfoAction')}
+            </Button>
+            <Button
+              className="ip-mt-2"
+              variant="secondary"
+              onClick={onResubmit}
+              disabled={resubmitting}
+            >
+              {t('kyc.overview.resubmitForReview')}
             </Button>
           </div>
         </Card>
@@ -281,7 +287,7 @@ function KycOverviewContent({
           </div>
           <p>{t('kyc.overview.reverificationRequired')}</p>
           <div style={{ marginTop: '1rem' }}>
-            <Button variant="primary" onClick={onResubmit}>
+            <Button variant="primary" onClick={onResubmit} disabled={resubmitting}>
               {t('kyc.overview.reverificationAction')}
             </Button>
           </div>
@@ -315,10 +321,6 @@ export function KycPage() {
   }, [navigate]);
 
   const handleContinueDraft = useCallback(() => {
-    navigate('/kyc/form');
-  }, [navigate]);
-
-  const handleEdit = useCallback(() => {
     navigate('/kyc/form');
   }, [navigate]);
 
@@ -441,8 +443,9 @@ export function KycPage() {
         onRefresh={fetchKyc}
         onStart={handleStartVerification}
         onContinue={handleContinueDraft}
-        onEdit={handleEdit}
+        onAddDocuments={navigateToDocuments}
         onResubmit={handleResubmit}
+        resubmitting={resubmitLoading}
         onSubmit={() => setShowSubmitConfirm(true)}
         t={t}
       />

@@ -33,13 +33,10 @@ export const adminMerchantApi = new AdminMerchantApiClient(operationsApi);
 
 /**
  * P7-S5C selected-market Admin KYC review + privacy client.
- * Self-contained addition; the market is validated server-side against the
- * Current Admin Market on every request, and raw evidence requests carry the
- * recorded reason and step-up token headers.
+ * Uses the signed-in admin session. The server validates the current market,
+ * and evidence requests carry the recorded reason and step-up token headers.
  */
-export const adminKycOpsApi = new AdminKycOpsApiClient(
-  new ApiClient(apiBaseUrl),
-);
+export const adminKycOpsApi = new AdminKycOpsApiClient(operationsApi);
 
 /**
  * P7-S6A selected-market Admin Package Operations client.

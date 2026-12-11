@@ -31,8 +31,11 @@ vi.mock('react-i18next', () => {
     'kyc.overview.approvedDescription':
       'Your identity has been verified successfully.',
     'kyc.overview.rejected': 'Verification Rejected',
+    'kyc.overview.rejectedDescription': 'This verification application is closed.',
     'kyc.overview.resubmitAction': 'Edit and Resubmit',
     'kyc.overview.moreInfoRequired': 'Additional Information Required',
+    'kyc.overview.moreInfoDescription': 'Add the requested document information.',
+    'kyc.overview.resubmitForReview': 'Resubmit for review',
     'kyc.overview.moreInfoAction': 'Provide Information',
     'kyc.overview.reverificationRequired': 'Re-verification Required',
     'kyc.overview.reverificationAction': 'Re-submit',
@@ -225,9 +228,10 @@ describe('KycPage — status rendering', () => {
     });
     renderPage();
     await waitFor(() => {
-      expect(screen.getByText('Edit and Resubmit')).toBeInTheDocument();
       expect(screen.getByText('Verification Rejected')).toBeInTheDocument();
     });
+    expect(screen.getByText('This verification application is closed.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit and Resubmit' })).not.toBeInTheDocument();
   });
   it('MORE_INFO_REQUIRED', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
@@ -238,6 +242,8 @@ describe('KycPage — status rendering', () => {
     await waitFor(() => {
       expect(screen.getByText('Provide Information')).toBeInTheDocument();
     });
+    expect(screen.getByText('Add the requested document information.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Resubmit for review' })).toBeInTheDocument();
   });
   it('REVERIFICATION_REQUIRED', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
