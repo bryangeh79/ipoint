@@ -17,3 +17,7 @@ Photo source: built-in ImageGen. Three 3-column by 2-row, text-free, photorealis
 ## Member directory search follow-up
 
 A Chromium desktop window with a 390 × 844 viewport signed in through the normal member login against the dedicated storefront fixture. Searching by each of the 18 full store names returned exactly one matching card and a decoded published avatar. The coffee-shop category returned Pandan Nook Café, and its detail displayed the decoded avatar and cover. The existing member preview uses separate test data. Search results and the example detail are in `member-search-cafe-result.png` and `member-search-cafe-detail.png` under the evidence directory.
+
+## Member directions follow-up
+
+The synthetic Pandan Nook Café owner saved KLCC Park as a public landmark test address through Merchant Profile. In the isolated member preview at 390 × 844, store search opened the detail with the persisted address. The address text is static. The Google Maps directions button opened a new browser tab with KLCC Park populated as the destination and displayed route options. The member screenshot is `member-address-directions.png`. Native phone handoff and turn-by-turn navigation were outside this browser check.
