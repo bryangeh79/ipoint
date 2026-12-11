@@ -322,6 +322,32 @@ describe('RegisterPage', () => {
       });
     });
 
+    it('prefills an invitation code from the registration link and submits it', async () => {
+      renderRegisterPage(client, { initialRoute: '/register?ref=INVITE123' });
+      (globalApiClient.post as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: { otp_id: 'test-otp-id', expires_at: new Date().toISOString() },
+        requestId: 'req-1',
+      });
+
+      expect(screen.getByRole('textbox', { name: /referral/i })).toHaveValue(
+        'INVITE123',
+      );
+      await fillEmail('test@example.com');
+      await fillPassword('validPassword123');
+      await fillConfirmPassword('validPassword123');
+      await selectCountry();
+      await agreeToTerms();
+      await agreeToDisclaimer();
+      await agreeToPrivacy();
+      await user.click(screen.getByRole('button', { name: 'Create Account' }));
+
+      expect(globalApiClient.post).toHaveBeenCalledWith(
+        '/auth/registration/initiate',
+        expect.objectContaining({ referral_code: 'INVITE123' }),
+        { skipAuth: true },
+      );
+    });
+
     it('navigates to verify page on successful initiate', async () => {
       renderRegisterPage(client);
       (globalApiClient.post as ReturnType<typeof vi.fn>).mockResolvedValue({

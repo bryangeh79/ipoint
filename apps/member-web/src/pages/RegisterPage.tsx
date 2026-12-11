@@ -1,10 +1,11 @@
 import { useCallback, useState, useRef, type FormEvent } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Select, Checkbox, FormField, Alert } from '@ipoint/ui';
 import { apiClient } from '../api/client';
 import { ApiError, createIdempotencyKey } from '@ipoint/api-client';
 import { isValidEmail, isMinLength } from '../utils/validation';
+import { REFERRAL_QUERY_PARAM } from '../utils/url';
 import { PublicLayout } from '../layouts/PublicLayout';
 
 /* ------------------------------------------------------------------ */
@@ -65,6 +66,8 @@ const CURRENT_PRIVACY_VERSION = '1.0';
 export function RegisterPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const inviteCode = searchParams.get(REFERRAL_QUERY_PARAM)?.trim() ?? '';
 
   const [state, setState] = useState<PageState>({
     kind: 'form',
@@ -395,9 +398,11 @@ export function RegisterPage() {
           optional
         >
           <Input
+            key={inviteCode}
             ref={referralCodeRef}
             id="register-referral-code"
             type="text"
+            defaultValue={inviteCode}
             autoComplete="off"
             error={!!state.fieldErrors.referralCode}
             disabled={isSubmitting}

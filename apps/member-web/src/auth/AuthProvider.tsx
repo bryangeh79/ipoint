@@ -29,17 +29,38 @@ export function AuthProvider({
   const [isLoading, setIsLoading] = useState(autoRestore);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
-  const restoreAttemptedRef = useRef(false);
+  const restoreRequestRef = useRef<{
+    client: ApiClient;
+    result: Promise<boolean>;
+  } | null>(null);
+
+  const loadUser = useCallback(async () => {
+    try {
+      const response = await apiClient.get<User>('/members/me');
+      setUser(response.data);
+      setError(null);
+    } catch {
+      setUser(null);
+      throw new Error('Failed to load user profile');
+    }
+  }, [apiClient]);
 
   // Attempt to restore session by calling the refresh endpoint on page load
   useEffect(() => {
-    if (!autoRestore || restoreAttemptedRef.current) return;
-    restoreAttemptedRef.current = true;
+    if (!autoRestore) return;
+    if (restoreRequestRef.current?.client !== apiClient) {
+      restoreRequestRef.current = {
+        client: apiClient,
+        result: apiClient.attemptSessionRestore(),
+      };
+    }
+    // Each effect subscribes to the same restore, including StrictMode replays.
+    const request = restoreRequestRef.current.result;
 
     let cancelled = false;
     const restore = async () => {
       try {
-        const restored = await apiClient.attemptSessionRestore();
+        const restored = await request;
         if (cancelled) return;
         if (restored) {
           // Fetch user profile after successful refresh
@@ -57,7 +78,7 @@ export function AuthProvider({
     return () => {
       cancelled = true;
     };
-  }, [autoRestore, apiClient]);
+  }, [autoRestore, apiClient, loadUser]);
 
   // Listen for session-expired events from the API client
   useEffect(() => {
@@ -72,17 +93,6 @@ export function AuthProvider({
       window.removeEventListener('ipoint:session-expired', handleExpired);
     };
   }, []);
-
-  const loadUser = useCallback(async () => {
-    try {
-      const response = await apiClient.get<User>('/members/me');
-      setUser(response.data);
-      setError(null);
-    } catch {
-      setUser(null);
-      throw new Error('Failed to load user profile');
-    }
-  }, [apiClient]);
 
   const login = useCallback(
     async (email: string, password: string) => {
@@ -129,17 +139,17 @@ export function AuthProvider({
 
   const clearError = useCallback(() => setError(null), []);
 
-  // Wire up onSessionExpired to clear local state
+  // A failed restore also clears the client on a fresh guest visit.
+  // ProtectedRoute owns redirects after authentication state changes.
   useEffect(() => {
     apiClient.onSessionExpired = () => {
       setUser(null);
       setError(null);
-      navigate('/login');
     };
     return () => {
       apiClient.onSessionExpired = null;
     };
-  }, [apiClient, navigate]);
+  }, [apiClient]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

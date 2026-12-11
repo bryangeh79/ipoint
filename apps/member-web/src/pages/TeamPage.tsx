@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Badge, Button, Card, PageHeader, Skeleton } from '@ipoint/ui';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   Check,
   ChevronLeft,
@@ -11,6 +12,7 @@ import {
 import { describeApiError } from '@ipoint/api-client';
 import { memberTeamApi } from '../api/client';
 import { trimAmount } from '../utils/amount';
+import { REFERRAL_QUERY_PARAM } from '../utils/url';
 
 const LEDGER_PAGE_SIZE = 20;
 
@@ -97,25 +99,32 @@ function TeamLoadError({
   );
 }
 
-function ReferralCode({ code }: { code: string }) {
+function CopyReferralValue({
+  value,
+  kind,
+}: {
+  value: string;
+  kind: 'code' | 'link';
+}) {
   const { t } = useTranslation();
-  const codeInput = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const isLink = kind === 'link';
   const [feedback, setFeedback] = useState<'copied' | 'copyManually' | null>(
     null,
   );
 
-  async function copyCode(button: HTMLButtonElement) {
+  async function copyValue(button: HTMLButtonElement) {
     try {
       if (navigator.clipboard) {
-        await navigator.clipboard.writeText(code);
+        await navigator.clipboard.writeText(value);
         setFeedback('copied');
         return;
       }
     } catch {
-      // The page can still select the code if clipboard permission is denied.
+      // The value is still selectable when clipboard permission is denied.
     }
 
-    const input = codeInput.current;
+    const input = inputRef.current;
     input?.focus();
     input?.select();
     try {
@@ -126,37 +135,69 @@ function ReferralCode({ code }: { code: string }) {
         return;
       }
     } catch {
-      // Keep the code selected for manual copy.
+      // Keep the value selected for manual copy.
     }
     setFeedback('copyManually');
   }
 
   return (
-    <div className="ip-team-code" data-testid="team-referral-code">
+    <div
+      className={isLink ? 'ip-team-code ip-team-code--link' : 'ip-team-code'}
+      data-testid={isLink ? undefined : 'team-referral-code'}
+    >
       <div className="ip-team-code__bar">
         <input
-          ref={codeInput}
-          value={code}
+          ref={inputRef}
+          value={value}
           readOnly
-          aria-label={t('team.referralCode')}
+          aria-label={t(isLink ? 'team.inviteLink' : 'team.referralCode')}
           spellCheck={false}
         />
         <Button
           variant="primary"
           size="sm"
-          onClick={(event) => void copyCode(event.currentTarget)}
+          onClick={(event) => void copyValue(event.currentTarget)}
         >
           {feedback === 'copied' ? (
             <Check size={16} aria-hidden="true" />
           ) : (
             <Copy size={16} aria-hidden="true" />
           )}
-          {t('team.copyCode')}
+          {t(isLink ? 'team.copyInviteLink' : 'team.copyCode')}
         </Button>
       </div>
       <span className="ip-team-code__feedback" role="status">
-        {feedback ? t(`team.${feedback}`) : null}
+        {feedback === 'copied'
+          ? t(isLink ? 'team.inviteLinkCopied' : 'team.copied')
+          : feedback === 'copyManually'
+            ? t(isLink ? 'team.copyInviteLinkManually' : 'team.copyManually')
+            : null}
       </span>
+    </div>
+  );
+}
+
+function ReferralInvite({ code }: { code: string }) {
+  const { t } = useTranslation();
+  const url = new URL('/register', window.location.origin);
+  url.searchParams.set(REFERRAL_QUERY_PARAM, code);
+  const link = url.href;
+
+  return (
+    <div className="ip-team-invite">
+      <h3>{t('team.inviteTitle')}</h3>
+      <CopyReferralValue value={link} kind="link" />
+      <figure className="ip-team-invite__qr">
+        <QRCodeSVG
+          value={link}
+          size={192}
+          level="M"
+          marginSize={4}
+          role="img"
+          title={t('team.inviteQr')}
+        />
+        <figcaption>{t('team.inviteQrHint')}</figcaption>
+      </figure>
     </div>
   );
 }
@@ -274,7 +315,11 @@ export function TeamPage() {
       {tree ? (
         <Card className="ip-team-section">
           <h2>{t('team.referralCode')}</h2>
-          <ReferralCode key={tree.myCode} code={tree.myCode} />
+          <CopyReferralValue
+            key={tree.myCode}
+            value={tree.myCode}
+            kind="code"
+          />
           <div className="ip-team-referrer">
             <span>{t('team.referrer')}</span>
             <strong>
@@ -284,6 +329,7 @@ export function TeamPage() {
               <Badge tone="brand">{t('team.agentBadge')}</Badge>
             ) : null}
           </div>
+          <ReferralInvite key={`invite-${tree.myCode}`} code={tree.myCode} />
         </Card>
       ) : null}
 

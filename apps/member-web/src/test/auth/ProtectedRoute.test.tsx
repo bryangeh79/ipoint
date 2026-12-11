@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { AuthProvider } from '../../auth/AuthProvider';
 import { ProtectedRoute } from '../../auth/ProtectedRoute';
 import { ApiClient } from '@ipoint/api-client';
 
 function createTestClient() {
   return new ApiClient('http://localhost:3000/api/v1');
+}
+
+function CurrentLocation() {
+  const { pathname, search } = useLocation();
+  return <span>{pathname + search}</span>;
 }
 
 describe('ProtectedRoute', () => {
@@ -96,7 +102,8 @@ describe('ProtectedRoute', () => {
     });
 
     // Mock: refresh succeeds with user data
-    vi.spyOn(globalThis, 'fetch')
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -119,21 +126,23 @@ describe('ProtectedRoute', () => {
 
     await act(async () => {
       render(
-        <MemoryRouter initialEntries={['/login']}>
-          <AuthProvider apiClient={client} autoRestore>
-            <Routes>
-              <Route
-                path="/login"
-                element={
-                  <ProtectedRoute requireGuest>
-                    <div>Login page</div>
-                  </ProtectedRoute>
-                }
-              />
-              <Route path="/" element={<div>Home page</div>} />
-            </Routes>
-          </AuthProvider>
-        </MemoryRouter>,
+        <StrictMode>
+          <MemoryRouter initialEntries={['/login']}>
+            <AuthProvider apiClient={client} autoRestore>
+              <Routes>
+                <Route
+                  path="/login"
+                  element={
+                    <ProtectedRoute requireGuest>
+                      <div>Login page</div>
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="/" element={<div>Home page</div>} />
+              </Routes>
+            </AuthProvider>
+          </MemoryRouter>
+        </StrictMode>,
       );
     });
 
@@ -142,9 +151,44 @@ describe('ProtectedRoute', () => {
       expect(screen.getByText('Home page')).toBeInTheDocument();
     });
     expect(screen.queryByText('Login page')).not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('includes returnUrl when redirecting to login', async () => {
+  it('keeps an invited guest on the registration URL when there is no session to restore', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ message: 'Missing refresh token' }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    render(
+      <StrictMode>
+        <MemoryRouter initialEntries={['/register?ref=INVITE123']}>
+          <AuthProvider apiClient={client} autoRestore>
+            <Routes>
+              <Route
+                path="/register"
+                element={
+                  <ProtectedRoute requireGuest>
+                    <CurrentLocation />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="/login" element={<div>Login page</div>} />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>
+      </StrictMode>,
+    );
+
+    expect(
+      await screen.findByText('/register?ref=INVITE123'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Login page')).not.toBeInTheDocument();
+  });
+
+  it('includes returnUrl for a protected route when session restore fails', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ message: 'Unauthorized' }), {
         status: 401,
@@ -153,8 +197,8 @@ describe('ProtectedRoute', () => {
     );
 
     render(
-      <MemoryRouter initialEntries={['/profile']}>
-        <AuthProvider apiClient={client} autoRestore={false}>
+      <MemoryRouter initialEntries={['/profile?view=details']}>
+        <AuthProvider apiClient={client} autoRestore>
           <Routes>
             <Route
               path="/profile"
@@ -164,17 +208,49 @@ describe('ProtectedRoute', () => {
                 </ProtectedRoute>
               }
             />
-            <Route
-              path="/login"
-              element={<div>Login page with redirect</div>}
-            />
+            <Route path="/login" element={<CurrentLocation />} />
           </Routes>
         </AuthProvider>
       </MemoryRouter>,
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Login page with redirect')).toBeInTheDocument();
+      expect(
+        screen.getByText('/login?returnUrl=%2Fprofile%3Fview%3Ddetails'),
+      ).toBeInTheDocument();
     });
+  });
+
+  it('returns a signed-in member to login with the protected path when their session expires', async () => {
+    vi.spyOn(client, 'attemptSessionRestore').mockResolvedValue(true);
+    vi.spyOn(client, 'get').mockResolvedValue({
+      data: { id: 'user-1', email: 'test@example.com' },
+      requestId: 'test',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/team']}>
+        <AuthProvider apiClient={client}>
+          <Routes>
+            <Route
+              path="/team"
+              element={
+                <ProtectedRoute>
+                  <div>Team page</div>
+                </ProtectedRoute>
+              }
+            />
+            <Route path="/login" element={<CurrentLocation />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Team page')).toBeInTheDocument();
+    act(() => client.clearSession('SESSION_REVOKED'));
+    expect(
+      await screen.findByText('/login?returnUrl=%2Fteam'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Team page')).not.toBeInTheDocument();
   });
 });

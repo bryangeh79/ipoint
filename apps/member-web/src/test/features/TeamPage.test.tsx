@@ -15,6 +15,9 @@ vi.mock('react-i18next', () => ({
         'team.subtitle': 'Referrals, agent status and commissions',
         'team.referralTitle': 'Referral',
         'team.referralCode': 'My referral code',
+        'team.inviteLink': 'Registration link',
+        'team.copyInviteLink': 'Copy link',
+        'team.inviteQr': 'Registration QR code',
         'team.copyCode': 'Copy',
         'team.copied': 'Copied',
         'team.agentUnavailable': 'Agent status could not be loaded',
@@ -228,6 +231,22 @@ describe('TeamPage', () => {
     expect(counts.textContent).toContain('2');
     expect(counts.textContent).toContain('5');
     expect(counts.textContent).toContain('1');
+  });
+
+  it('renders and copies a registration link for the current member and shows its QR', async () => {
+    const user = userEvent.setup();
+    const copy = vi.spyOn(navigator.clipboard, 'writeText');
+    renderTeamPage();
+    const link = await screen.findByRole('textbox', {
+      name: 'Registration link',
+    });
+    const inviteUrl = `${window.location.origin}/register?ref=ABCD1234`;
+    expect(link).toHaveValue(inviteUrl);
+    expect(
+      screen.getByRole('img', { name: 'Registration QR code' }),
+    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    expect(copy).toHaveBeenCalledWith(inviteUrl);
   });
 
   it('renders agent status with exact activation fee', async () => {

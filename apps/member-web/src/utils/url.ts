@@ -1,3 +1,5 @@
+export const REFERRAL_QUERY_PARAM = 'ref';
+
 /**
  * Validates that a returnUrl is same-origin to prevent open redirect vulnerabilities.
  * Returns the validated relative path or null.

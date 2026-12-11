@@ -587,6 +587,49 @@
   margin-top: var(--ip-space-0-5);
 }
 
+.ip-team-invite {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ip-space-1-5);
+  min-width: 0;
+  padding-block-start: var(--ip-space-2);
+  border-top: 1px solid var(--ip-color-border);
+}
+
+.ip-team-invite h3 {
+  margin: 0;
+  font-size: var(--ip-font-size-body);
+}
+
+.ip-team-code--link input {
+  font-size: var(--ip-font-size-body-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+}
+
+.ip-team-code--link button {
+  flex-shrink: 0;
+}
+
+.ip-team-invite__qr {
+  display: grid;
+  justify-items: center;
+  gap: var(--ip-space-1);
+  margin: 0;
+  padding: var(--ip-space-1-5);
+  border-radius: var(--ip-radius-md);
+  background: var(--ip-color-canvas);
+  color: var(--ip-color-text-muted);
+  font-size: var(--ip-font-size-body-sm);
+  text-align: center;
+}
+
+.ip-team-invite__qr svg {
+  display: block;
+  width: min(100%, 12rem);
+  height: auto;
+}
+
 .ip-team-referrer,
 .ip-team-pagination {
   display: flex;
