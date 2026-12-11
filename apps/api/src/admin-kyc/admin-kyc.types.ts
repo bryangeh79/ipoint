@@ -41,6 +41,8 @@ export interface AdminKycDocumentResponse {
   size: number;
   checksum: string;
   scanStatus: string;
+  originalAvailable?: boolean;
+  previewAvailable?: boolean;
   createdAt: string;
 }
 

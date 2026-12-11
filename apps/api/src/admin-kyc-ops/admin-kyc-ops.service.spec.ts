@@ -220,6 +220,7 @@ function createMocks() {
     merchantOwner,
     audit,
     database,
+    {} as never,
   );
   return { mocks, audit, service };
 }

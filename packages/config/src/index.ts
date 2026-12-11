@@ -103,6 +103,8 @@ const serverEnvironmentSchema = z.object({
     .min(6)
     .max(16)
     .default(8),
+  MEMBER_KYC_ORIGINALS_DIR: z.string().min(1).optional(),
+  MEMBER_KYC_ORIGINALS_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/u).optional(),
   DEFAULT_FALLBACK_MARKET_CODE: z.string().min(1).default('MY'),
   APP_VERSION: z.string().default('0.0.0'),
 });

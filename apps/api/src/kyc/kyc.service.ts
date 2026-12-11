@@ -12,6 +12,7 @@ import {
 } from '@ipoint/database';
 import { and, asc, count, eq, isNull } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
+import { hasKycOriginal, KycOriginalStore } from './kyc-original.store.js';
 import {
   hasManualReviewNotice,
   MANUAL_REVIEW_REQUIRED,
@@ -50,10 +51,16 @@ export const MEMBER_KYC_MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
 export const MEMBER_KYC_MAX_DOCUMENTS = 10;
 export const MEMBER_KYC_LEVEL_2_CONSENT_VERSION = 'KYC_LEVEL_2_V1';
 
+export interface KycUploadFile {
+  buffer: Buffer;
+  mimetype: string;
+}
+
 @Injectable()
 export class KycService {
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(KycOriginalStore) private readonly originals: KycOriginalStore,
   ) {}
 
   async resolveMemberId(
@@ -191,6 +198,38 @@ export class KycService {
     accountId: string,
     input: CreateDocumentDto,
   ): Promise<MemberKycResponse> {
+    return this.saveDocument(accountId, input);
+  }
+
+  async uploadOriginal(
+    accountId: string,
+    documentType: CreateDocumentDto['documentType'],
+    file: KycUploadFile | undefined,
+  ): Promise<MemberKycResponse> {
+    if (file && file.buffer.length > MEMBER_KYC_MAX_FILE_SIZE_BYTES) {
+      throw kycFileTooLargeError();
+    }
+    const mimeType = file && this.identifyOriginalType(file.buffer);
+    if (!file || !mimeType || mimeType !== file.mimetype) {
+      throw kycInvalidFileTypeError();
+    }
+    return this.saveDocument(
+      accountId,
+      {
+        documentType,
+        mimeType,
+        size: file.buffer.length,
+        checksum: createHash('sha256').update(file.buffer).digest('hex'),
+      },
+      file.buffer,
+    );
+  }
+
+  private async saveDocument(
+    accountId: string,
+    input: CreateDocumentDto,
+    original?: Buffer,
+  ): Promise<MemberKycResponse> {
     const memberId = await this.resolveMemberId(accountId, true);
     if (!MEMBER_KYC_ALLOWED_MIME_TYPES.includes(input.mimeType as never)) {
       throw kycInvalidFileTypeError();
@@ -199,56 +238,126 @@ export class KycService {
       throw kycFileTooLargeError();
     }
 
-    return this.database.runTransaction(async (tx) => {
-      const current = await this.getCaseForUpdate(tx, memberId);
-      if (current.status !== 'DRAFT' && current.status !== 'MORE_INFO_REQUIRED') {
-        throw kycInvalidStateError(current.status, 'DRAFT or MORE_INFO_REQUIRED');
-      }
-      const documentCountRows = await tx
-        .select({ value: count() })
-        .from(memberKycDocuments)
-        .where(
-          and(
-            eq(memberKycDocuments.memberKycCaseId, current.id),
-            isNull(memberKycDocuments.archivedAt),
-          ),
+    let writtenKey: string | undefined;
+    try {
+      return await this.database.runTransaction(async (tx) => {
+        const current = await this.getCaseForUpdate(tx, memberId);
+        if (
+          current.status !== 'DRAFT' &&
+          current.status !== 'MORE_INFO_REQUIRED'
+        ) {
+          throw kycInvalidStateError(
+            current.status,
+            'DRAFT or MORE_INFO_REQUIRED',
+          );
+        }
+        const activeCaseDocuments = and(
+          eq(memberKycDocuments.memberKycCaseId, current.id),
+          isNull(memberKycDocuments.archivedAt),
         );
-      if (
-        Number(documentCountRows[0]?.value ?? 0) >= MEMBER_KYC_MAX_DOCUMENTS
-      ) {
-        throw kycDocumentLimitExceededError();
-      }
-      const checksum = input.checksum.toLowerCase();
-      const duplicates = await tx
+        const [documentCount] = await tx
+          .select({ value: count() })
+          .from(memberKycDocuments)
+          .where(activeCaseDocuments);
+        const atLimit =
+          Number(documentCount?.value ?? 0) >= MEMBER_KYC_MAX_DOCUMENTS;
+        if (atLimit && !original) throw kycDocumentLimitExceededError();
+        const checksum = input.checksum.toLowerCase();
+        const [existing] = await tx
+          .select({
+            id: memberKycDocuments.id,
+            documentType: memberKycDocuments.documentType,
+            objectKey: memberKycDocuments.objectKey,
+            scanStatus: memberKycDocuments.scanStatus,
+          })
+          .from(memberKycDocuments)
+          .where(
+            and(activeCaseDocuments, eq(memberKycDocuments.sha256, checksum)),
+          )
+          .limit(1)
+          .for('update');
+        if (existing) {
+          if (
+            !original ||
+            existing.documentType !== input.documentType ||
+            existing.scanStatus === 'BLOCKED'
+          ) {
+            throw kycDuplicateDocumentError();
+          }
+          if (hasKycOriginal(existing.objectKey)) {
+            return this.responseForCase(tx, current);
+          }
+        } else if (atLimit) {
+          throw kycDocumentLimitExceededError();
+        }
+
+        const documentId = existing?.id ?? randomUUID();
+        if (original) {
+          writtenKey = await this.originals.write(
+            {
+              caseId: current.id,
+              documentId,
+              contentType: input.mimeType,
+              checksum,
+            },
+            original,
+          );
+        }
+        const details = {
+          objectKey: writtenKey ?? `metadata-only/${current.id}/${documentId}`,
+          originalFilename: original ? 'private-original' : 'metadata-only',
+          contentType: input.mimeType,
+          byteSize: String(input.size),
+          sha256: checksum,
+          scanStatus: 'PENDING' as const,
+        };
+        if (existing) {
+          await tx
+            .update(memberKycDocuments)
+            .set(details)
+            .where(eq(memberKycDocuments.id, documentId));
+        } else {
+          await tx.insert(memberKycDocuments).values({
+            id: documentId,
+            memberKycCaseId: current.id,
+            memberId,
+            marketId: current.marketId,
+            documentType: input.documentType,
+            classification: 'PRIVATE_KYC',
+            ...details,
+          });
+        }
+        await this.appendHistory(tx, current.id, accountId, 'DOCUMENT_ADDED');
+        return this.responseForCase(tx, current);
+      });
+    } catch (error) {
+      if (writtenKey) await this.removeUnreferencedOriginal(writtenKey);
+      throw error;
+    }
+  }
+
+  private async removeUnreferencedOriginal(objectKey: string): Promise<void> {
+    try {
+      // A dropped connection can make the outcome of COMMIT uncertain.
+      const [document] = await this.database.db
         .select({ id: memberKycDocuments.id })
         .from(memberKycDocuments)
-        .where(
-          and(
-            eq(memberKycDocuments.memberKycCaseId, current.id),
-            eq(memberKycDocuments.sha256, checksum),
-            isNull(memberKycDocuments.archivedAt),
-          ),
-        )
+        .where(eq(memberKycDocuments.objectKey, objectKey))
         .limit(1);
-      if (duplicates[0]) throw kycDuplicateDocumentError();
+      if (!document) await this.originals.remove(objectKey);
+    } catch {
+      // Keep encrypted data private when the transaction outcome cannot be confirmed.
+    }
+  }
 
-      await tx.insert(memberKycDocuments).values({
-        memberKycCaseId: current.id,
-        memberId,
-        marketId: current.marketId,
-        documentType: input.documentType,
-        objectKey: `metadata-only/${current.id}/${randomUUID()}`,
-        originalFilename: 'metadata-only',
-        contentType: input.mimeType,
-        byteSize: String(input.size),
-        sha256: checksum,
-        scanStatus: 'PENDING',
-        classification: 'PRIVATE_KYC',
-      });
-      await this.appendHistory(tx, current.id, accountId, 'DOCUMENT_ADDED');
-      const refreshed = await this.getCaseForUpdate(tx, memberId);
-      return this.responseForCase(tx, refreshed);
-    });
+  private identifyOriginalType(bytes: Buffer): string | undefined {
+    if (bytes.length < 8) return;
+    if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
+      return 'image/png';
+    if (bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')))
+      return 'image/jpeg';
+    if (/^%PDF-(1\.[0-7]|2\.0)$/u.test(bytes.subarray(0, 8).toString('latin1')))
+      return 'application/pdf';
   }
 
   async resubmit(
@@ -424,6 +533,7 @@ export class KycService {
         mimeType: document.contentType,
         size: Number(document.byteSize),
         checksum: document.sha256,
+        originalAvailable: hasKycOriginal(document.objectKey),
         createdAt: document.createdAt.toISOString(),
       })),
     };

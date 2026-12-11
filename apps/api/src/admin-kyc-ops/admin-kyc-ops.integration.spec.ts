@@ -1,4 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, readdir, readFile, rmdir, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import {
@@ -123,6 +126,7 @@ describe.skipIf(!databaseUrl)(
     let marketA: string; // code MA, MYR
     let marketB: string; // code MB, SGD
     let mfaSecret: Buffer;
+    let originalsDirectory: string;
     /** KYC fixture case ids (marketA: 2 SUBMITTED + 1 APPROVED; marketB: 1 SUBMITTED). */
     let caseA1: string;
     let caseA2: string;
@@ -219,7 +223,7 @@ describe.skipIf(!databaseUrl)(
         | 'APPROVED'
         | 'REJECTED'
         | 'MORE_INFO_REQUIRED',
-    ): Promise<{ caseId: string; memberId: string }> {
+    ): Promise<{ caseId: string; memberId: string; email: string }> {
       const member = await createMember(marketId);
       const now = new Date();
       const rows = await database.db
@@ -243,7 +247,7 @@ describe.skipIf(!databaseUrl)(
             status === 'APPROVED' || status === 'REJECTED' ? now : null,
         })
         .returning({ id: memberKycCases.id });
-      return { caseId: rows[0]?.id ?? '', memberId: member.memberId };
+      return { caseId: rows[0]?.id ?? '', memberId: member.memberId, email: member.email };
     }
 
     async function createMerchantBranch(
@@ -473,6 +477,7 @@ describe.skipIf(!databaseUrl)(
       admin: { adminUserId: string; accountId: string; token: string },
       actionClass: string,
       marketId: string,
+      target?: string,
     ): Promise<string> {
       const token = `stepup_${randomUUID()}${randomUUID()}`;
       const sessionRows = await database.db
@@ -508,6 +513,7 @@ describe.skipIf(!databaseUrl)(
         factorId,
         actionClass,
         marketId,
+        targetHash: target ? createHash('sha256').update(target).digest('hex') : null,
         issuedAt,
         expiresAt: new Date(issuedAt.getTime() + 9 * 60 * 1000),
       });
@@ -515,6 +521,9 @@ describe.skipIf(!databaseUrl)(
     }
 
     beforeAll(async () => {
+      originalsDirectory = await mkdtemp(join(tmpdir(), 'ipoint-kyc-ops-'));
+      vi.stubEnv('MEMBER_KYC_ORIGINALS_DIR', originalsDirectory);
+      vi.stubEnv('MEMBER_KYC_ORIGINALS_KEY', randomBytes(32).toString('hex'));
       vi.stubEnv('DATABASE_URL', databaseUrl ?? '');
       vi.stubEnv('REDIS_URL', 'redis://localhost:6379');
       vi.stubEnv(
@@ -560,6 +569,12 @@ describe.skipIf(!databaseUrl)(
     afterAll(async () => {
       await app.close();
       vi.unstubAllEnvs();
+      if (originalsDirectory) {
+        for (const name of await readdir(originalsDirectory)) {
+          await unlink(join(originalsDirectory, name));
+        }
+        await rmdir(originalsDirectory);
+      }
     });
 
     beforeEach(() => {
@@ -1712,6 +1727,94 @@ describe.skipIf(!databaseUrl)(
           spy.mockRestore();
         }
       });
+    });
+
+    it('stores a real original and exposes it only to a targeted, audited reviewer', async () => {
+      const other = await createKycCase(marketA, 'MORE_INFO_REQUIRED');
+      const owner = await createKycCase(marketA, 'MORE_INFO_REQUIRED');
+      const token = (await auth.login(owner.email, password)).accessToken;
+      const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZL8AAAAASUVORK5CYII=',
+        'base64',
+      );
+      const checksum = createHash('sha256').update(png).digest('hex');
+      const metadata = await supertest(server)
+        .post('/api/v1/members/me/kyc/documents')
+        .set(authorized(token))
+        .send({ documentType: 'IDENTITY_BACK', mimeType: 'image/png', size: png.length, checksum })
+        .expect(200);
+      const documentId = (metadata.body as MemberKycCaseBody).documents[0]?.id as string;
+      expect((metadata.body as MemberKycCaseBody).documents[0]?.originalAvailable).toBe(false);
+
+      const uploadPath = '/api/v1/members/me/kyc/documents/original';
+      await supertest(server).post(uploadPath).set(authorized(token)).field('documentType', 'IDENTITY_BACK')
+        .attach('file', Buffer.from('unsupported content'), { filename: 'test.png', contentType: 'image/png' })
+        .expect(400);
+      const filesBefore = new Set(await readdir(originalsDirectory));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const upload = await supertest(server).post(uploadPath).set(authorized(token)).field('documentType', 'IDENTITY_BACK')
+          .attach('file', png, { filename: 'should-not-be-retained.png', contentType: 'image/png' })
+          .expect(200);
+        const body = upload.body as MemberKycCaseBody;
+        expect(body.id).toBe(owner.caseId);
+        expect(body.documents).toHaveLength(1);
+        expect(body.documents[0]).toMatchObject({ id: documentId, originalAvailable: true, checksum });
+        expect(JSON.stringify(body)).not.toMatch(/objectKey|originalFilename|should-not-be-retained/);
+      }
+      const written = (await readdir(originalsDirectory)).filter((name) => !filesBefore.has(name));
+      expect(written).toHaveLength(1);
+      expect((await readFile(join(originalsDirectory, written[0]!))).includes(png)).toBe(false);
+
+      const scope = `${owner.caseId}:${documentId}`;
+      const path = `${memberBase}/${owner.caseId}/documents/${documentId}/original`;
+      const permission = 'member.kyc.evidence.view';
+      const reason = 'Verify synthetic supplementary identity image';
+      const support = await createAdmin({ marketIds: [marketA], permissionCodes: ['member.kyc.read'] });
+      await setCurrentMarket(support.accountId, marketA);
+      await supertest(server).get(path).set(authorized(token)).expect(403);
+      await supertest(server).get(path).set(authorized(support.token)).expect(403);
+
+      const reviewer = await createAdmin({
+        marketIds: [marketA, marketB], permissionCodes: [permission], enrollMfa: true,
+      });
+      await setCurrentMarket(reviewer.accountId, marketA);
+      const view = (route = path) => supertest(server).get(route).set(authorized(reviewer.token))
+        .set('x-sensitive-access-reason', reason);
+      await supertest(server).get(path).set(authorized(reviewer.token)).expect(422);
+      await view().expect(403);
+      const unbound = await seedStepUpGrant(reviewer, permission, marketA);
+      await view().set('x-step-up-token', unbound).expect(403);
+      const grant = await seedStepUpGrant(reviewer, permission, marketA, scope);
+      const wrongCase = `${memberBase}/${other.caseId}/documents/${documentId}/original`;
+      await view(wrongCase).set('x-step-up-token', grant).expect(403);
+      const wrongScope = await seedStepUpGrant(reviewer, permission, marketA, `${other.caseId}:${documentId}`);
+      await view(wrongCase).set('x-step-up-token', wrongScope).expect(404);
+      await setCurrentMarket(reviewer.accountId, marketB);
+      const wrongMarket = await seedStepUpGrant(reviewer, permission, marketB, scope);
+      await view().set('x-step-up-token', wrongMarket).expect(404);
+      await setCurrentMarket(reviewer.accountId, marketA);
+
+      const auditFailureGrant = await seedStepUpGrant(reviewer, permission, marketA, scope);
+      const auditFailure = vi.spyOn(app.get(AuditService), 'appendWithinTransaction')
+        .mockRejectedValueOnce(new Error('Synthetic audit failure'));
+      try {
+        const response = await view().set('x-step-up-token', auditFailureGrant).expect(500);
+        expect(response.headers['content-type']).not.toContain('image/png');
+      } finally {
+        auditFailure.mockRestore();
+      }
+      const original = await view().set('x-step-up-token', grant).expect(200);
+      expect(original.headers['cache-control']).toContain('no-store');
+      expect(original.headers['content-type']).toBe('image/png');
+      expect(original.body).toEqual(png);
+      await view().set('x-step-up-token', grant).expect(403);
+      const audit = await database.db.select().from(auditLogs).where(and(
+        eq(auditLogs.action, 'member.kyc.ops.document.original.view'),
+        eq(auditLogs.entityId, owner.caseId),
+        eq(auditLogs.result, 'SUCCESS'),
+      ));
+      expect(audit).toHaveLength(1);
+      expect(audit[0]?.reason).toBe(reason);
     });
   },
 );

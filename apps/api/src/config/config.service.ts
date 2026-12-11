@@ -40,6 +40,13 @@ export class ConfigService {
     return this.config.DATABASE_URL;
   }
 
+  get memberKycOriginals() {
+    return {
+      root: this.config.MEMBER_KYC_ORIGINALS_DIR,
+      keyHex: this.config.MEMBER_KYC_ORIGINALS_KEY,
+    };
+  }
+
   get redisUrl(): string {
     return this.config.REDIS_URL;
   }

@@ -66,6 +66,7 @@ export interface MemberKycDocumentResponse {
   mimeType: string;
   size: number;
   checksum: string;
+  originalAvailable?: boolean;
   createdAt: string;
 }
 

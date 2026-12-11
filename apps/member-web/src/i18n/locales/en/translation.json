@@ -198,7 +198,7 @@
       "resubmitAction": "Edit and Resubmit",
       "moreInfoRequired": "Additional Information Required",
       "moreInfoAction": "Provide Information",
-      "moreInfoDescription": "The reviewer needs more document information. Add it and then select “Resubmit for review.”",
+      "moreInfoDescription": "The reviewer needs more documents. Upload the originals and then select “Resubmit for review.”",
       "resubmitForReview": "Resubmit for review",
       "reverificationRequired": "Re-verification Required",
       "reverificationAction": "Re-submit"
@@ -235,9 +235,11 @@
     },
     "documents": {
       "title": "Upload Documents",
-      "supplementTitle": "Provide Document Information",
-      "supplementDescription": "This page records the file type, size, and checksum. The file contents are not sent with the application.",
-      "registerFile": "Record file information",
+      "supplementTitle": "Upload Additional Documents",
+      "supplementDescription": "Upload clear originals. Authorized reviewers can view them after additional verification.",
+      "registerFile": "Upload original",
+      "originalSaved": "Original uploaded",
+      "metadataOnly": "File record only",
       "backToVerification": "Back to verification",
       "description": "Upload clear photos or scans of your identification documents",
       "addDocument": "Add Document",

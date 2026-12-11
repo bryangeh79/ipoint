@@ -5,6 +5,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Header,
   Headers,
   HttpCode,
   Inject,
@@ -15,6 +16,7 @@ import {
   Post,
   Query,
   Req,
+  StreamableFile,
   UseFilters,
   UseGuards,
 } from '@nestjs/common';
@@ -54,8 +56,8 @@ import { KycOpsError, type KycOpsActor } from './admin-kyc-ops.types.js';
  * masked summaries only; raw (minimum) evidence is served exclusively by the
  * `/evidence` endpoints behind the dedicated evidence permissions, which the
  * canonical guard gates with step-up MFA and a recorded sensitive-access
- * reason; every detail and evidence view is audited. No raw document content
- * is ever served or exportable on this surface.
+ * reason; every detail and evidence view is audited. A separate member-only
+ * original view requires an MFA grant bound to the specific case and file.
  */
 @ApiTags('Admin KYC Operations')
 @ApiBearerAuth()
@@ -131,6 +133,32 @@ export class AdminKycOpsController {
         caseId,
       ),
     );
+  }
+
+  @Get('members/:id/documents/:documentId/original')
+  @RequirePermission('member.kyc.evidence.view', {
+    targetParams: ['id', 'documentId'],
+  })
+  @Header('Cache-Control', 'private, no-store, max-age=0')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @Header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox")
+  @ApiOperation({ summary: 'View one private member KYC original using a case- and document-bound MFA grant' })
+  async viewMemberOriginal(
+    @CurrentActor() actor: RequestActor | undefined,
+    @Param('id', new ParseUUIDPipe()) caseId: string,
+    @Param('documentId', new ParseUUIDPipe()) documentId: string,
+    @Headers('x-sensitive-access-reason') reason: string,
+    @Ip() ip: string,
+    @Req() request: Request,
+  ): Promise<StreamableFile> {
+    const original = await this.ops.viewMemberOriginal(
+      this.actor(actor, request, ip), this.currentMarket(request), caseId, documentId, reason.trim(),
+    );
+    return new StreamableFile(original.bytes, {
+      type: original.contentType,
+      disposition: 'inline',
+      length: original.bytes.length,
+    });
   }
 
   @Post('members/:id/start-review')

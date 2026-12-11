@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AdminKycModule } from '../admin-kyc/admin-kyc.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { DatabaseModule } from '../database/database.module.js';
+import { KycModule } from '../kyc/kyc.module.js';
 import { MerchantModule } from '../merchant/merchant.module.js';
 import { PlatformAccessModule } from '../platform-access/platform-access.module.js';
 import { AdminKycOpsController } from './admin-kyc-ops.controller.js';
@@ -22,6 +23,7 @@ import { AdminKycOpsService } from './admin-kyc-ops.service.js';
     DatabaseModule,
     PlatformAccessModule,
     AdminKycModule,
+    KycModule,
     MerchantModule,
   ],
   controllers: [AdminKycOpsController],

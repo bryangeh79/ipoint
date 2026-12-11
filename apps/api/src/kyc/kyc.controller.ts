@@ -12,10 +12,14 @@ import {
   Patch,
   PayloadTooLargeException,
   Post,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
+  ApiConsumes,
   ApiOperation,
   ApiResponse,
   ApiTags,
@@ -36,7 +40,7 @@ import {
   type SubmitKycDto,
   type UpdateKycDraftDto,
 } from './kyc.dto.js';
-import { KycService } from './kyc.service.js';
+import { KycService, MEMBER_KYC_MAX_FILE_SIZE_BYTES, type KycUploadFile } from './kyc.service.js';
 import { KycError, type MemberKycResponse } from './kyc.types.js';
 
 @ApiTags('Members')
@@ -91,6 +95,26 @@ export class KycController {
   ): Promise<MemberKycResponse> {
     return this.handle(actor, () =>
       this.kyc.addDocument(actor.accountId, input),
+    );
+  }
+
+  @Post('documents/original')
+  @HttpCode(200)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MEMBER_KYC_MAX_FILE_SIZE_BYTES + 1, files: 1, fields: 1, fieldSize: 128, parts: 3 },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Store one original for the authenticated member’s editable KYC case' })
+  uploadOriginal(
+    @CurrentActor() actor: RequestActor,
+    @UploadedFile() file: KycUploadFile | undefined,
+    @Body(new ZodValidationPipe(createDocumentSchema.pick({ documentType: true })))
+    input: Pick<CreateDocumentDto, 'documentType'>,
+  ): Promise<MemberKycResponse> {
+    return this.handle(actor, () =>
+      this.kyc.uploadOriginal(actor.accountId, input.documentType, file),
     );
   }
 

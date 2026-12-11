@@ -19,6 +19,7 @@ import { adminKycOpsApi } from './admin-api.js';
 import { useAdminSession } from './admin-session.js';
 import { formatTimestamp } from './dashboard-model.js';
 import { KycEvidencePanel } from './kyc-evidence-panel.js';
+import { KycOriginalPreview } from './kyc-original-preview.js';
 import {
   evidenceGate,
   kycErrorCopy,
@@ -354,6 +355,7 @@ export function MemberKycDetailPage() {
                 <th scope="col">Size</th>
                 <th scope="col">Scan</th>
                 <th scope="col">Created</th>
+                <th scope="col">Original</th>
               </tr>
             </thead>
             <tbody>
@@ -368,14 +370,23 @@ export function MemberKycDetailPage() {
                       {formatTimestamp(document.createdAt)}
                     </time>
                   </td>
+                  <td>
+                    {document.originalAvailable
+                      ? !gate.allowed || marketId !== detail.marketId || caseId !== detail.id
+                        ? 'Restricted'
+                        : document.previewAvailable
+                        ? <KycOriginalPreview key={`${marketId}:${detail.id}:${requestKey}:${document.id}`}
+                            marketId={marketId} caseId={detail.id} documentId={document.id} />
+                        : 'Awaiting safety review'
+                      : 'File record only'}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </Table>
         )}
         <p className="admin-kyc-muted">
-          Metadata only — document content is never served or downloadable on
-          this surface.
+          Viewing an original requires a recorded reason and fresh MFA.
         </p>
       </Card>
 

@@ -5,7 +5,7 @@ import {
   type AdminKycOpsMerchantDetailDto,
 } from '@ipoint/api-client';
 import { Alert, Button, FormField, Input, Textarea } from '@ipoint/ui';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { adminApi, adminKycOpsApi } from './admin-api.js';
 import { evidenceReasonValid } from './kyc-model.js';
 
@@ -22,28 +22,29 @@ import { evidenceReasonValid } from './kyc-model.js';
 
 type EvidencePhase = 'idle' | 'loading' | 'stepup' | 'done';
 
-interface EvidencePanelProps {
+interface EvidencePanelProps<Evidence> {
   permission: 'member.kyc.evidence.view' | 'merchant.kyc.evidence.view';
   marketId: string | undefined;
+  target?: string;
   fetchEvidence: (input: {
     reason: string;
     stepUpToken?: string;
-  }) => Promise<AdminKycOpsCaseDetailDto | AdminKycOpsMerchantDetailDto>;
+  }) => Promise<Evidence>;
   /** True when the actor holds the evidence permission (server is authority). */
   permitted: boolean;
   /** Called with the server-confirmed evidence for the parent to display. */
-  onLoaded: (
-    evidence: AdminKycOpsCaseDetailDto | AdminKycOpsMerchantDetailDto,
-  ) => void;
+  onLoaded: (evidence: Evidence) => void;
 }
 
-export function KycEvidencePanel({
+export function KycEvidencePanel<Evidence = AdminKycOpsCaseDetailDto | AdminKycOpsMerchantDetailDto>({
   permission,
   marketId,
+  target,
   fetchEvidence,
   permitted,
   onLoaded,
-}: EvidencePanelProps) {
+}: EvidencePanelProps<Evidence>) {
+  const fieldId = useId();
   const [phase, setPhase] = useState<EvidencePhase>('idle');
   const [reason, setReason] = useState('');
   const [challenge, setChallenge] = useState<AdminStepUpChallengeDto | null>(
@@ -97,6 +98,7 @@ export function KycEvidencePanel({
           const started = await adminApi.beginStepUp({
             action_class: permission,
             ...(marketId ? { market_id: marketId } : {}),
+            ...(target ? { target } : {}),
           });
           setChallenge(started);
           setCode('');
@@ -150,8 +152,9 @@ export function KycEvidencePanel({
 
       {phase === 'done' ? (
         <p className="admin-kyc-evidence-done" role="status">
-          The full (minimum) evidence for this review is shown above. No raw
-          document content is downloadable or exported from this surface.
+          {target
+            ? 'The original is available in this preview.'
+            : 'The sensitive case details for this review are shown above.'}
         </p>
       ) : null}
 
@@ -165,10 +168,10 @@ export function KycEvidencePanel({
         >
           <FormField
             label="MFA verification code"
-            htmlFor={`${permission}-code`}
+            htmlFor={`${fieldId}-code`}
           >
             <Input
-              id={`${permission}-code`}
+              id={`${fieldId}-code`}
               value={code}
               onChange={(event) => setCode(event.target.value)}
               inputMode="numeric"
@@ -205,10 +208,10 @@ export function KycEvidencePanel({
         >
           <FormField
             label="Reason for viewing evidence (required, server-recorded)"
-            htmlFor={`${permission}-reason`}
+            htmlFor={`${fieldId}-reason`}
           >
             <Textarea
-              id={`${permission}-reason`}
+              id={`${fieldId}-reason`}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
               maxLength={500}

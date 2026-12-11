@@ -433,6 +433,10 @@ export class ApiClient {
     return this._request<T>('GET', path, undefined, options);
   }
 
+  async getBlob(path: string, options?: RequestOptions): Promise<ApiResponse<Blob>> {
+    return this._request('GET', path, undefined, options, (response) => response.blob());
+  }
+
   async post<T>(
     path: string,
     body?: unknown,
@@ -496,6 +500,7 @@ export class ApiClient {
     path: string,
     body?: unknown,
     options?: RequestOptions,
+    readBody?: (response: Response) => Promise<T>,
   ): Promise<ApiResponse<T>> {
     const { signal: timeoutSignal, clear: clearTimeout } = options?.timeoutMs
       ? createTimeoutSignal(options.timeoutMs)
@@ -513,6 +518,7 @@ export class ApiClient {
         body,
         options,
         mergedSignal,
+        readBody,
       );
     } finally {
       clearTimeout();
@@ -526,6 +532,7 @@ export class ApiClient {
     body: unknown,
     options: RequestOptions | undefined,
     signal: AbortSignal,
+    readBody?: (response: Response) => Promise<T>,
   ): Promise<ApiResponse<T>> {
     const headers = new Headers(options?.headers);
     headers.set('accept', 'application/json');
@@ -640,6 +647,8 @@ export class ApiClient {
     let data: T;
     if (response.status === 204 || response.status === 205) {
       data = undefined as T;
+    } else if (readBody) {
+      data = await readBody(response);
     } else if (contentType.includes('application/json')) {
       data = (await response.json()) as T;
     } else {
@@ -1972,6 +1981,8 @@ export interface AdminKycOpsDocumentDto {
   size: number;
   checksum: string;
   scanStatus: string;
+  originalAvailable?: boolean;
+  previewAvailable?: boolean;
   createdAt: string;
 }
 
@@ -2170,6 +2181,24 @@ export class AdminKycOpsApiClient {
       await this.client.get<AdminKycOpsCaseDetailDto>(
         `/admin/kyc-ops/members/${encodeURIComponent(caseId)}/evidence`,
         { headers },
+      )
+    ).data;
+  }
+
+  async memberKycOriginal(
+    caseId: string,
+    documentId: string,
+    input: AdminKycOpsEvidenceRequest,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const headers: Record<string, string> = {
+      'x-sensitive-access-reason': input.reason,
+    };
+    if (input.stepUpToken) headers['x-step-up-token'] = input.stepUpToken;
+    return (
+      await this.client.getBlob(
+        `/admin/kyc-ops/members/${encodeURIComponent(caseId)}/documents/${encodeURIComponent(documentId)}/original`,
+        { headers, signal },
       )
     ).data;
   }

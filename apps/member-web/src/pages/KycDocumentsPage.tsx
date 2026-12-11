@@ -116,6 +116,9 @@ export function KycDocumentsPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const documentLimitReached =
+    uploadedDocs.length >= MAX_DOCUMENTS &&
+    uploadedDocs.every((doc) => doc.originalAvailable);
 
   // Sync uploaded docs from KYC state
   useEffect(() => {
@@ -166,7 +169,7 @@ export function KycDocumentsPage() {
       }
 
       // Validate document count
-      if (uploadedDocs.length >= MAX_DOCUMENTS) {
+      if (documentLimitReached) {
         setError(t('kyc.documents.maxDocuments', { count: MAX_DOCUMENTS }));
         if (fileInputRef.current) fileInputRef.current.value = '';
         return;
@@ -174,7 +177,7 @@ export function KycDocumentsPage() {
 
       setSelectedFile({ file, documentType: selectedDocType || 'OTHER' });
     },
-    [selectedDocType, uploadedDocs.length, t],
+    [selectedDocType, documentLimitReached, t],
   );
 
   const handleUpload = useCallback(async () => {
@@ -222,11 +225,17 @@ export function KycDocumentsPage() {
   return (
     <div>
       <PageHeader
-        title={t(addingMoreInformation ? 'kyc.documents.supplementTitle' : 'kyc.documents.title')}
+        title={t(
+          addingMoreInformation
+            ? 'kyc.documents.supplementTitle'
+            : 'kyc.documents.title',
+        )}
         actions={
           <Button
             variant="ghost"
-            onClick={() => navigate(addingMoreInformation ? '/kyc' : '/kyc/form')}
+            onClick={() =>
+              navigate(addingMoreInformation ? '/kyc' : '/kyc/form')
+            }
           >
             <ArrowLeft size={16} /> {t('common.back')}
           </Button>
@@ -235,7 +244,11 @@ export function KycDocumentsPage() {
 
       <Card>
         <p style={{ marginBottom: '1rem' }}>
-          {t(addingMoreInformation ? 'kyc.documents.supplementDescription' : 'kyc.documents.description')}
+          {t(
+            addingMoreInformation
+              ? 'kyc.documents.supplementDescription'
+              : 'kyc.documents.description',
+          )}
         </p>
         <p
           style={{
@@ -309,9 +322,7 @@ export function KycDocumentsPage() {
             <Button
               variant="secondary"
               onClick={() => fileInputRef.current?.click()}
-              disabled={
-                uploadedDocs.length >= MAX_DOCUMENTS || uploadState.isUploading
-              }
+              disabled={documentLimitReached || uploadState.isUploading}
             >
               <FileText size={16} />
               {t('kyc.documents.chooseFile')}
@@ -374,7 +385,11 @@ export function KycDocumentsPage() {
                 <Upload size={16} />
                 {uploadState.isUploading
                   ? t('kyc.documents.uploading')
-                  : t(addingMoreInformation ? 'kyc.documents.registerFile' : 'kyc.documents.uploadButton')}
+                  : t(
+                      addingMoreInformation
+                        ? 'kyc.documents.registerFile'
+                        : 'kyc.documents.uploadButton',
+                    )}
               </Button>
             </div>
           </div>
@@ -422,48 +437,53 @@ export function KycDocumentsPage() {
                 gap: '0.75rem',
               }}
             >
-              {uploadedDocs.map((doc) => (
-                <div
-                  key={doc.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '0.75rem',
-                    border: '1px solid var(--color-border)',
-                    borderRadius: '0.5rem',
-                  }}
-                >
+              {uploadedDocs.map((doc) => {
+                const option = DOCUMENT_TYPE_OPTIONS.find(
+                  ({ value }) => value === doc.documentType,
+                );
+                return (
                   <div
+                    key={doc.id}
                     style={{
                       display: 'flex',
+                      justifyContent: 'space-between',
                       alignItems: 'center',
-                      gap: '0.75rem',
+                      padding: '0.75rem',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: '0.5rem',
                     }}
                   >
-                    <CheckCircle2 size={20} color="var(--color-success)" />
-                    <div>
-                      <p style={{ fontWeight: 500 }}>
-                        {t(
-                          `kyc.documents.documentType${
-                            doc.documentType.charAt(0) +
-                            doc.documentType.slice(1).toLowerCase()
-                          }`,
-                          doc.documentType,
-                        )}
-                      </p>
-                      <p
-                        style={{
-                          fontSize: '0.875rem',
-                          color: 'var(--color-text-secondary)',
-                        }}
-                      >
-                        {formatFileSize(doc.size)}
-                      </p>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.75rem',
+                      }}
+                    >
+                      <CheckCircle2 size={20} color="var(--color-success)" />
+                      <div>
+                        <p style={{ fontWeight: 500 }}>
+                          {option ? t(option.labelKey) : doc.documentType}
+                        </p>
+                        <p
+                          style={{
+                            fontSize: '0.875rem',
+                            color: 'var(--color-text-secondary)',
+                          }}
+                        >
+                          {formatFileSize(doc.size)}
+                          {' · '}
+                          {t(
+                            doc.originalAvailable
+                              ? 'kyc.documents.originalSaved'
+                              : 'kyc.documents.metadataOnly',
+                          )}
+                        </p>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -499,7 +519,11 @@ export function KycDocumentsPage() {
           </Button>
         )}
         <Button variant="primary" onClick={handleNavigateToSubmit}>
-          {t(addingMoreInformation ? 'kyc.documents.backToVerification' : 'kyc.submit.button')}
+          {t(
+            addingMoreInformation
+              ? 'kyc.documents.backToVerification'
+              : 'kyc.submit.button',
+          )}
         </Button>
       </div>
     </div>

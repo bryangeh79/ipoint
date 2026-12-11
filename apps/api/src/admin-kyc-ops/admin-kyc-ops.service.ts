@@ -1,14 +1,18 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  memberKycCases,
+  memberKycDocuments,
   merchantBranches,
   merchantKycReviews,
   merchantKycSubmissions,
 } from '@ipoint/database';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { AdminKycService } from '../admin-kyc/admin-kyc.service.js';
 import type { KycCaseFilterDto } from '../admin-kyc/admin-kyc.dto.js';
 import type { AdminKycCaseResponse } from '../admin-kyc/admin-kyc.types.js';
 import { DatabaseService } from '../database/database.service.js';
+import { hasKycOriginal, KycOriginalStore } from '../kyc/kyc-original.store.js';
+import { MEMBER_KYC_ALLOWED_MIME_TYPES, MEMBER_KYC_MAX_FILE_SIZE_BYTES } from '../kyc/kyc.service.js';
 import { MerchantService } from '../merchant/merchant.service.js';
 import { merchantNotFound } from '../merchant/merchant.errors.js';
 import type {
@@ -76,7 +80,7 @@ interface OwnerMerchantKycReviewDetail {
  * 1. The P7-S0 selected-market contract (every read/write bounded to the
  *    server-owned Current Admin Market resolved by the RbacGuard).
  * 2. The frozen contract §6.4 evidence rules: masked identity/contact
- *    summaries by default, no raw document content anywhere, and full
+ *    summaries by default, metadata-only case responses, and full
  *    (minimum) evidence only behind the dedicated
  *    `member.kyc.evidence.view` / `merchant.kyc.evidence.view` permissions
  *    (which the canonical guard additionally gates with step-up MFA and a
@@ -86,7 +90,8 @@ interface OwnerMerchantKycReviewDetail {
  * All domain behaviour — typed validation, state machine, idempotency,
  * masking of identification numbers/emails, and atomic write-audit — stays
  * inside the owner commands, which are invoked unchanged. The adapter writes
- * no domain table and exposes no raw document content or export.
+ * no domain table. A separate member-original view is individually scoped
+ * and audited.
  */
 @Injectable()
 export class AdminKycOpsService {
@@ -95,6 +100,7 @@ export class AdminKycOpsService {
     @Inject(MerchantService) private readonly merchantOwner: MerchantService,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(KycOriginalStore) private readonly originals: KycOriginalStore,
   ) {}
 
   /* ── Member KYC ───────────────────────────────────────────────────── */
@@ -148,6 +154,9 @@ export class AdminKycOpsService {
     );
     return {
       ...detail,
+      documents: detail.documents.map((document) => document.originalAvailable
+        ? { ...document, previewAvailable: this.originals.canPreview(document.scanStatus) }
+        : document),
       legalFullName: maskFullName(detail.legalFullName),
       dateOfBirth: null,
       residentialAddress: null,
@@ -191,6 +200,67 @@ export class AdminKycOpsService {
         audited: true,
       },
     };
+  }
+
+  async viewMemberOriginal(
+    actor: KycOpsActor,
+    marketId: string,
+    caseId: string,
+    documentId: string,
+    reason: string,
+  ): Promise<{ bytes: Buffer; contentType: string }> {
+    return this.database.runTransaction(async (tx) => {
+      const [document] = await tx
+        .select({
+          objectKey: memberKycDocuments.objectKey,
+          contentType: memberKycDocuments.contentType,
+          checksum: memberKycDocuments.sha256,
+          byteSize: memberKycDocuments.byteSize,
+          scanStatus: memberKycDocuments.scanStatus,
+        })
+        .from(memberKycDocuments)
+        .innerJoin(memberKycCases, and(
+          eq(memberKycCases.id, memberKycDocuments.memberKycCaseId),
+          eq(memberKycCases.memberId, memberKycDocuments.memberId),
+          eq(memberKycCases.marketId, memberKycDocuments.marketId),
+        ))
+        .where(and(
+          eq(memberKycCases.id, caseId),
+          eq(memberKycCases.marketId, marketId),
+          eq(memberKycDocuments.id, documentId),
+          isNull(memberKycDocuments.archivedAt),
+          ne(memberKycDocuments.scanStatus, 'BLOCKED'),
+        ))
+        .for('share');
+      const size = Number(document?.byteSize);
+      if (
+        !document || !hasKycOriginal(document.objectKey) ||
+        !this.originals.canPreview(document.scanStatus) ||
+        !MEMBER_KYC_ALLOWED_MIME_TYPES.some((mime) => mime === document.contentType) ||
+        !Number.isInteger(size) || size < 1 || size > MEMBER_KYC_MAX_FILE_SIZE_BYTES
+      ) {
+        throw new NotFoundException({
+          code: 'KYC_ORIGINAL_NOT_FOUND',
+          message: 'No viewable original was found for this case.',
+        });
+      }
+      const bytes = await this.originals.read({
+        caseId, documentId, contentType: document.contentType, checksum: document.checksum,
+      }, document.objectKey, size);
+      await this.audit.appendWithinTransaction(tx, {
+        actor: { type: 'ADMIN_USER', id: actor.adminUserId },
+        action: 'member.kyc.ops.document.original.view',
+        entity: { type: 'member_kyc_case', id: caseId },
+        marketId,
+        after: { documentId },
+        reason,
+        result: 'SUCCESS',
+        requestId: actor.requestId,
+        ipAddress: actor.ipAddress,
+        summary: 'Administrator viewed a private member KYC original.',
+      });
+      return { bytes, contentType: document.contentType };
+    });
   }
 
   /**

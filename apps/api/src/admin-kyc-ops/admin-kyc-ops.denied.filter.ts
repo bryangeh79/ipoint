@@ -4,8 +4,10 @@ import {
   ConflictException,
   ExceptionFilter,
   ForbiddenException,
+  HttpException,
   Inject,
   Logger,
+  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -39,6 +41,7 @@ const DENIAL_CODES = new Set([
   'MFA_STEP_UP_REQUIRED',
   'ADMIN_KYC_MARKET_ACCESS_DENIED',
   'ADMIN_MERCHANT_MARKET_ACCESS_DENIED',
+  'KYC_ORIGINAL_NOT_FOUND',
 ]);
 
 interface DenialContext {
@@ -47,7 +50,7 @@ interface DenialContext {
   entityId: string;
 }
 
-@Catch(ForbiddenException, UnprocessableEntityException, ConflictException)
+@Catch(ForbiddenException, UnprocessableEntityException, ConflictException, NotFoundException)
 export class AdminKycDeniedAuditFilter implements ExceptionFilter {
   private readonly logger = new Logger(AdminKycDeniedAuditFilter.name);
 
@@ -58,12 +61,7 @@ export class AdminKycDeniedAuditFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
-    const httpStatus =
-      exception instanceof ForbiddenException ||
-      exception instanceof UnprocessableEntityException ||
-      exception instanceof ConflictException
-        ? exception.getStatus()
-        : 500;
+    const httpStatus = exception instanceof HttpException ? exception.getStatus() : 500;
     const body = serializeError(exception, request);
 
     const denial = denialContext(request, exception);
@@ -121,11 +119,7 @@ export class AdminKycDeniedAuditFilter implements ExceptionFilter {
 }
 
 function errorMessage(exception: unknown): string {
-  if (
-    exception instanceof ForbiddenException ||
-    exception instanceof UnprocessableEntityException ||
-    exception instanceof ConflictException
-  ) {
+  if (exception instanceof HttpException) {
     const responseBody = exception.getResponse();
     if (typeof responseBody === 'object' && responseBody !== null) {
       const message = (responseBody as Record<string, unknown>)['message'];
@@ -194,6 +188,13 @@ function denialContext(
   }
 
   if (isMember) {
+    if (routePath?.endsWith('/original')) {
+      return {
+        action: 'member.kyc.ops.document.original.view',
+        entityType: 'member_kyc_case',
+        entityId: memberCase ?? 'unknown',
+      };
+    }
     if (routePath?.endsWith('/evidence')) {
       return {
         action: 'member.kyc.ops.evidence.view',
@@ -248,11 +249,7 @@ function normalizedUrlPath(request: Request): string | undefined {
 function errorBody(
   exception: unknown,
 ): { code: string; message?: string; details?: unknown } | null {
-  if (
-    exception instanceof ForbiddenException ||
-    exception instanceof UnprocessableEntityException ||
-    exception instanceof ConflictException
-  ) {
+  if (exception instanceof HttpException) {
     const responseBody = exception.getResponse();
     if (typeof responseBody === 'string') {
       return { code: `HTTP_${exception.getStatus()}`, message: responseBody };

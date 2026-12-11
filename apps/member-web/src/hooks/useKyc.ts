@@ -308,24 +308,19 @@ export function useDocumentUpload() {
       abortRef.current = abortController;
 
       try {
-        // Compute SHA-256 checksum
-        const checksum = await computeChecksum(file);
-
-        // Add document metadata
-        const result = await addDocumentMetadata(
-          {
-            documentType,
-            mimeType: file.type,
-            size: file.size,
-            checksum,
-          },
-          abortController.signal,
+        const form = new FormData();
+        form.set('documentType', documentType);
+        form.set('file', file, 'kyc-original');
+        const result = await apiClient.upload<MemberKycResponse>(
+          `${KYC_BASE_PATH}/documents/original`,
+          form,
+          { signal: abortController.signal },
         );
 
         setUploadState({ isUploading: false, progress: 100, error: null });
-        return result;
+        return result.data;
       } catch (error: unknown) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
+        if (abortController.signal.aborted) {
           setUploadState({ isUploading: false, progress: 0, error: null });
           return null;
         }

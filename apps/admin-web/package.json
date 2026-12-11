@@ -12,9 +12,10 @@
   },
   "dependencies": {
     "@ipoint/api-client": "workspace:*",
+    "@ipoint/design-tokens": "workspace:*",
     "@ipoint/types": "workspace:*",
     "@ipoint/ui": "workspace:*",
-    "@ipoint/design-tokens": "workspace:*",
+    "pdfjs-dist": "6.5.438",
     "react": "19.2.1",
     "react-dom": "19.2.1",
     "react-router-dom": "7.18.1"

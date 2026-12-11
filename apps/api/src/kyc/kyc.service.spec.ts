@@ -76,7 +76,7 @@ function createService(options: FakeOptions = {}) {
       where: vi.fn().mockReturnThis(),
       innerJoin: vi.fn().mockReturnThis(),
       orderBy: vi.fn(() => promise),
-      limit: vi.fn(() => promise),
+      limit: vi.fn().mockReturnThis(),
       for: vi.fn(() => promise),
       then: promise.then.bind(promise),
     };
@@ -107,7 +107,7 @@ function createService(options: FakeOptions = {}) {
     ),
   };
   return {
-    service: new KycService(database as unknown as DatabaseService),
+    service: new KycService(database as unknown as DatabaseService, {} as never),
     db,
   };
 }
@@ -239,7 +239,6 @@ describe('KycService', () => {
         [kycCase()],
         [{ value: 0 }],
         [],
-        [kycCase()],
         [doc],
       ],
     });

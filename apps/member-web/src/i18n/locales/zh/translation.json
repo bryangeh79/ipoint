@@ -198,7 +198,7 @@
       "resubmitAction": "编辑并重新提交",
       "moreInfoRequired": "需要补充信息",
       "moreInfoAction": "补充资料",
-      "moreInfoDescription": "审核人员需要补充文件资料。请添加文件资料，再点击「重新提交审核」。",
+      "moreInfoDescription": "审核人员需要补充文件。请上传原件，再点击「重新提交审核」。",
       "resubmitForReview": "重新提交审核",
       "reverificationRequired": "需要重新验证",
       "reverificationAction": "重新提交"
@@ -235,9 +235,11 @@
     },
     "documents": {
       "title": "上传文件",
-      "supplementTitle": "补充文件资料",
-      "supplementDescription": "此页登记文件类型、大小和校验信息。文件内容暂不随申请提交。",
-      "registerFile": "登记文件资料",
+      "supplementTitle": "上传补充文件",
+      "supplementDescription": "上传清晰的原件。仅有权限的审核人员可在通过额外验证后查看。",
+      "registerFile": "上传原件",
+      "originalSaved": "原件已上传",
+      "metadataOnly": "仅有文件记录",
       "backToVerification": "返回身份验证",
       "description": "请上传清晰的身份证件照片或扫描件",
       "addDocument": "添加文件",

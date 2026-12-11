@@ -27,6 +27,7 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
+import { hasKycOriginal } from '../kyc/kyc-original.store.js';
 import {
   hasManualReviewNotice,
   MANUAL_REVIEW_REQUIRED,
@@ -562,6 +563,7 @@ export class AdminKycService {
         size: Number(document.byteSize),
         checksum: document.sha256,
         scanStatus: document.scanStatus,
+        originalAvailable: document.scanStatus !== 'BLOCKED' && hasKycOriginal(document.objectKey),
         createdAt: document.createdAt.toISOString(),
       })),
       history: history.map((entry) => ({
