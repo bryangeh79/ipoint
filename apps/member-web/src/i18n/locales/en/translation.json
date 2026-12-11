@@ -176,6 +176,11 @@
   },
   "kyc": {
     "title": "Identity Verification",
+    "manualReview": {
+      "title": "Manual review required",
+      "nextStep": "A reviewer needs to check your application. There is no need to resubmit your documents now. Return to this page later to check your progress.",
+      "refresh": "Refresh review status"
+    },
     "overview": {
       "notStarted": "You haven't started verification yet",
       "startButton": "Start Verification",

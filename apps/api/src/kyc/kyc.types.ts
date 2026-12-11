@@ -49,6 +49,7 @@ export interface MemberKycDocumentResponse {
 export interface MemberKycResponse {
   id: string | null;
   status: KycStatus;
+  reviewNotice: 'MANUAL_REVIEW_REQUIRED' | null;
   levelRequested: 'LEVEL_2' | null;
   legalFullName: string | null;
   identificationType: KycIdentificationType | null;

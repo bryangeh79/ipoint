@@ -176,6 +176,11 @@
   },
   "kyc": {
     "title": "身份验证",
+    "manualReview": {
+      "title": "需要人工复核",
+      "nextStep": "审核人员需要进一步核对你的申请。现在无需重新提交证件，请稍后回到此页查看进度。",
+      "refresh": "刷新审核进度"
+    },
     "overview": {
       "notStarted": "您尚未开始身份验证",
       "startButton": "开始验证",

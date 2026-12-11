@@ -103,6 +103,8 @@ function KycOverviewContent({
   const status = kyc.status;
   const config = getStatusConfig(status);
   const statusLabel = t(`kyc.status.${status.toLowerCase()}` as string);
+  const needsManualReview =
+    status === 'UNDER_REVIEW' && kyc.reviewNotice === 'MANUAL_REVIEW_REQUIRED';
 
   switch (status) {
     case 'NOT_STARTED':
@@ -178,9 +180,24 @@ function KycOverviewContent({
               })}
             </p>
           )}
-          <p style={{ marginTop: '0.5rem' }}>
-            {t('kyc.overview.underReviewDescription')}
-          </p>
+          {needsManualReview ? (
+            <div className="ip-mt-3">
+              <Alert tone="warning" title={t('kyc.manualReview.title')}>
+                <p>{t('kyc.manualReview.nextStep')}</p>
+              </Alert>
+              <Button
+                className="ip-mt-3"
+                variant="secondary"
+                onClick={onRefresh}
+              >
+                {t('kyc.manualReview.refresh')}
+              </Button>
+            </div>
+          ) : (
+            <p style={{ marginTop: '0.5rem' }}>
+              {t('kyc.overview.underReviewDescription')}
+            </p>
+          )}
         </Card>
       );
 

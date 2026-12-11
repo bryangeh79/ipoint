@@ -16,6 +16,9 @@ import type { MemberKycResponse, KycStatus } from '../../api/types';
 vi.mock('react-i18next', () => {
   const T: Record<string, string> = {
     'kyc.title': 'Identity Verification',
+    'kyc.manualReview.title': 'Manual review required',
+    'kyc.manualReview.nextStep': 'There is no need to resubmit your documents now.',
+    'kyc.manualReview.refresh': 'Refresh review status',
     'kyc.overview.notStarted': "You haven't started verification yet",
     'kyc.overview.startButton': 'Start Verification',
     'kyc.overview.draftExists': 'You have a draft in progress',
@@ -189,6 +192,21 @@ describe('KycPage — status rendering', () => {
         screen.getByText("We'll notify you once the review is complete."),
       ).toBeInTheDocument();
     });
+    expect(screen.queryByText('Manual review required')).not.toBeInTheDocument();
+  });
+  it('shows a private manual review notice and refreshes into the next state', async () => {
+    vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: mockResponse('UNDER_REVIEW', { reviewNotice: 'MANUAL_REVIEW_REQUIRED' }),
+    });
+    renderPage();
+    expect(await screen.findByText('Manual review required')).toBeInTheDocument();
+    expect(screen.getByText('There is no need to resubmit your documents now.')).toBeInTheDocument();
+    expect(screen.queryByText('Edit and Resubmit')).not.toBeInTheDocument();
+    get.mockResolvedValue({ data: mockResponse('MORE_INFO_REQUIRED') });
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh review status' }));
+    expect(await screen.findByText('Additional Information Required')).toBeInTheDocument();
+    expect(screen.queryByText('Manual review required')).not.toBeInTheDocument();
   });
   it('APPROVED', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);

@@ -27,6 +27,10 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
+import {
+  hasManualReviewNotice,
+  MANUAL_REVIEW_REQUIRED,
+} from '../kyc/kyc-review-notice.js';
 import { AuditService } from '../platform-access/audit.service.js';
 import type { AdminKycActionDto, KycCaseFilterDto } from './admin-kyc.dto.js';
 import {
@@ -263,7 +267,7 @@ export class AdminKycService {
       reason: input.reason,
     });
 
-    return this.database.runTransaction(async (tx) => {
+    const result = await this.database.runTransaction(async (tx) => {
       const locked = await this.lockCase(tx, caseId);
       const adminAccountId = await this.assertMarketAccess(
         tx,
@@ -285,8 +289,22 @@ export class AdminKycService {
         throw adminKycInvalidStateError(locked.kycCase.status, transition.from);
       }
 
-      if (action === 'approve') {
-        await this.claimVerifiedIdentity(tx, locked.kycCase);
+      if (
+        action === 'approve' &&
+        !(await this.claimVerifiedIdentity(tx, locked.kycCase))
+      ) {
+        if (!(await hasManualReviewNotice(tx, caseId, locked.kycCase.version))) {
+          await tx.insert(memberKycHistory).values({
+            memberKycCaseId: caseId,
+            eventType: MANUAL_REVIEW_REQUIRED,
+            actorType: 'ADMIN_USER',
+            actorId: adminActor.adminUserId,
+            summary: 'The verification requires manual review.',
+            metadata: { caseVersion: locked.kycCase.version },
+          });
+        }
+        // Commit the notice before returning the approval conflict to the reviewer.
+        return null;
       }
 
       const idempotencyRows = await tx
@@ -372,9 +390,14 @@ export class AdminKycService {
         .where(eq(memberKycIdempotencyKeys.id, idempotencyId));
       return response;
     });
+    if (!result) throw adminKycIdentityConflictError();
+    return result;
   }
 
-  private async claimVerifiedIdentity(tx: DbTransaction, kycCase: KycCaseRow) {
+  private async claimVerifiedIdentity(
+    tx: DbTransaction,
+    kycCase: KycCaseRow,
+  ): Promise<boolean> {
     const identity = await tx.execute<{ fingerprint: string | null }>(sql`
       SELECT member_kyc_identity_fingerprint(
         identification_type::text, nationality, identification_number
@@ -390,15 +413,13 @@ export class AdminKycService {
       .values({ documentFingerprint: fingerprint, memberId: kycCase.memberId })
       .onConflictDoNothing()
       .returning({ memberId: memberVerifiedIdentityClaims.memberId });
-    if (claimed[0]) return;
+    if (claimed[0]) return true;
 
     const [existing] = await tx
       .select({ memberId: memberVerifiedIdentityClaims.memberId })
       .from(memberVerifiedIdentityClaims)
       .where(eq(memberVerifiedIdentityClaims.documentFingerprint, fingerprint));
-    if (existing?.memberId !== kycCase.memberId) {
-      throw adminKycIdentityConflictError();
-    }
+    return existing?.memberId === kycCase.memberId;
   }
 
   private async lockCase(

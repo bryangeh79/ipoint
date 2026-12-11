@@ -48,7 +48,11 @@ export class KycController {
 
   @Get()
   @ApiOperation({ summary: 'Get current member KYC status' })
-  @ApiResponse({ status: 200, description: 'Current KYC case or NOT_STARTED.' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Current KYC case or NOT_STARTED. reviewNotice is MANUAL_REVIEW_REQUIRED for a flagged case under review, otherwise null.',
+  })
   async getStatus(
     @CurrentActor() actor: RequestActor,
   ): Promise<MemberKycResponse> {

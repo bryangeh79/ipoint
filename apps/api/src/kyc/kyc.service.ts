@@ -12,6 +12,10 @@ import {
 } from '@ipoint/database';
 import { and, asc, count, eq, isNull } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
+import {
+  hasManualReviewNotice,
+  MANUAL_REVIEW_REQUIRED,
+} from './kyc-review-notice.js';
 import type {
   CreateDocumentDto,
   CreateKycDraftDto,
@@ -389,9 +393,15 @@ export class KycService {
     row: KycCaseRow,
   ): Promise<MemberKycResponse> {
     const documents = await this.getDocuments(db, row.id);
+    const reviewNotice =
+      row.status === 'UNDER_REVIEW' &&
+      (await hasManualReviewNotice(db, row.id, row.version))
+        ? MANUAL_REVIEW_REQUIRED
+        : null;
     return {
       id: row.id,
       status: row.status,
+      reviewNotice,
       levelRequested: row.levelRequested === 'LEVEL_2' ? 'LEVEL_2' : null,
       legalFullName: row.legalFullName,
       identificationType: row.identificationType,
@@ -423,6 +433,7 @@ export class KycService {
     return {
       id: null,
       status: 'NOT_STARTED',
+      reviewNotice: null,
       levelRequested: null,
       legalFullName: null,
       identificationType: null,
