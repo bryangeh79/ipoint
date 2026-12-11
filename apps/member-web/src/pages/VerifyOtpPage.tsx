@@ -6,7 +6,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Alert, FormField, Spinner } from '@ipoint/ui';
 import { apiClient } from '../api/client';
@@ -68,6 +68,9 @@ export function VerifyOtpPage() {
   // Individual digit refs
   const digitRefs = useRef<(HTMLInputElement | null)[]>([]);
   const formRef = useRef<HTMLFormElement>(null);
+  const requestInFlight = useRef(false);
+  const completionKey = useRef<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
 
   // State for digit values (controlled inputs for auto-focus behavior)
   const [digits, setDigits] = useState<string[]>(() =>
@@ -155,15 +158,54 @@ export function VerifyOtpPage() {
     [],
   );
 
+  const completeRegistration = useCallback(
+    async (otpId: string) => {
+      setOtpState((prev) => ({
+        ...prev,
+        verified: true,
+        step: 'complete-submitting',
+      }));
+      try {
+        completionKey.current ??= createIdempotencyKey();
+        await apiClient.post(
+          '/auth/registration/complete',
+          { otp_id: otpId, idempotency_key: completionKey.current },
+          { skipAuth: true },
+        );
+        navigate('/login', { replace: true });
+      } catch (error: unknown) {
+        const code = error instanceof ApiError ? error.body.code : undefined;
+        const alreadyRegistered = code === 'AUTH_MEMBER_ALREADY_EXISTS';
+        const flowInvalid = code === 'AUTH_FLOW_INVALID';
+        if (flowInvalid) setDigits(Array(OTP_LENGTH).fill(''));
+        setOtpState((prev) => ({
+          ...prev,
+          step: 'verify-otp',
+          verified: !flowInvalid,
+          error: alreadyRegistered
+            ? t('auth.emailAlreadyRegistered')
+            : t(flowInvalid ? 'auth.otpExpired' : 'auth.somethingWentWrong'),
+          errorTitle: alreadyRegistered ? code : t('common.error'),
+        }));
+      }
+    },
+    [navigate, t],
+  );
+
   /* ---- Verify OTP ---- */
 
   const handleVerify = useCallback(
     async (event?: FormEvent) => {
       event?.preventDefault();
-      if (otpState.step !== 'verify-otp') return;
+      if (
+        otpState.step !== 'verify-otp' ||
+        otpState.errorTitle === 'AUTH_MEMBER_ALREADY_EXISTS' ||
+        requestInFlight.current
+      )
+        return;
 
       const code = digits.join('');
-      if (code.length !== OTP_LENGTH) {
+      if (!otpState.verified && code.length !== OTP_LENGTH) {
         setOtpState((prev) => ({
           ...prev,
           error: t('auth.otpRequired'),
@@ -172,6 +214,7 @@ export function VerifyOtpPage() {
         return;
       }
 
+      requestInFlight.current = true;
       setOtpState((prev) => ({
         ...prev,
         error: null,
@@ -179,6 +222,11 @@ export function VerifyOtpPage() {
       }));
 
       try {
+        if (otpState.verified) {
+          await completeRegistration(otpState.otpId);
+          return;
+        }
+        setVerifying(true);
         const response = await apiClient.post<{ verified: boolean }>(
           '/auth/registration/verify',
           { otp_id: otpState.otpId, code },
@@ -186,13 +234,6 @@ export function VerifyOtpPage() {
         );
 
         if (response.data.verified) {
-          // OTP verified — proceed to completion
-          setOtpState((prev) => ({
-            ...prev,
-            verified: true,
-            step: 'complete-submitting',
-          }));
-
           await completeRegistration(otpState.otpId);
         }
       } catch (error: unknown) {
@@ -264,76 +305,33 @@ export function VerifyOtpPage() {
           error: t('auth.somethingWentWrong'),
           errorTitle: t('common.error'),
         }));
+      } finally {
+        requestInFlight.current = false;
+        setVerifying(false);
       }
     },
-    [digits, otpState.step, otpState.otpId, t, navigate],
-  );
-
-  /* ---- Complete registration ---- */
-
-  const completeRegistration = useCallback(
-    async (otpId: string) => {
-      const idempotencyKey = createIdempotencyKey();
-
-      try {
-        const response = await apiClient.post<{
-          accountId: string;
-          memberId: string;
-          publicMemberId: string;
-          referralCode: string;
-        }>(
-          '/auth/registration/complete',
-          { otp_id: otpId, idempotency_key: idempotencyKey },
-          { skipAuth: true },
-        );
-
-        // Store tokens — the complete endpoint also returns tokens
-        // The tokens come back as the response body
-        // We need to call the refresh endpoint to get tokens
-        // The complete endpoint returns account info but doesn't set tokens
-        // We need to do a login flow here or have the backend set tokens
-        // Based on the controller, completeRegistration returns accountId, memberId, etc.
-        // The backend may issue tokens in cookies on complete
-
-        // Try to restore session (backend should have set refresh cookie)
-        const restored = await apiClient.attemptSessionRestore();
-        if (!restored) {
-          // Fallback: navigate to login
-          navigate('/login', { replace: true });
-          return;
-        }
-
-        // Navigate to home
-        navigate('/', { replace: true });
-      } catch (error: unknown) {
-        if (error instanceof ApiError) {
-          if (error.status === 409) {
-            // Idempotency conflict — already completed, try to restore session
-            const restored = await apiClient.attemptSessionRestore();
-            if (restored) {
-              navigate('/', { replace: true });
-              return;
-            }
-          }
-        }
-
-        setOtpState((prev) => ({
-          ...prev,
-          step: 'verify-otp',
-          verified: false,
-          error: t('auth.somethingWentWrong'),
-          errorTitle: t('common.error'),
-        }));
-      }
-    },
-    [navigate, t],
+    [
+      digits,
+      otpState.step,
+      otpState.otpId,
+      otpState.verified,
+      otpState.errorTitle,
+      t,
+      completeRegistration,
+    ],
   );
 
   /* ---- Resend OTP ---- */
 
   const handleResend = useCallback(async () => {
-    if (otpState.resendCooldown > 0 || otpState.resending) return;
+    if (
+      otpState.resendCooldown > 0 ||
+      otpState.verified ||
+      requestInFlight.current
+    )
+      return;
 
+    requestInFlight.current = true;
     setOtpState((prev) => ({ ...prev, resending: true }));
 
     try {
@@ -344,6 +342,7 @@ export function VerifyOtpPage() {
       );
 
       const newOtpId = response.data.otp_id;
+      completionKey.current = null;
       setOtpState((prev) => ({
         ...prev,
         otpId: newOtpId,
@@ -394,14 +393,10 @@ export function VerifyOtpPage() {
         error: t('auth.somethingWentWrong'),
         errorTitle: t('common.error'),
       }));
+    } finally {
+      requestInFlight.current = false;
     }
-  }, [
-    otpState.otpId,
-    otpState.resendCooldown,
-    otpState.resending,
-    t,
-    navigate,
-  ]);
+  }, [otpState.otpId, otpState.resendCooldown, otpState.verified, t, navigate]);
 
   /* ---- Helper: show resend button ---- */
 
@@ -414,6 +409,8 @@ export function VerifyOtpPage() {
 
   const isVerifying = otpState.step === 'verify-otp';
   const isCompleting = otpState.step === 'complete-submitting';
+  const alreadyRegistered =
+    otpState.errorTitle === 'AUTH_MEMBER_ALREADY_EXISTS';
 
   return (
     <PublicLayout>
@@ -441,12 +438,16 @@ export function VerifyOtpPage() {
           className="ip-mb-3"
         >
           <p>{otpState.error}</p>
+          {alreadyRegistered && (
+            <Link to="/login">{t('auth.emailAlreadyRegisteredLink')}</Link>
+          )}
           {showResend && (
             <Button
               variant="secondary"
               size="sm"
               onClick={handleResend}
               loading={otpState.resending}
+              disabled={verifying || otpState.resendCooldown > 0}
               className="ip-mt-2"
             >
               {t('auth.resendCode')}
@@ -466,68 +467,73 @@ export function VerifyOtpPage() {
       )}
 
       {/* OTP form */}
-      {isVerifying && (
+      {isVerifying && !alreadyRegistered && (
         <form ref={formRef} onSubmit={handleVerify} noValidate>
-          <FormField label={t('auth.otpCode')} htmlFor="otp-digit-0">
-            <div
-              className="ip-otp-input-group"
-              style={{
-                display: 'flex',
-                gap: 'var(--ip-space-2)',
-                justifyContent: 'center',
-              }}
-              role="group"
-              aria-label={t('auth.otpCode')}
-            >
-              {digits.map((digit, index) => (
-                <Input
-                  key={index}
-                  ref={(el) => {
-                    digitRefs.current[index] = el;
-                  }}
-                  id={`otp-digit-${index}`}
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={1}
-                  value={digit}
-                  onChange={(e) => handleDigitChange(index, e.target.value)}
-                  onKeyDown={(e) => handleDigitKeyDown(index, e)}
-                  onPaste={index === 0 ? handleDigitPaste : undefined}
-                  aria-label={t('auth.otpDigitLabel', { position: index + 1 })}
-                  disabled={isCompleting}
-                  autoFocus={index === 0}
-                  style={{
-                    width: '48px',
-                    height: '56px',
-                    textAlign: 'center',
-                    fontSize: 'var(--ip-font-size-heading-md)',
-                    fontWeight: 700,
-                  }}
-                />
-              ))}
-            </div>
-          </FormField>
+          {!otpState.verified && (
+            <FormField label={t('auth.otpCode')} htmlFor="otp-digit-0">
+              <div
+                className="ip-otp-input-group"
+                style={{
+                  display: 'flex',
+                  gap: 'var(--ip-space-2)',
+                  justifyContent: 'center',
+                }}
+                role="group"
+                aria-label={t('auth.otpCode')}
+              >
+                {digits.map((digit, index) => (
+                  <Input
+                    key={index}
+                    ref={(el) => {
+                      digitRefs.current[index] = el;
+                    }}
+                    id={`otp-digit-${index}`}
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={1}
+                    value={digit}
+                    onChange={(e) => handleDigitChange(index, e.target.value)}
+                    onKeyDown={(e) => handleDigitKeyDown(index, e)}
+                    onPaste={index === 0 ? handleDigitPaste : undefined}
+                    aria-label={t('auth.otpDigitLabel', {
+                      position: index + 1,
+                    })}
+                    readOnly={verifying || otpState.resending}
+                    autoFocus={index === 0}
+                    style={{
+                      width: '48px',
+                      height: '56px',
+                      textAlign: 'center',
+                      fontSize: 'var(--ip-font-size-heading-md)',
+                      fontWeight: 700,
+                    }}
+                  />
+                ))}
+              </div>
+            </FormField>
+          )}
 
           {/* Submit */}
           <Button
             type="submit"
             variant="primary"
             fullWidth
-            loading={
-              isVerifying && otpState.step === 'verify-otp' && !otpState.error
-            }
+            loading={verifying}
             loadingLabel={t('auth.submittingOtp')}
-            disabled={isVerifying && digits.join('').length !== OTP_LENGTH}
+            disabled={
+              otpState.resending ||
+              (!otpState.verified && digits.join('').length !== OTP_LENGTH)
+            }
             className="ip-mt-3"
           >
-            {t('auth.submitOtp')}
+            {t(otpState.verified ? 'common.retry' : 'auth.submitOtp')}
           </Button>
         </form>
       )}
 
       {/* Resend link (non-expired/exhausted state) */}
-      {isVerifying && !showResend && (
+      {isVerifying && !showResend && !otpState.verified && (
         <div
           style={{
             textAlign: 'center',
@@ -544,7 +550,7 @@ export function VerifyOtpPage() {
               size="sm"
               onClick={handleResend}
               loading={otpState.resending}
-              disabled={otpState.resendCooldown > 0}
+              disabled={verifying}
             >
               {t('auth.resendCode')}
             </Button>

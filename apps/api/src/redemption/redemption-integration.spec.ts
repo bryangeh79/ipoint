@@ -421,6 +421,18 @@ describe('Redemption (P6)', () => {
     expect(Number(w.rows[0]!.available_balance)).toBeLessThan(100000);
   });
 
+  it('requires Level 2 identity verification before debiting the wallet', async () => {
+    const member = await mbr();
+    await db.execute(sql`UPDATE members SET kyc_level='LEVEL_1' WHERE id=${member.m}`);
+    const item = await activeItem();
+    await expect(confirm(member.m, item, `kyc:${crypto.randomUUID()}`))
+      .rejects.toMatchObject({ code: 'REDEMPTION_KYC_REQUIRED' });
+    const wallet = await db.execute(
+      sql`SELECT available_balance FROM member_wallet_accounts WHERE id=${member.w}`,
+    );
+    expect(Number(wallet.rows[0]!.available_balance)).toBe(100000);
+  });
+
   it('CO-02: delivery requires a paid shipping payment', async () => {
     const f = await mbr();
     const i = await activeItem();

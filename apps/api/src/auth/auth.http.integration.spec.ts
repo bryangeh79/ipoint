@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { accounts, markets, members, migrate } from '@ipoint/database';
+import {
+  accounts,
+  markets,
+  memberReferralHistory,
+  memberReferrals,
+  members,
+  migrate,
+} from '@ipoint/database';
 import { eq } from 'drizzle-orm';
 import type { Server } from 'node:http';
 import supertest from 'supertest';
@@ -18,6 +25,7 @@ import { AppModule } from '../app.module.js';
 import { configureApplication } from '../app.setup.js';
 import { ConfigService } from '../config/config.service.js';
 import { DatabaseService } from '../database/database.service.js';
+import { TransactionCommissionOutboxWorker } from '../transaction/transaction-commission-outbox.worker.js';
 import { AUTH_RATE_LIMITER } from './auth.constants.js';
 import { AuthService } from './auth.service.js';
 import type { InMemoryRateLimiter } from './rate-limit.port.js';
@@ -209,13 +217,16 @@ describe.skipIf(!databaseUrl)('Auth HTTP integration', () => {
     vi.stubEnv('LOG_LEVEL', 'silent');
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(TransactionCommissionOutboxWorker)
+      .useValue({})
+      .compile();
     app = moduleFixture.createNestApplication();
     configureApplication(app, {
       enableShutdownHooks: false,
       scanSwaggerRoutes: false,
     });
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     server = app.getHttpServer() as Server;
     database = app.get(DatabaseService);
     config = app.get(ConfigService);
@@ -584,6 +595,82 @@ describe.skipIf(!databaseUrl)('Auth HTTP integration', () => {
   describe('member registration edge cases', () => {
     beforeEach(async () => {
       await createActiveMarket();
+    });
+
+    it('replays concurrent completions and assigns the referral only once', async () => {
+      const referrer = await registerActiveMember();
+      const email = `${randomUUID()}@example.com`;
+      const otp = await initiateMemberRegistration(email, {
+        referral_code: referrer.completion.referralCode,
+      });
+      await verifyMemberRegistration(otp.otp_id, otp.development_code);
+      const key = randomUUID();
+      const [first, replay] = await Promise.all([
+        completeMemberRegistration(otp.otp_id, key),
+        completeMemberRegistration(otp.otp_id, key),
+      ]);
+      expect(replay).toEqual(first);
+      await supertest(server)
+        .post('/api/v1/auth/registration/complete')
+        .send({ otp_id: otp.otp_id, idempotency_key: randomUUID() })
+        .expect(409);
+      const referrals = await database.db.select().from(memberReferrals)
+        .where(eq(memberReferrals.memberId, first.memberId));
+      const history = await database.db.select().from(memberReferralHistory)
+        .where(eq(memberReferralHistory.memberId, first.memberId));
+      expect(referrals).toMatchObject([{ referrerMemberId: referrer.completion.memberId }]);
+      expect(history).toMatchObject([{ eventType: 'ASSIGNED' }]);
+    });
+
+    it('allows only one concurrent completion when keys differ for one OTP', async () => {
+      const otp = await initiateMemberRegistration(`${randomUUID()}@example.com`);
+      await verifyMemberRegistration(otp.otp_id, otp.development_code);
+      const results = await Promise.all([randomUUID(), randomUUID()].map((key) =>
+        supertest(server).post('/api/v1/auth/registration/complete')
+          .send({ otp_id: otp.otp_id, idempotency_key: key }),
+      ));
+      expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
+      expect(results.find(({ status }) => status === 409)?.body).toMatchObject({
+        error: { code: 'AUTH_IDEMPOTENCY_CONFLICT' },
+      });
+    });
+
+    it('does not use one completion key for two different verified OTPs', async () => {
+      const otps = await Promise.all([1, 2].map(() =>
+        initiateMemberRegistration(`${randomUUID()}@example.com`),
+      ));
+      await Promise.all(otps.map((otp) =>
+        verifyMemberRegistration(otp.otp_id, otp.development_code),
+      ));
+      const key = randomUUID();
+      const results = await Promise.all(otps.map((otp) =>
+        supertest(server).post('/api/v1/auth/registration/complete')
+          .send({ otp_id: otp.otp_id, idempotency_key: key }),
+      ));
+      expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
+      expect(results.find(({ status }) => status === 409)?.body).toMatchObject({
+        error: { code: 'AUTH_IDEMPOTENCY_CONFLICT' },
+      });
+    });
+
+    it('returns an email conflict if the normalized email is already taken after OTP verification', async () => {
+      const email = `Account-${randomUUID()}@Example.com`;
+      const otp = await initiateMemberRegistration(email);
+      await verifyMemberRegistration(otp.otp_id, otp.development_code);
+      await database.db.insert(accounts).values({
+        publicId: `acct_${randomUUID()}`,
+        email: email.toLowerCase(),
+        accountCountry: 'SG',
+        status: 'ACTIVE',
+      });
+      const response = await supertest(server)
+        .post('/api/v1/auth/registration/complete')
+        .send({ otp_id: otp.otp_id, idempotency_key: randomUUID() })
+        .expect(409);
+      expectErrorCode(response.body, 'AUTH_MEMBER_ALREADY_EXISTS');
+      const rows = await database.db.select().from(accounts)
+        .where(eq(accounts.email, email.toLowerCase()));
+      expect(rows).toHaveLength(1);
     });
 
     it('runs the full member registration flow and logs in successfully', async () => {

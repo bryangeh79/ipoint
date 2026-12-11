@@ -77,6 +77,7 @@ export class AdminAgentActivationController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Approve and activate agent application' })
   @ApiResponse({ status: 200, description: 'Agent activated.' })
+  @ApiResponse({ status: 403, description: 'Level 2 identity verification required.' })
   @ApiResponse({
     status: 503,
     description:
@@ -91,7 +92,9 @@ export class AdminAgentActivationController {
     const marketCode = await this.resolveMarketCode(request);
 
     // Atomic activation transition (commits ACTIVE + audit together).
-    await this.activation.approveAndActivate(id, adminId, marketCode);
+    await this.handle(() =>
+      this.activation.approveAndActivate(id, adminId, marketCode),
+    );
 
     // Agent upgrade commission posting: idempotent via canonical processing
     // key. A failure here must be surfaced (no partial/false success) and
@@ -161,6 +164,7 @@ export class AdminAgentActivationController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Reactivate a suspended agent' })
   @ApiResponse({ status: 200, description: 'Agent reactivated.' })
+  @ApiResponse({ status: 403, description: 'Level 2 identity verification required.' })
   reactivate(
     @Param('id') id: string,
     @CurrentActor() actor: RequestActor | undefined,
@@ -271,6 +275,7 @@ export class AdminAgentActivationController {
           throw new BadRequestException(body);
         case 'AGENT_ACTIVATION_OWNERSHIP_MISMATCH':
         case 'AGENT_ACTIVATION_MARKET_MISMATCH':
+        case 'AGENT_ACTIVATION_KYC_REQUIRED':
           throw new ForbiddenException(body);
         case 'AGENT_ACTIVATION_INVALID_TRANSITION':
         case 'AGENT_ACTIVATION_INVALID_STATUS':

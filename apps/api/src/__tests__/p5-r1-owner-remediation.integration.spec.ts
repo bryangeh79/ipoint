@@ -25,7 +25,7 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import {
   accounts,
   adminUsers,
@@ -99,7 +99,10 @@ function ownerActor(marketId: string): CommissionRateAdminActor {
   };
 }
 
-async function seedMember(suffix: string): Promise<string> {
+async function seedMember(
+  suffix: string,
+  kycLevel: 'LEVEL_1' | 'LEVEL_2' = 'LEVEL_2',
+): Promise<string> {
   const s = uid();
   const [acc] = await db
     .insert(accounts)
@@ -117,7 +120,7 @@ async function seedMember(suffix: string): Promise<string> {
       publicMemberId: `P5R1M-${suffix}-${s}`,
       referralCode: `P5R1RC${suffix}${s.slice(0, 4)}`,
       status: 'ACTIVE',
-      kycLevel: 'LEVEL_1',
+      kycLevel,
     })
     .returning({ id: members.id });
   await db.insert(memberProfiles).values({
@@ -346,6 +349,35 @@ describe('P5-R1 4.1 canonical wiring (HTTP route surface)', () => {
 /* ================================================================ */
 
 describe('P5-R1 4.3 activation fee versioning and snapshot', () => {
+  it('requires Level 2 verification before creating an agent application', async () => {
+    const memberId = await seedMember('pending-kyc', 'LEVEL_1');
+    await expect(activation.apply(memberId, 'MY')).rejects.toMatchObject({
+      code: 'AGENT_ACTIVATION_KYC_REQUIRED',
+    });
+    expect(await activation.getStatus(memberId, 'MY')).toBeNull();
+  });
+
+  it('blocks activation and reactivation of legacy applications without Level 2', async () => {
+    const memberId = await seedMember('legacy-kyc');
+    const activationId = await walkToPendingApproval(memberId, 'MY');
+    await db.update(members).set({ kycLevel: 'LEVEL_1' }).where(eq(members.id, memberId));
+    await expect(activation.approveAndActivate(activationId, ADMIN_1, 'MY'))
+      .rejects.toMatchObject({ code: 'AGENT_ACTIVATION_KYC_REQUIRED' });
+    expect((await activation.getStatus(memberId, 'MY'))?.status).toBe('PENDING_APPROVAL');
+
+    await db.update(agentActivations).set({ status: 'SUSPENDED' })
+      .where(eq(agentActivations.id, activationId));
+    await expect(activation.reactivate(activationId, ADMIN_1, 'MY'))
+      .rejects.toMatchObject({ code: 'AGENT_ACTIVATION_KYC_REQUIRED' });
+    expect((await activation.getStatus(memberId, 'MY'))?.status).toBe('SUSPENDED');
+    const activeLogs = await db.select().from(agentActivationStatusLogs)
+      .where(and(
+        eq(agentActivationStatusLogs.activationId, activationId),
+        eq(agentActivationStatusLogs.toStatus, 'ACTIVE'),
+      ));
+    expect(activeLogs).toHaveLength(0);
+  });
+
   it('snapshots the versioned RM388.00 MYR fee at APPLY for MY', async () => {
     const memberId = await seedMember('fee');
     const out = await activation.apply(memberId, 'MY');

@@ -21,8 +21,11 @@ import {
   members,
   sessions,
 } from '@ipoint/database';
-import { and, eq, isNull } from 'drizzle-orm';
-import { DatabaseService } from '../database/database.service.js';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import {
+  DatabaseService,
+  type DatabaseTransaction,
+} from '../database/database.service.js';
 import {
   AUTH_RATE_LIMITER,
   AUTH_SETTINGS,
@@ -441,15 +444,32 @@ export class AuthService {
       updatedAt: now,
     };
     if (existing[0]) {
-      await this.database.db
+      const updated = await this.database.db
         .update(memberEmailOtps)
         .set(values)
-        .where(eq(memberEmailOtps.id, id));
+        .where(and(
+          eq(memberEmailOtps.id, id),
+          eq(memberEmailOtps.otpVersion, existing[0].otpVersion),
+          isNull(memberEmailOtps.usedAt),
+        ))
+        .returning({ id: memberEmailOtps.id });
+      if (!updated[0]) {
+        await this.assertEmailAvailable(email);
+        throw new AuthError('AUTH_FLOW_INVALID', 'The registration flow is invalid.');
+      }
     } else {
-      await this.database.db.insert(memberEmailOtps).values({
-        id,
-        ...values,
-      });
+      const inserted = await this.database.db
+        .insert(memberEmailOtps)
+        .values({ id, ...values })
+        .onConflictDoNothing({
+          target: [memberEmailOtps.email, memberEmailOtps.purpose],
+          where: isNull(memberEmailOtps.usedAt),
+        })
+        .returning({ id: memberEmailOtps.id });
+      if (!inserted[0]) {
+        await this.assertEmailAvailable(email);
+        throw new AuthError('AUTH_FLOW_INVALID', 'The registration flow is invalid.');
+      }
     }
     await this.store.recordSecurityEvent({
       eventType: 'AUTH_REGISTRATION_OTP_ISSUED',
@@ -501,7 +521,7 @@ export class AuthService {
     const resendAvailableAt = new Date(
       now.getTime() + this.settings.otpResendCooldownSeconds * 1000,
     );
-    await this.database.db
+    const updated = await this.database.db
       .update(memberEmailOtps)
       .set({
         otpHash: hashOtpCode(otp.id, code, this.settings.otpPepper),
@@ -512,7 +532,15 @@ export class AuthService {
         verifiedAt: null,
         updatedAt: now,
       })
-      .where(eq(memberEmailOtps.id, otp.id));
+      .where(and(
+        eq(memberEmailOtps.id, otp.id),
+        eq(memberEmailOtps.otpVersion, otp.otpVersion),
+        isNull(memberEmailOtps.usedAt),
+      ))
+      .returning({ id: memberEmailOtps.id });
+    if (!updated[0]) {
+      throw new AuthError('AUTH_FLOW_INVALID', 'The registration flow is invalid.');
+    }
     await this.store.recordSecurityEvent({
       eventType: 'AUTH_REGISTRATION_OTP_RESENT',
       result: 'SUCCESS',
@@ -537,44 +565,49 @@ export class AuthService {
   ): Promise<RegistrationCompletionResult> {
     const scope = 'member.registration.complete';
     const requestPayload = { otpId };
-    const cached = await this.checkIdempotency(
-      scope,
-      idempotencyKey,
-      requestPayload,
-    );
-    if (cached?.response) {
-      return cached.response as RegistrationCompletionResult;
-    }
     const requestHash = this.hashJson(requestPayload);
-    const existingRecords = await this.database.db
-      .select({ key: authIdempotencyKeys.key })
-      .from(authIdempotencyKeys)
-      .where(
-        and(
-          eq(authIdempotencyKeys.scope, scope),
-          eq(authIdempotencyKeys.requestHash, requestHash),
-        ),
-      )
-      .limit(1);
-    if (existingRecords[0] && existingRecords[0].key !== idempotencyKey) {
-      throw new AuthError(
-        'AUTH_IDEMPOTENCY_CONFLICT',
-        'The idempotency key was already used for a different request.',
+    return this.database.runTransaction(async (tx) => {
+      // Serialise the key across different OTPs, and the OTP across different keys.
+      await tx.execute(sql`
+        SELECT pg_advisory_xact_lock(hashtextextended(${`${scope}:${idempotencyKey}`}, 0))
+      `);
+      const cached = await this.checkIdempotency<RegistrationCompletionResult>(
+        scope,
+        idempotencyKey,
+        requestPayload,
+        tx,
       );
-    }
-    const now = new Date();
-    const result = await this.database.runTransaction(async (tx) => {
+      if (cached?.response) return cached.response;
+
       const otpRows = await tx
         .select()
         .from(memberEmailOtps)
         .where(eq(memberEmailOtps.id, otpId))
+        .for('update');
+      const existingRecords = await tx
+        .select({ key: authIdempotencyKeys.key })
+        .from(authIdempotencyKeys)
+        .where(
+          and(
+            eq(authIdempotencyKeys.scope, scope),
+            eq(authIdempotencyKeys.requestHash, requestHash),
+          ),
+        )
         .limit(1);
+      if (existingRecords[0]) {
+        throw new AuthError(
+          'AUTH_IDEMPOTENCY_CONFLICT',
+          'This registration was already completed with another idempotency key.',
+        );
+      }
+      const now = new Date();
       const otp = otpRows[0];
       if (
         !otp ||
         otp.purpose !== 'REGISTRATION' ||
         otp.usedAt ||
-        !otp.verifiedAt
+        !otp.verifiedAt ||
+        otp.expiresAt <= now
       ) {
         throw new AuthError(
           'AUTH_FLOW_INVALID',
@@ -596,17 +629,6 @@ export class AuthService {
         throw new AuthError(
           'AUTH_MARKET_INVALID',
           'The account country is invalid.',
-        );
-      }
-      const accountExists = await tx
-        .select({ id: accounts.id })
-        .from(accounts)
-        .where(eq(accounts.email, otp.email))
-        .limit(1);
-      if (accountExists[0]) {
-        throw new AuthError(
-          'AUTH_MEMBER_ALREADY_EXISTS',
-          'An account with this email already exists.',
         );
       }
       const accountPublicId = this.generatePublicIdentifier('acct', 16);
@@ -666,10 +688,14 @@ export class AuthService {
           status: 'ACTIVE',
           emailVerifiedAt: now,
         })
+        .onConflictDoNothing({ target: accounts.email })
         .returning({ id: accounts.id });
       const accountId = accountInsert[0]?.id;
       if (!accountId) {
-        throw new Error('Account insert did not return an id.');
+        throw new AuthError(
+          'AUTH_MEMBER_ALREADY_EXISTS',
+          'An account with this email already exists.',
+        );
       }
 
       let referrerMemberId: string | null = null;
@@ -812,17 +838,11 @@ export class AuthService {
         },
       });
 
+      await tx.insert(authIdempotencyKeys).values(
+        this.idempotencyValues(scope, idempotencyKey, requestPayload, response, 200),
+      );
       return response;
     });
-
-    await this.recordIdempotency(
-      scope,
-      idempotencyKey,
-      requestPayload,
-      result,
-      200,
-    );
-    return result;
   }
 
   async initiatePasswordReset(
@@ -1240,10 +1260,12 @@ export class AuthService {
       // The WHERE clause ensures we never count beyond max_attempts.
       const result = await this.database.pool.query<{ attempts: number }>(
         `UPDATE member_email_otps SET attempts = attempts + 1, updated_at = $2
-         WHERE id = $1 AND attempts < max_attempts RETURNING attempts`,
-        [otpId, now],
+         WHERE id = $1 AND otp_version = $3 AND used_at IS NULL
+           AND expires_at > $2 AND attempts < max_attempts
+         RETURNING attempts`,
+        [otpId, now, otp.otpVersion],
       );
-      const attempts = result.rows[0]?.attempts ?? otp.attempts + 1;
+      const attempts = result.rows[0]?.attempts;
       await this.store.recordSecurityEvent({
         accountId: otp.accountId ?? undefined,
         eventType: 'AUTH_MEMBER_OTP_VERIFY_FAILED',
@@ -1253,13 +1275,24 @@ export class AuthService {
       });
       throw new AuthError('AUTH_OTP_INVALID', 'The OTP is invalid.');
     }
-    if (otp.verifiedAt) {
-      return;
-    }
-    await this.database.db
+    const updated = await this.database.db
       .update(memberEmailOtps)
-      .set({ verifiedAt: now, updatedAt: now })
-      .where(eq(memberEmailOtps.id, otpId));
+      .set({
+        verifiedAt: sql`coalesce(${memberEmailOtps.verifiedAt}, ${now.toISOString()}::timestamptz)`,
+        updatedAt: now,
+      })
+      .where(and(
+        eq(memberEmailOtps.id, otpId),
+        eq(memberEmailOtps.otpVersion, otp.otpVersion),
+        isNull(memberEmailOtps.usedAt),
+        gt(memberEmailOtps.expiresAt, now),
+        sql`${memberEmailOtps.attempts} < ${memberEmailOtps.maxAttempts}`,
+      ))
+      .returning({ id: memberEmailOtps.id });
+    if (!updated[0]) {
+      throw new AuthError('AUTH_OTP_INVALID', 'The OTP is invalid.');
+    }
+    if (otp.verifiedAt) return;
     await this.store.recordSecurityEvent({
       accountId: otp.accountId ?? undefined,
       eventType:
@@ -1294,9 +1327,10 @@ export class AuthService {
     scope: string,
     key: string,
     payload: unknown,
+    reader: Pick<DatabaseTransaction, 'select'> = this.database.db,
   ): Promise<IdempotencyRecord<T> | null> {
     const requestHash = this.hashJson(payload);
-    const rows = await this.database.db
+    const rows = await reader
       .select()
       .from(authIdempotencyKeys)
       .where(
@@ -1327,6 +1361,24 @@ export class AuthService {
     };
   }
 
+  private idempotencyValues(
+    scope: string,
+    key: string,
+    payload: unknown,
+    response: unknown,
+    statusCode: number,
+  ): typeof authIdempotencyKeys.$inferInsert {
+    return {
+      scope,
+      key,
+      requestHash: this.hashJson(payload),
+      responseHash: this.hashJson(response),
+      response,
+      statusCode,
+      expiresAt: new Date(Date.now() + this.settings.idempotencyTtlSeconds * 1000),
+    };
+  }
+
   private async recordIdempotency<T = unknown>(
     scope: string,
     key: string,
@@ -1334,22 +1386,9 @@ export class AuthService {
     response: T,
     statusCode: number,
   ): Promise<void> {
-    const requestHash = this.hashJson(payload);
-    const responseHash = this.hashJson(response);
-    const now = new Date();
-    const expiresAt = new Date(
-      now.getTime() + this.settings.idempotencyTtlSeconds * 1000,
-    );
+    const values = this.idempotencyValues(scope, key, payload, response, statusCode);
     try {
-      await this.database.db.insert(authIdempotencyKeys).values({
-        scope,
-        key,
-        requestHash,
-        responseHash,
-        response,
-        statusCode,
-        expiresAt,
-      });
+      await this.database.db.insert(authIdempotencyKeys).values(values);
     } catch (error) {
       if (
         !(error instanceof Error) ||
@@ -1369,7 +1408,7 @@ export class AuthService {
         )
         .limit(1);
       const record = existing[0];
-      if (!record || record.requestHash !== requestHash) {
+      if (!record || record.requestHash !== values.requestHash) {
         throw new AuthError(
           'AUTH_IDEMPOTENCY_CONFLICT',
           'The idempotency key was already used for a different request.',

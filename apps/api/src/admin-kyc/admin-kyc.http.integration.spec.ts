@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import {
@@ -36,6 +36,7 @@ import { AUTH_RATE_LIMITER } from '../auth/auth.constants.js';
 import type { InMemoryRateLimiter } from '../auth/rate-limit.port.js';
 import { AuthService } from '../auth/auth.service.js';
 import { DatabaseService } from '../database/database.service.js';
+import { TransactionCommissionOutboxWorker } from '../transaction/transaction-commission-outbox.worker.js';
 
 const databaseUrl = process.env['DATABASE_URL'];
 const password = 'Admin-Kyc-Password-123!';
@@ -303,7 +304,7 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
       .where(eq(sessions.id, sessionId));
   }
 
-  async function createSubmittedCase(marketId: string): Promise<{
+  async function createSubmittedCase(marketId: string, identityDocument?: string): Promise<{
     accountId: string;
     memberId: string;
     caseId: string;
@@ -312,7 +313,7 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
   }> {
     const member = await createMemberAccount(marketId);
     const token = await getAccessToken(member.email);
-    const identificationNumber = `MY${randomUUID()
+    const identificationNumber = identityDocument ?? `MY${randomUUID()
       .replaceAll('-', '')
       .slice(0, 14)
       .toUpperCase()}`;
@@ -375,6 +376,67 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
       .send({ reason });
   }
 
+  it('allows one Level 2 approval for the same normalized document across markets', async () => {
+    const document = Array.from({ length: 12 }, () => randomInt(10)).join('');
+    const [first, second] = await Promise.all([
+      createSubmittedCase(primaryMarketId, document),
+      createSubmittedCase(
+        secondaryMarketId,
+        `${document.slice(0, 6)}-${document.slice(6, 8)}-${document.slice(8)}`,
+      ),
+    ]);
+    const reviewer = await createAdmin({ marketIds: [primaryMarketId, secondaryMarketId] });
+    const cases = [first, second];
+    await Promise.all(cases.map(({ caseId }) =>
+      performAction(reviewer.token, caseId, 'start-review', 'Start identity review').expect(200),
+    ));
+    const attempts = await Promise.all(cases.map(({ caseId }) =>
+      performAction(reviewer.token, caseId, 'approve', 'Approve verified identity'),
+    ));
+    expect(attempts.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const winner = cases[attempts.findIndex(({ status }) => status === 200)]!;
+    const loser = cases[attempts.findIndex(({ status }) => status === 409)]!;
+    expect(attempts.find(({ status }) => status === 409)?.body).toMatchObject({
+      error: { code: 'ADMIN_KYC_IDENTITY_CONFLICT' },
+    });
+    const [losingMember] = await database.db.select({ level: members.kycLevel })
+      .from(members).where(eq(members.id, loser.memberId));
+    expect(losingMember?.level).toBe('LEVEL_1');
+    await performAction(
+      reviewer.token, winner.caseId, 'require-reverification', 'Check updated identity evidence',
+    ).expect(200);
+    await performAction(
+      reviewer.token, loser.caseId, 'approve', 'Recheck conflicting identity',
+    ).expect(409);
+    await supertest(server)
+      .post('/api/v1/members/me/kyc/resubmit')
+      .set(authorized(winner.token))
+      .send({ idempotencyKey: randomUUID() })
+      .expect(200);
+    await performAction(
+      reviewer.token, winner.caseId, 'start-review', 'Start owner reverification',
+    ).expect(200);
+    await performAction(
+      reviewer.token, winner.caseId, 'approve', 'Confirm the same verified identity',
+    ).expect(200);
+  });
+
+  it('commits only one concurrent approve or reject decision for one case', async () => {
+    const kycCase = await createSubmittedCase(primaryMarketId);
+    const reviewer = await createAdmin({ marketIds: [primaryMarketId] });
+    await performAction(
+      reviewer.token, kycCase.caseId, 'start-review', 'Start identity review',
+    ).expect(200);
+    const attempts = await Promise.all([
+      performAction(reviewer.token, kycCase.caseId, 'approve', 'Approve verified identity'),
+      performAction(reviewer.token, kycCase.caseId, 'reject', 'Reject invalid identity'),
+    ]);
+    expect(attempts.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect(attempts.find(({ status }) => status === 409)?.body).toMatchObject({
+      error: { code: 'ADMIN_KYC_INVALID_STATE' },
+    });
+  });
+
   beforeAll(async () => {
     vi.stubEnv('DATABASE_URL', databaseUrl ?? '');
     vi.stubEnv('REDIS_URL', 'redis://localhost:6379');
@@ -386,13 +448,16 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
     vi.stubEnv('LOG_LEVEL', 'silent');
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(TransactionCommissionOutboxWorker)
+      .useValue({})
+      .compile();
     app = moduleFixture.createNestApplication();
     configureApplication(app, {
       enableShutdownHooks: false,
       scanSwaggerRoutes: false,
     });
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     server = app.getHttpServer() as Server;
     auth = app.get(AuthService);
     database = app.get(DatabaseService);

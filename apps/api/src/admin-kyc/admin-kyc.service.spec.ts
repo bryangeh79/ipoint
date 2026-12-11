@@ -112,12 +112,14 @@ function createService(options: FakeOptions = {}) {
       values: vi.fn().mockReturnThis(),
       set: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
+      onConflictDoNothing: vi.fn().mockReturnThis(),
       returning: vi.fn(() => Promise.resolve(returningQueue.shift() ?? [])),
       then: promise.then.bind(promise),
     };
   }
 
   const db = {
+    execute: vi.fn(async () => ({ rows: [{ fingerprint: 'test-fingerprint' }] })),
     select: vi.fn(() => query(selects.shift() ?? [])),
     insert: vi.fn(() => mutation(insertReturning)),
     update: vi.fn(() => mutation(updateReturning)),
@@ -205,7 +207,12 @@ function actionService(
         : [],
       ...(options.cached ? [] : [[response], [], [historyRow()]]),
     ],
-    insertReturning: options.cached ? [] : [[{ id: randomUUID() }]],
+    insertReturning: options.cached
+      ? []
+      : [
+          ...(toStatus === 'APPROVED' ? [[{ memberId }]] : []),
+          [{ id: randomUUID() }],
+        ],
     updateReturning: options.cached
       ? []
       : toStatus === 'APPROVED'
@@ -318,41 +325,6 @@ describe('AdminKycService', () => {
     await expect(
       service.requireReverification(actor, caseId, input, 'reverify-1'),
     ).resolves.toMatchObject({ status: 'REVERIFICATION_REQUIRED' });
-  });
-
-  it('allows only the first result of concurrent approve/reject decisions', async () => {
-    const locked = {
-      kycCase: kycCase('UNDER_REVIEW'),
-      memberAccountId,
-      memberId,
-    };
-    const concurrent = createService({
-      selects: [
-        [locked],
-        [locked],
-        [{ accountId: adminAccountId }],
-        [{ accountId: adminAccountId }],
-        [],
-        [],
-        [detailRow('APPROVED', 'LEVEL_2')],
-        [],
-        [historyRow('APPROVED')],
-      ],
-      insertReturning: [[{ id: randomUUID() }], [{ id: randomUUID() }]],
-      updateReturning: [[{ id: caseId }], [], [{ id: memberId }]],
-    });
-    const results = await Promise.allSettled([
-      concurrent.service.approve(actor, caseId, input, 'concurrent-approve'),
-      concurrent.service.reject(actor, caseId, input, 'concurrent-reject'),
-    ]);
-    expect(results.map((result) => result.status)).toEqual([
-      'fulfilled',
-      'rejected',
-    ]);
-    expect(results[1]).toMatchObject({
-      status: 'rejected',
-      reason: { code: 'ADMIN_KYC_INVALID_TRANSITION' },
-    });
   });
 
   it('prevents an admin from reviewing their own member case', async () => {

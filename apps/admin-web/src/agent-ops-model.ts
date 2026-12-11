@@ -117,6 +117,13 @@ export function describeAgentActionError(error: unknown): AgentPageErrorCopy {
             'This market has no effective agent activation fee, so agent status operations are not available.',
           blockedPrerequisite: 'AGENT_FEE_NOT_CONFIGURED',
         };
+      case 'AGENT_KYC_REQUIRED':
+        return {
+          kind: 'blocked-prerequisite',
+          title: 'Identity verification required',
+          description: 'The member must complete Level 2 verification before the agent can be reactivated.',
+          blockedPrerequisite: 'AGENT_KYC_REQUIRED',
+        };
       case 'REASON_REQUIRED':
         return {
           kind: 'error',

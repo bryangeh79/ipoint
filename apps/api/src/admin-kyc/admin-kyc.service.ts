@@ -10,6 +10,7 @@ import {
   memberKycHistory,
   memberKycIdempotencyKeys,
   memberProfiles,
+  memberVerifiedIdentityClaims,
   members,
   type Database,
 } from '@ipoint/database';
@@ -22,6 +23,7 @@ import {
   gte,
   isNull,
   lte,
+  sql,
   type SQL,
 } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
@@ -34,6 +36,7 @@ import {
   adminKycInvalidTransitionError,
   adminKycNoMarketAccessError,
   adminKycSelfReviewError,
+  adminKycIdentityConflictError,
 } from './admin-kyc.errors.js';
 import type {
   AdminKycActor,
@@ -282,6 +285,10 @@ export class AdminKycService {
         throw adminKycInvalidStateError(locked.kycCase.status, transition.from);
       }
 
+      if (action === 'approve') {
+        await this.claimVerifiedIdentity(tx, locked.kycCase);
+      }
+
       const idempotencyRows = await tx
         .insert(memberKycIdempotencyKeys)
         .values({ scope, key: idempotencyKey, requestHash })
@@ -365,6 +372,33 @@ export class AdminKycService {
         .where(eq(memberKycIdempotencyKeys.id, idempotencyId));
       return response;
     });
+  }
+
+  private async claimVerifiedIdentity(tx: DbTransaction, kycCase: KycCaseRow) {
+    const identity = await tx.execute<{ fingerprint: string | null }>(sql`
+      SELECT member_kyc_identity_fingerprint(
+        identification_type::text, nationality, identification_number
+      ) AS fingerprint
+      FROM member_kyc_cases
+      WHERE id = ${kycCase.id}
+    `);
+    const fingerprint = identity.rows[0]?.fingerprint;
+    if (!fingerprint) throw adminKycInvalidStateError();
+
+    const claimed = await tx
+      .insert(memberVerifiedIdentityClaims)
+      .values({ documentFingerprint: fingerprint, memberId: kycCase.memberId })
+      .onConflictDoNothing()
+      .returning({ memberId: memberVerifiedIdentityClaims.memberId });
+    if (claimed[0]) return;
+
+    const [existing] = await tx
+      .select({ memberId: memberVerifiedIdentityClaims.memberId })
+      .from(memberVerifiedIdentityClaims)
+      .where(eq(memberVerifiedIdentityClaims.documentFingerprint, fingerprint));
+    if (existing?.memberId !== kycCase.memberId) {
+      throw adminKycIdentityConflictError();
+    }
   }
 
   private async lockCase(

@@ -30,12 +30,16 @@
 import { randomUUID } from 'node:crypto';
 import { desc, eq, and, lte, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
-import { DatabaseService } from '../../database/database.service.js';
+import {
+  DatabaseService,
+  type DatabaseTransaction,
+} from '../../database/database.service.js';
 import {
   agentActivations,
   agentActivationStatusLogs,
   commissionRateVersions,
   markets,
+  members,
 } from '@ipoint/database';
 import type { AgentActivationStatus } from '@ipoint/types';
 import {
@@ -186,6 +190,7 @@ export class AgentActivationService {
     this.assertAllowedTransition(fromStatus, toStatus, 'apply');
 
     await db.transaction(async (tx: Tx) => {
+      await this.assertVerifiedMember(tx, memberId);
       await tx.insert(agentActivations).values({
         id: activationId,
         memberId,
@@ -449,6 +454,7 @@ export class AgentActivationService {
     const now = new Date();
 
     await db.transaction(async (tx: Tx) => {
+      await this.assertVerifiedMember(tx, record.memberId);
       await tx
         .update(agentActivations)
         .set({
@@ -623,6 +629,7 @@ export class AgentActivationService {
     const now = new Date();
 
     await db.transaction(async (tx: Tx) => {
+      await this.assertVerifiedMember(tx, record.memberId);
       await tx
         .update(agentActivations)
         .set({
@@ -851,6 +858,19 @@ export class AgentActivationService {
     }
 
     return rows[0]!;
+  }
+
+  private async assertVerifiedMember(tx: DatabaseTransaction, memberId: string) {
+    const [member] = await tx
+      .select({ level: members.kycLevel })
+      .from(members)
+      .where(eq(members.id, memberId));
+    if (member?.level !== 'LEVEL_2') {
+      throw new AgentActivationError(
+        'AGENT_ACTIVATION_KYC_REQUIRED',
+        'Complete identity verification before upgrading to an agent.',
+      );
+    }
   }
 
   /**

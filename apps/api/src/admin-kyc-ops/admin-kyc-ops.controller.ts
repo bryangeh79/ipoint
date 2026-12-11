@@ -417,6 +417,7 @@ export class AdminKycOpsController {
         case 'ADMIN_KYC_INVALID_STATE':
         case 'ADMIN_KYC_INVALID_TRANSITION':
         case 'ADMIN_KYC_IDEMPOTENCY_CONFLICT':
+        case 'ADMIN_KYC_IDENTITY_CONFLICT':
           throw new ConflictException(body);
       }
     }

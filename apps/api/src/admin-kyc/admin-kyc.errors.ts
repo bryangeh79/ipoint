@@ -4,7 +4,8 @@ export type AdminKycErrorCode =
   | 'ADMIN_KYC_INVALID_TRANSITION'
   | 'ADMIN_KYC_SELF_REVIEW'
   | 'ADMIN_KYC_MARKET_ACCESS_DENIED'
-  | 'ADMIN_KYC_IDEMPOTENCY_CONFLICT';
+  | 'ADMIN_KYC_IDEMPOTENCY_CONFLICT'
+  | 'ADMIN_KYC_IDENTITY_CONFLICT';
 
 export class AdminKycError extends Error {
   constructor(
@@ -64,5 +65,12 @@ export function adminKycIdempotencyConflictError(): AdminKycError {
   return new AdminKycError(
     'ADMIN_KYC_IDEMPOTENCY_CONFLICT',
     'The idempotency key was already used with a different payload.',
+  );
+}
+
+export function adminKycIdentityConflictError(): AdminKycError {
+  return new AdminKycError(
+    'ADMIN_KYC_IDENTITY_CONFLICT',
+    'This identity document could not be approved. A duplicate requires manual review.',
   );
 }

@@ -1398,6 +1398,16 @@ export const memberKycCases = pgTable(
   ],
 );
 
+export const memberVerifiedIdentityClaims = pgTable(
+  'member_verified_identity_claims',
+  {
+    documentFingerprint: text('document_fingerprint').primaryKey(),
+    memberId: uuid('member_id').references(() => members.id, {
+      onDelete: 'restrict',
+    }),
+  },
+);
+
 export const memberKycIdempotencyKeys = pgTable(
   'member_kyc_idempotency_keys',
   {
@@ -5421,6 +5431,7 @@ export const schema = {
   memberTermsAcceptances,
   memberQrIdentities,
   memberKycCases,
+  memberVerifiedIdentityClaims,
   memberKycIdempotencyKeys,
   memberKycDocuments,
   memberAccountCountryChangeRequests,

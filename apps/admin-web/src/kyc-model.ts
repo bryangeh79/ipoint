@@ -313,6 +313,11 @@ export function kycErrorCopy(error: unknown): {
         description:
           'The same idempotency key was reused with a different payload. Refresh and start a new request.',
       };
+    case 'ADMIN_KYC_IDENTITY_CONFLICT':
+      return {
+        title: 'Duplicate identity document',
+        description: 'Leave this case under review and follow the duplicate identity review process.',
+      };
     case 'ADMIN_KYC_SELF_REVIEW':
       return {
         title: 'Self-review blocked',

@@ -496,6 +496,8 @@ export class AdminAgentOpsService {
         return 'AGENT_OWNERSHIP_MISMATCH';
       case 'AGENT_ACTIVATION_MARKET_MISMATCH':
         return 'AGENT_MARKET_MISMATCH';
+      case 'AGENT_ACTIVATION_KYC_REQUIRED':
+        return 'AGENT_KYC_REQUIRED';
       case 'AGENT_ACTIVATION_ALREADY_ACTIVE':
         return 'AGENT_ALREADY_ACTIVE';
       case 'AGENT_ACTIVATION_ALREADY_SUSPENDED':
