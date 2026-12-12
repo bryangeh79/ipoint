@@ -99,7 +99,7 @@ export async function readMemberPurchaseRewards(
               OR accrual.market_local_date >= p."nextDate"::date) AS unreconciled
           FROM reward_daily_accruals accrual
           WHERE accrual.reward_plan_id = p.id AND accrual.member_id = ${memberId}
-            AND accrual.market_id = ${marketId} AND p.eligible
+            AND accrual.market_id = ${marketId}
         ) history ON true
         WHERE p.eligible OR p.position BETWEEN ${offset + 1} AND ${offset + pageSize}
       )
@@ -161,6 +161,7 @@ export async function readMemberPurchaseRewards(
 
       let nextDate: string | null = null;
       let nextAmount = new Points(0);
+      let estimatedRemaining = new Points(0);
       let awaitingEstimate = false;
       let firstUncertainDate: string | null = null;
       const items: MemberPurchaseReward[] = [];
@@ -171,6 +172,8 @@ export async function readMemberPurchaseRewards(
           0,
           new Points(purchase.capAmount).minus(purchase.issued),
         );
+        if (purchase.eligible)
+          estimatedRemaining = estimatedRemaining.plus(remaining);
         const amount = rule
           ? purchaseRewardAmount(
               purchase.principal,
@@ -214,6 +217,8 @@ export async function readMemberPurchaseRewards(
           status: purchase.status,
           totalEarned: purchase.totalEarned,
           capAmount: purchase.capAmount,
+          remainingToCap: remaining.toFixed(10),
+          includedInRemainingEstimate: purchase.eligible,
           scheduledBusinessDate: purchase.eligible ? day : null,
           nextCredit,
           awaitingEstimate: awaiting,
@@ -225,6 +230,7 @@ export async function readMemberPurchaseRewards(
         pageSize,
         total: result.total,
         totalPages: Math.ceil(result.total / pageSize),
+        estimatedRemaining: estimatedRemaining.toFixed(10),
         nextCredit:
           nextDate && (!firstUncertainDate || firstUncertainDate >= nextDate)
             ? { businessDate: nextDate, amount: nextAmount.toFixed(10) }

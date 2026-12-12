@@ -238,6 +238,7 @@ describe('WalletPage', () => {
       pageSize: 5,
       totalPages: 0,
       nextCredit: null,
+      estimatedRemaining: '0.0000000000',
       awaitingEstimate: false,
     });
     (mockedApiClient.get as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -269,6 +270,7 @@ describe('WalletPage', () => {
       totalPages: 1,
       awaitingEstimate: true,
       nextCredit: { businessDate: '2026-12-14', amount: '0.5000000000' },
+      estimatedRemaining: '999.5000000000',
       items: [
         {
           id: 'reward-47',
@@ -280,6 +282,8 @@ describe('WalletPage', () => {
           status: 'SCHEDULED',
           totalEarned: '0.0000000000',
           capAmount: '1000.0000000000',
+          remainingToCap: '999.5000000000',
+          includedInRemainingEstimate: true,
           scheduledBusinessDate: '2026-12-14',
           awaitingEstimate: false,
           nextCredit: {
@@ -295,8 +299,10 @@ describe('WalletPage', () => {
     expect(within(row).getByText('Demo Market')).toBeVisible();
     expect(within(row).getByText('MYR 1000')).toBeVisible();
     expect(within(row).getByText('0.05%')).toBeVisible();
+    expect(within(row).getByText('999.5 iPoint')).toBeVisible();
     const estimate = screen.getByTestId('wallet-reward-estimate');
     expect(within(estimate).getByText('0.5 iPoint')).toBeVisible();
+    expect(within(estimate).getByText('999.5 iPoint')).toBeVisible();
     expect(
       within(estimate).getByText('wallet.rewardEstimatePartial'),
     ).toBeVisible();

@@ -4531,6 +4531,8 @@ export interface MemberPurchaseRewardDto {
   status: MemberRewardPlanStatus;
   totalEarned: string;
   capAmount: string;
+  remainingToCap: string;
+  includedInRemainingEstimate: boolean;
   scheduledBusinessDate: string | null;
   nextCredit: (MemberPurchaseRewardCreditDto & { dailyRate: string }) | null;
   awaitingEstimate: boolean;
@@ -4543,6 +4545,7 @@ export interface MemberPurchaseRewardsPageDto {
   pageSize: number;
   totalPages: number;
   nextCredit: MemberPurchaseRewardCreditDto | null;
+  estimatedRemaining: string;
   awaitingEstimate: boolean;
 }
 

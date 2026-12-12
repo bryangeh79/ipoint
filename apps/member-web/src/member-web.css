@@ -2078,22 +2078,19 @@
 .ip-wallet-reward-estimate {
   display: grid;
   gap: var(--ip-space-0-5);
-  padding: var(--ip-space-1) var(--ip-space-1-5);
-  background: var(--ip-color-surface-muted);
-  border-radius: var(--ip-radius-md);
+  padding-block-start: var(--ip-space-0-5);
+  border-top: 1px solid var(--ip-color-border);
+  font-size: var(--ip-font-size-body-sm);
   overflow-wrap: anywhere;
 }
 
-.ip-wallet-reward-estimate h3 {
-  font-size: var(--ip-font-size-body-sm);
-}
-
-.ip-wallet-reward-estimate :is(h3, p),
+.ip-wallet-reward-estimate :is(p, dl, dd),
 .ip-wallet-purchase-list :is(p, dl) {
   margin: 0;
 }
 
-.ip-wallet-reward-estimate div,
+.ip-wallet-reward-estimate__row,
+.ip-wallet-reward-estimate__footer,
 .ip-wallet-purchase-list header {
   display: flex;
   align-items: baseline;
@@ -2102,25 +2099,40 @@
   gap: var(--ip-space-0-5) var(--ip-space-1);
 }
 
+.ip-wallet-reward-estimate__row {
+  padding-block: var(--ip-space-0-5);
+}
+
+.ip-wallet-reward-estimate__row dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: var(--ip-space-0-5) var(--ip-space-1);
+}
+
 .ip-wallet-reward-estimate strong {
-  color: var(--ip-color-primary-active);
-  font-size: var(--ip-font-size-h3);
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
 
-.ip-wallet-reward-estimate :is(p, time),
+.ip-wallet-reward-estimate
+  :is(dt, p, time, .ip-wallet-reward-estimate__footer span) {
+  color: var(--ip-color-text-muted);
+  font-size: var(--ip-font-size-caption);
+}
+
 .ip-wallet-purchase-list p {
   color: var(--ip-color-text-muted);
   font-size: var(--ip-font-size-body-sm);
 }
 
 .ip-wallet-reward-estimate a {
-  justify-self: start;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: 32px;
   color: var(--ip-color-primary-active);
-  font-size: var(--ip-font-size-body-sm);
+  font-size: var(--ip-font-size-caption);
 }
 
 .ip-wallet-purchase-list {

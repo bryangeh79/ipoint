@@ -23,3 +23,9 @@ export function trimAmount(value: string): string {
   const trimmed = value.replace(/0+$/, '').replace(/\.$/, '');
   return trimmed === '' || trimmed === '-' ? '0' : trimmed;
 }
+
+export function formatGroupedAmount(value: string): string {
+  const [whole = '', fraction] = trimAmount(value).split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/gu, ',');
+  return fraction ? `${grouped}.${fraction}` : grouped;
+}

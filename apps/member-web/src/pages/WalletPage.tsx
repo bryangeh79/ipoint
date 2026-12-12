@@ -31,7 +31,7 @@ import {
   memberTeamApi,
   memberWalletApi,
 } from '../api/client';
-import { trimAmount } from '../utils/amount';
+import { formatGroupedAmount, trimAmount } from '../utils/amount';
 import { WalletPurchaseRewards } from './WalletPurchaseRewards';
 
 interface WalletMarket {
@@ -309,39 +309,76 @@ export function WalletPage() {
                   className="ip-wallet-reward-estimate"
                   data-testid="wallet-reward-estimate"
                 >
-                  <h3>{t('wallet.nextReward')}</h3>
                   {purchaseRead.state.status === 'loading' && (
-                    <Skeleton width="45%" height="24px" />
+                    <div role="status" aria-label={t('wallet.rewardEstimateLoading')}>
+                      <Skeleton width="65%" height="24px" />
+                    </div>
                   )}
                   {purchaseRead.state.status === 'error' && (
                     <p>{t('wallet.rewardEstimateUnavailable')}</p>
                   )}
-                  {purchaseRewards?.nextCredit && (
-                    <div>
-                      <strong>
-                        {trimAmount(purchaseRewards.nextCredit.amount)} iPoint
-                      </strong>
-                      <time dateTime={purchaseRewards.nextCredit.businessDate}>
-                        {purchaseRewards.nextCredit.businessDate}
-                      </time>
-                    </div>
-                  )}
                   {purchaseRewards && (
+                    <dl>
+                      <div className="ip-wallet-reward-estimate__row">
+                        <dt>{t('wallet.nextReward')}</dt>
+                        {purchaseRewards.nextCredit ? (
+                          <dd>
+                            <time
+                              dateTime={purchaseRewards.nextCredit.businessDate}
+                            >
+                              {purchaseRewards.nextCredit.businessDate}
+                            </time>
+                            <strong>
+                              {formatGroupedAmount(
+                                purchaseRewards.nextCredit.amount,
+                              )}{' '}
+                              iPoint
+                            </strong>
+                          </dd>
+                        ) : (
+                          <dd>
+                            {t(
+                              purchaseRewards.awaitingEstimate
+                                ? 'wallet.rewardEstimateUnavailable'
+                                : 'wallet.noUpcomingReward',
+                            )}
+                          </dd>
+                        )}
+                      </div>
+                      {typeof purchaseRewards.estimatedRemaining ===
+                        'string' && (
+                        <div className="ip-wallet-reward-estimate__row">
+                          <dt>{t('wallet.rewardEstimatedRemaining')}</dt>
+                          <dd>
+                            <strong>
+                              {formatGroupedAmount(
+                                purchaseRewards.estimatedRemaining,
+                              )}{' '}
+                              iPoint
+                            </strong>
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                  )}
+                  {purchaseRewards?.awaitingEstimate && (
                     <p>
                       {t(
-                        purchaseRewards.awaitingEstimate
-                          ? purchaseRewards.nextCredit
-                            ? 'wallet.rewardEstimatePartial'
-                            : 'wallet.rewardAwaiting'
-                          : purchaseRewards.nextCredit
-                            ? 'wallet.rewardEstimateNote'
-                            : 'wallet.noUpcomingReward',
+                        purchaseRewards.nextCredit
+                          ? 'wallet.rewardEstimatePartial'
+                          : 'wallet.rewardAwaiting',
                       )}
                     </p>
                   )}
-                  <a href="#wallet-purchase-rewards">
-                    {t('wallet.viewPurchaseRewards')}
-                  </a>
+                  <div className="ip-wallet-reward-estimate__footer">
+                    {typeof purchaseRewards?.estimatedRemaining ===
+                      'string' && (
+                      <span>{t('wallet.rewardRemainingBasis')}</span>
+                    )}
+                    <a href="#wallet-purchase-rewards">
+                      {t('wallet.viewPurchaseRewards')}
+                    </a>
+                  </div>
                 </div>
                 <div className="ip-member-wallet-card__actions">
                   {pointRead.state.status === 'error' ? (

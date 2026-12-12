@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import type { MemberPurchaseRewardsPageDto } from '@ipoint/api-client';
 import { Badge, Button, Card, Skeleton } from '@ipoint/ui';
-import { trimAmount } from '../utils/amount';
+import { formatGroupedAmount, trimAmount } from '../utils/amount';
 
 interface WalletPurchaseRewardsProps {
   data: MemberPurchaseRewardsPageDto | null;
@@ -69,8 +69,14 @@ export function WalletPurchaseRewards({
                 </div>
                 <div>
                   <dt>{t('reward.capAmount')}</dt>
-                  <dd>{trimAmount(item.capAmount)} iPoint</dd>
+                  <dd>{formatGroupedAmount(item.capAmount)} iPoint</dd>
                 </div>
+                {typeof item.remainingToCap === 'string' && (
+                  <div>
+                    <dt>{t('wallet.rewardRemainingToCap')}</dt>
+                    <dd>{formatGroupedAmount(item.remainingToCap)} iPoint</dd>
+                  </div>
+                )}
                 {item.nextCredit && (
                   <div>
                     <dt>{t('wallet.rewardDailyRate')}</dt>
@@ -95,6 +101,11 @@ export function WalletPurchaseRewards({
                     : t('wallet.rewardEstimateUnavailable')}
                 </p>
               )}
+              {item.includedInRemainingEstimate === false &&
+                typeof item.remainingToCap === 'string' &&
+                trimAmount(item.remainingToCap) !== '0' && (
+                  <p>{t('wallet.rewardRemainingExcluded')}</p>
+                )}
             </li>
           ))}
         </ul>

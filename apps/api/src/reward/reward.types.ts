@@ -93,6 +93,8 @@ export interface MemberPurchaseReward {
   status: RewardPlanStatus;
   totalEarned: string;
   capAmount: string;
+  remainingToCap: string;
+  includedInRemainingEstimate: boolean;
   scheduledBusinessDate: string | null;
   nextCredit: (PurchaseRewardCredit & { dailyRate: string }) | null;
   awaitingEstimate: boolean;
@@ -100,5 +102,6 @@ export interface MemberPurchaseReward {
 
 export interface MemberPurchaseRewardsPage extends PaginatedResponse<MemberPurchaseReward> {
   nextCredit: PurchaseRewardCredit | null;
+  estimatedRemaining: string;
   awaitingEstimate: boolean;
 }

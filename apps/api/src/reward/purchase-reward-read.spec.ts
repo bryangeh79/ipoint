@@ -66,6 +66,8 @@ describe('member purchase reward estimates', () => {
       amount: '0.7000000000',
     });
     expect(page.items).toHaveLength(1);
+    expect(page.estimatedRemaining).toBe('4.4000000000');
+    expect(page.items[0]?.remainingToCap).toBe('0.2000000000');
     expect(page.items[0]?.nextCredit).toEqual({
       businessDate: date,
       amount: '0.2000000000',
@@ -89,6 +91,7 @@ describe('member purchase reward estimates', () => {
     );
     const page = await readMemberPurchaseRewards(db, memberId, query);
     expect(page.nextCredit).toBeNull();
+    expect(page.estimatedRemaining).toBe('0.4000000000');
     expect(page.awaitingEstimate).toBe(true);
     expect(page.items[0]).toMatchObject({
       scheduledBusinessDate: '2026-12-13',
@@ -120,6 +123,7 @@ describe('member purchase reward estimates', () => {
       pageSize: 4,
     });
     expect(page.nextCredit?.amount).toBe('0.2000000000');
+    expect(page.estimatedRemaining).toBe('0.4000000000');
     expect(page.awaitingEstimate).toBe(true);
     expect(page.items[1]).toMatchObject({
       nextCredit: null,
@@ -129,6 +133,34 @@ describe('member purchase reward estimates', () => {
       nextCredit: null,
       awaitingEstimate: false,
       scheduledBusinessDate: null,
+      remainingToCap: '0.2000000000',
+      includedInRemainingEstimate: false,
     });
+  });
+
+  it('clamps a previously overpaid plan to zero and excludes a suspended plan', async () => {
+    const overpaid = { ...purchase, issued: '1.0000000001' };
+    const suspended = {
+      ...purchase,
+      id: 'suspended',
+      status: 'SUSPENDED',
+      eligible: false,
+      position: 2,
+    };
+    const { db } = mockDatabase([overpaid, suspended], [overpaid.id]);
+    const page = await readMemberPurchaseRewards(db, memberId, {
+      ...query,
+      pageSize: 2,
+    });
+    expect(page.estimatedRemaining).toBe('0.0000000000');
+    expect(
+      page.items.map(({ remainingToCap, includedInRemainingEstimate }) => [
+        remainingToCap,
+        includedInRemainingEstimate,
+      ]),
+    ).toEqual([
+      ['0.0000000000', true],
+      ['0.2000000000', false],
+    ]);
   });
 });
