@@ -4516,6 +4516,36 @@ export interface MemberRewardPlansPageDto {
   totalPages: number;
 }
 
+export interface MemberPurchaseRewardCreditDto {
+  businessDate: string;
+  amount: string;
+}
+
+export interface MemberPurchaseRewardDto {
+  id: string;
+  transactionNumber: string;
+  merchantName: string;
+  purchaseDate: string;
+  purchaseAmount: string;
+  currency: string;
+  status: MemberRewardPlanStatus;
+  totalEarned: string;
+  capAmount: string;
+  scheduledBusinessDate: string | null;
+  nextCredit: (MemberPurchaseRewardCreditDto & { dailyRate: string }) | null;
+  awaitingEstimate: boolean;
+}
+
+export interface MemberPurchaseRewardsPageDto {
+  items: MemberPurchaseRewardDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  nextCredit: MemberPurchaseRewardCreditDto | null;
+  awaitingEstimate: boolean;
+}
+
 /**
  * P8-S5B member reward adapter. Reward amounts are exact decimal
  * strings (totalEarned / capAmount).
@@ -4523,11 +4553,24 @@ export interface MemberRewardPlansPageDto {
 export class MemberRewardApiClient {
   constructor(private readonly client: ApiClient) {}
 
+  async purchases(
+    query: { marketId: string; page: number; pageSize: number },
+    signal?: AbortSignal,
+  ): Promise<MemberPurchaseRewardsPageDto> {
+    return (
+      await this.client.get<MemberPurchaseRewardsPageDto>(
+        `/rewards/purchases${queryString(query)}`,
+        { signal },
+      )
+    ).data;
+  }
+
   /** Member reward plans (accrual records), paginated. */
   async plans(
     query: {
       page?: number;
       pageSize?: number;
+      marketId?: string;
       status?: MemberRewardPlanStatus;
     } = {},
   ): Promise<MemberRewardPlansPageDto> {

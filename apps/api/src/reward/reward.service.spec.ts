@@ -497,7 +497,10 @@ describe('RewardService', () => {
       const { service, returnMock } = createService({ plans: [plan] });
       returnMock.mockImplementation((resolve) => resolve([plan]));
 
-      const result = await service.getPlan(plan.id as string);
+      const result = await service.getPlan(
+        plan.id as string,
+        plan.memberId as string,
+      );
 
       expect(result.id).toBe(plan.id);
     });
@@ -506,7 +509,9 @@ describe('RewardService', () => {
       const { service, returnMock } = createService({});
       returnMock.mockImplementation((resolve) => resolve([]));
 
-      await expect(service.getPlan(randomUUID())).rejects.toMatchObject({
+      await expect(
+        service.getPlan(randomUUID(), randomUUID()),
+      ).rejects.toMatchObject({
         code: 'REWARD_PLAN_NOT_FOUND',
       });
     });
@@ -731,7 +736,10 @@ describe('RewardService', () => {
       const { service, returnMock } = createService({ plans: [plan] });
       returnMock.mockImplementation((resolve) => resolve([plan]));
 
-      const result = await service.getPlan(plan.id as string);
+      const result = await service.getPlan(
+        plan.id as string,
+        plan.memberId as string,
+      );
 
       // The plan's rule_version_id should remain as-is
       expect(result.ruleVersionId).toBeNull();

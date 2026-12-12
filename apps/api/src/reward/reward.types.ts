@@ -77,3 +77,28 @@ export interface PaginatedResponse<T> {
   pageSize: number;
   totalPages: number;
 }
+
+export interface PurchaseRewardCredit {
+  businessDate: string;
+  amount: string;
+}
+
+export interface MemberPurchaseReward {
+  id: string;
+  transactionNumber: string;
+  merchantName: string;
+  purchaseDate: string;
+  purchaseAmount: string;
+  currency: string;
+  status: RewardPlanStatus;
+  totalEarned: string;
+  capAmount: string;
+  scheduledBusinessDate: string | null;
+  nextCredit: (PurchaseRewardCredit & { dailyRate: string }) | null;
+  awaitingEstimate: boolean;
+}
+
+export interface MemberPurchaseRewardsPage extends PaginatedResponse<MemberPurchaseReward> {
+  nextCredit: PurchaseRewardCredit | null;
+  awaitingEstimate: boolean;
+}

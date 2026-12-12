@@ -25,8 +25,14 @@ import {
   type MemberCommissionLedgerPageDto,
   type MemberWalletEntriesPageDto,
 } from '@ipoint/api-client';
-import { apiClient, memberTeamApi, memberWalletApi } from '../api/client';
+import {
+  apiClient,
+  memberRewardApi,
+  memberTeamApi,
+  memberWalletApi,
+} from '../api/client';
 import { trimAmount } from '../utils/amount';
+import { WalletPurchaseRewards } from './WalletPurchaseRewards';
 
 interface WalletMarket {
   id: string;
@@ -50,6 +56,7 @@ type ReadState<T> =
   | { status: 'error'; error: unknown };
 
 const PAGE_SIZE = 20;
+const REWARD_PAGE_SIZE = 5;
 
 // Ignore responses for the previous market, page or retry.
 function useWalletRead<T>(
@@ -105,6 +112,7 @@ export function WalletPage() {
   const [viewMarketId, setViewMarketId] = useState('');
   const [ledgerKind, setLedgerKind] = useState<LedgerKind>('ipoint');
   const [offset, setOffset] = useState(0);
+  const [rewardPage, setRewardPage] = useState(1);
   const historyHeading = useRef<HTMLHeadingElement>(null);
 
   const marketData =
@@ -117,6 +125,21 @@ export function WalletPage() {
   const market =
     markets.find((entry) => entry.id === viewMarketId) ?? currentMarket;
   const marketCode = market?.code;
+  const marketId = market?.id;
+  const loadPurchaseRewards = useCallback(
+    (signal: AbortSignal) => {
+      if (!marketId)
+        throw new Error('Purchase rewards require a selected market');
+      return memberRewardApi.purchases(
+        { marketId, page: rewardPage, pageSize: REWARD_PAGE_SIZE },
+        signal,
+      );
+    },
+    [marketId, rewardPage],
+  );
+  const purchaseRead = useWalletRead(loadPurchaseRewards, Boolean(marketId));
+  const purchaseRewards =
+    purchaseRead.state.status === 'success' ? purchaseRead.state.data : null;
   const pointWallet =
     market && pointRead.state.status === 'success'
       ? pointRead.state.data.find((wallet) => wallet.marketId === market.id)
@@ -218,6 +241,7 @@ export function WalletPage() {
                   onChange={(event) => {
                     setViewMarketId(event.target.value);
                     setOffset(0);
+                    setRewardPage(1);
                   }}
                 >
                   {[currentMarket, ...markets].map((entry) => (
@@ -281,6 +305,44 @@ export function WalletPage() {
                     </div>
                   </dl>
                 )}
+                <div
+                  className="ip-wallet-reward-estimate"
+                  data-testid="wallet-reward-estimate"
+                >
+                  <h3>{t('wallet.nextReward')}</h3>
+                  {purchaseRead.state.status === 'loading' && (
+                    <Skeleton width="45%" height="24px" />
+                  )}
+                  {purchaseRead.state.status === 'error' && (
+                    <p>{t('wallet.rewardEstimateUnavailable')}</p>
+                  )}
+                  {purchaseRewards?.nextCredit && (
+                    <div>
+                      <strong>
+                        {trimAmount(purchaseRewards.nextCredit.amount)} iPoint
+                      </strong>
+                      <time dateTime={purchaseRewards.nextCredit.businessDate}>
+                        {purchaseRewards.nextCredit.businessDate}
+                      </time>
+                    </div>
+                  )}
+                  {purchaseRewards && (
+                    <p>
+                      {t(
+                        purchaseRewards.awaitingEstimate
+                          ? purchaseRewards.nextCredit
+                            ? 'wallet.rewardEstimatePartial'
+                            : 'wallet.rewardAwaiting'
+                          : purchaseRewards.nextCredit
+                            ? 'wallet.rewardEstimateNote'
+                            : 'wallet.noUpcomingReward',
+                      )}
+                    </p>
+                  )}
+                  <a href="#wallet-purchase-rewards">
+                    {t('wallet.viewPurchaseRewards')}
+                  </a>
+                </div>
                 <div className="ip-member-wallet-card__actions">
                   {pointRead.state.status === 'error' ? (
                     <Button variant="secondary" onClick={pointRead.retry}>
@@ -369,6 +431,12 @@ export function WalletPage() {
             </Card>
           </div>
 
+          <WalletPurchaseRewards
+            data={purchaseRewards}
+            status={purchaseRead.state.status}
+            onRetry={purchaseRead.retry}
+            onPage={setRewardPage}
+          />
           <Card
             className="ip-member-wallet-history"
             aria-labelledby="wallet-history-title"
@@ -575,7 +643,15 @@ export function WalletPage() {
       <Card className="ip-member-wallet__rewards">
         <Gift size={22} aria-hidden="true" />
         <strong>{t('wallet.rewardSummary')}</strong>
-        <Link to="/reward">{t('wallet.viewRewards')}</Link>
+        <Link
+          to={
+            marketId
+              ? `/reward?marketId=${encodeURIComponent(marketId)}`
+              : '/reward'
+          }
+        >
+          {t('wallet.viewRewards')}
+        </Link>
       </Card>
     </div>
   );

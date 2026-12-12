@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   ConflictException,
   Controller,
   Get,
@@ -8,23 +7,26 @@ import {
   Inject,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiQuery,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { AuthGuard } from '../auth/auth.guard.js';
-import { CurrentActor } from '../auth/current-actor.decorator.js';
-import type { RequestActor } from '../auth/auth.types.js';
+import { AuthenticatedMember } from '../auth/authenticated-member.decorator.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import {
   planListQuerySchema,
+  purchaseRewardListQuerySchema,
   ruleListQuerySchema,
   type PlanListQueryDto,
+  type PurchaseRewardListQueryDto,
   type RuleListQueryDto,
 } from './reward.dto.js';
 import { RewardError } from './reward.types.js';
@@ -43,13 +45,11 @@ export class RewardController {
   @ApiOperation({ summary: 'List reward plans for the authenticated member' })
   @ApiResponse({ status: 200, description: 'Paginated list of reward plans.' })
   async listMemberPlans(
-    @CurrentActor() actor: RequestActor,
+    @AuthenticatedMember() accountId: string,
     @Query(new ZodValidationPipe(planListQuerySchema)) query: PlanListQueryDto,
   ) {
-    return this.handle(() => {
-      const { memberId } = this.extractMemberActor(actor);
-      return this.reward.getMemberPlans(memberId, query);
-    });
+    const memberId = await this.reward.resolveMemberId(accountId);
+    return this.handle(() => this.reward.getMemberPlans(memberId, query));
   }
 
   @Get('plans/:id')
@@ -57,8 +57,49 @@ export class RewardController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get reward plan detail' })
   @ApiResponse({ status: 200, description: 'Reward plan detail.' })
-  async getPlan(@Param('id') id: string) {
-    return this.handle(() => this.reward.getPlan(id));
+  async getPlan(
+    @AuthenticatedMember() accountId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const memberId = await this.reward.resolveMemberId(accountId);
+    return this.handle(() => this.reward.getPlan(id, memberId));
+  }
+
+  @Get('purchases')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'List member purchase rewards and the next estimated credit in one market',
+  })
+  @ApiQuery({
+    name: 'marketId',
+    required: true,
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiQuery({
+    name: 'page',
+    required: false,
+    schema: { type: 'integer', minimum: 1, default: 1 },
+  })
+  @ApiQuery({
+    name: 'pageSize',
+    required: false,
+    schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated purchases and a market-wide estimate.',
+  })
+  async listPurchaseRewards(
+    @AuthenticatedMember() accountId: string,
+    @Query(new ZodValidationPipe(purchaseRewardListQuerySchema))
+    query: PurchaseRewardListQueryDto,
+  ) {
+    const memberId = await this.reward.resolveMemberId(accountId);
+    return this.handle(() =>
+      this.reward.getMemberPurchaseRewards(memberId, query),
+    );
   }
 
   // ─── Admin Rule Version endpoints ──────────────────────────────────
@@ -84,20 +125,6 @@ export class RewardController {
   }
 
   // ─── Error Handling ────────────────────────────────────────────────
-
-  private extractMemberActor(actor: RequestActor): {
-    accountId: string;
-    memberId: string;
-  } {
-    if (actor.type !== 'ACCOUNT') {
-      throw new BadRequestException({
-        code: 'REWARD_NOT_ALLOWED',
-        message: 'Only member accounts can perform this action.',
-      });
-    }
-    const memberId = (actor as unknown as Record<string, string>).memberId!;
-    return { accountId: actor.accountId, memberId };
-  }
 
   private async handle<T>(operation: () => Promise<T>): Promise<T> {
     try {

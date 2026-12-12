@@ -101,7 +101,7 @@ vi.mock('../../api/client', () => ({
     getWallet: vi.fn(),
     walletEntries: vi.fn(),
   },
-  memberRewardApi: { plans: vi.fn() },
+  memberRewardApi: { plans: vi.fn(), purchases: vi.fn() },
   memberTeamApi: {
     referralTree: vi.fn(),
     agentStatus: vi.fn(),
@@ -118,6 +118,7 @@ vi.mock('../../api/client', () => ({
 
 import {
   apiClient as mockedApiClient,
+  memberRewardApi as mockedRewardApi,
   memberTeamApi as mockedTeamApi,
   memberWalletApi as mockedWalletApi,
 } from '../../api/client';
@@ -230,6 +231,15 @@ function renderWalletPage() {
 describe('WalletPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(mockedRewardApi.purchases).mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 5,
+      totalPages: 0,
+      nextCredit: null,
+      awaitingEstimate: false,
+    });
     (mockedApiClient.get as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: { currentMarket: MOCK_MARKETS[0], enabledMarkets: MOCK_MARKETS },
     });
@@ -249,6 +259,51 @@ describe('WalletPage', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('keeps the next reward estimate separate from balances and shows purchase details', async () => {
+    vi.mocked(mockedRewardApi.purchases).mockResolvedValue({
+      page: 1,
+      pageSize: 5,
+      total: 1,
+      totalPages: 1,
+      awaitingEstimate: true,
+      nextCredit: { businessDate: '2026-12-14', amount: '0.5000000000' },
+      items: [
+        {
+          id: 'reward-47',
+          transactionNumber: '47',
+          merchantName: 'Demo Market',
+          purchaseDate: '2026-12-13',
+          purchaseAmount: '1000.0000000000',
+          currency: 'MYR',
+          status: 'SCHEDULED',
+          totalEarned: '0.0000000000',
+          capAmount: '1000.0000000000',
+          scheduledBusinessDate: '2026-12-14',
+          awaitingEstimate: false,
+          nextCredit: {
+            businessDate: '2026-12-14',
+            amount: '0.5000000000',
+            dailyRate: '0.0500000000',
+          },
+        },
+      ],
+    });
+    renderWalletPage();
+    const row = await screen.findByTestId('wallet-purchase-reward');
+    expect(within(row).getByText('Demo Market')).toBeVisible();
+    expect(within(row).getByText('MYR 1000')).toBeVisible();
+    expect(within(row).getByText('0.05%')).toBeVisible();
+    const estimate = screen.getByTestId('wallet-reward-estimate');
+    expect(within(estimate).getByText('0.5 iPoint')).toBeVisible();
+    expect(
+      within(estimate).getByText('wallet.rewardEstimatePartial'),
+    ).toBeVisible();
+    expect(mockedRewardApi.purchases).toHaveBeenCalledWith(
+      { marketId: 'market-my', page: 1, pageSize: 5 },
+      expect.any(AbortSignal),
+    );
   });
 
   it('shows a transaction refund clawback as a deduction and preserves ordinary compensation', async () => {

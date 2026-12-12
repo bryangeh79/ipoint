@@ -1,7 +1,8 @@
 import { Decimal } from 'decimal.js';
-import { Inject, Injectable } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { and, count, desc, eq, isNull, lte, sql } from 'drizzle-orm';
 import {
+  members,
   rewardPlans,
   rewardRuleVersions,
   rewardSources,
@@ -11,6 +12,7 @@ import { DatabaseService } from '../database/database.service.js';
 import type {
   CreateRuleVersionDto,
   PlanListQueryDto,
+  PurchaseRewardListQueryDto,
   RuleListQueryDto,
 } from './reward.dto.js';
 import {
@@ -29,6 +31,7 @@ import type {
   RewardRuleVersionResponse,
   RewardSourceResponse,
 } from './reward.types.js';
+import { readMemberPurchaseRewards } from './purchase-reward-read.js';
 
 type DbTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -46,6 +49,28 @@ export class RewardService {
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,
   ) {}
+
+  async resolveMemberId(accountId: string): Promise<string> {
+    const [member] = await this.database.db
+      .select({ id: members.id })
+      .from(members)
+      .where(eq(members.accountId, accountId))
+      .limit(1);
+    if (!member) {
+      throw new ForbiddenException({
+        code: 'REWARD_MEMBER_REQUIRED',
+        message: 'A member profile is required.',
+      });
+    }
+    return member.id;
+  }
+
+  getMemberPurchaseRewards(
+    memberId: string,
+    query: PurchaseRewardListQueryDto,
+  ) {
+    return readMemberPurchaseRewards(this.database.db, memberId, query);
+  }
 
   // ─── Reward Rule Versions ──────────────────────────────────────────
 
@@ -243,7 +268,7 @@ export class RewardService {
       .offset(offset);
 
     return {
-      items: rows.map((r) => this.mapPlan(r)),
+      items: rows.map((row) => this.mapMemberPlan(row)),
       total,
       page: query.page,
       pageSize: query.pageSize,
@@ -251,15 +276,15 @@ export class RewardService {
     };
   }
 
-  async getPlan(id: string): Promise<RewardPlanResponse> {
+  async getPlan(id: string, memberId: string): Promise<RewardPlanResponse> {
     const [row] = await this.database.db
       .select()
       .from(rewardPlans)
-      .where(eq(rewardPlans.id, id))
+      .where(and(eq(rewardPlans.id, id), eq(rewardPlans.memberId, memberId)))
       .limit(1);
 
     if (!row) throw rewardPlanNotFoundError();
-    return this.mapPlan(row);
+    return this.mapMemberPlan(row);
   }
 
   async transitionPlanStatus(
@@ -408,6 +433,12 @@ export class RewardService {
       archivedAt: row.archivedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
     };
+  }
+
+  private mapMemberPlan(
+    row: typeof rewardPlans.$inferSelect,
+  ): RewardPlanResponse {
+    return { ...this.mapPlan(row), snapshot: null };
   }
 
   private mapPlan(row: typeof rewardPlans.$inferSelect): RewardPlanResponse {

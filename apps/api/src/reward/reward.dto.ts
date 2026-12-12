@@ -81,6 +81,14 @@ export const planListQuerySchema = z
 
 export type PlanListQueryDto = z.infer<typeof planListQuerySchema>;
 
+export const purchaseRewardListQuerySchema = planListQuerySchema
+  .pick({ page: true, pageSize: true })
+  .extend({ marketId: z.string().uuid() });
+
+export type PurchaseRewardListQueryDto = z.infer<
+  typeof purchaseRewardListQuerySchema
+>;
+
 export const ruleListQuerySchema = z
   .object({
     page: z.coerce.number().int().positive().default(1),

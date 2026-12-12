@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
 import {
   PageHeader,
   Card,
@@ -51,13 +52,16 @@ function statusTone(
   }
 }
 
-function formatDate(value: string | null): string {
+function formatDate(value: string | null, locale: string): string {
   if (!value) return '';
-  return new Date(value).toLocaleString();
+  return new Date(value).toLocaleString(locale);
 }
 
 export function RewardPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const [searchParams] = useSearchParams();
+  const marketId = searchParams.get('marketId');
+  const latestRequest = useRef(0);
   const abortController = useAbortController();
 
   const [page, setPage] = useState(1);
@@ -71,6 +75,7 @@ export function RewardPage() {
 
   const fetchPlans = useCallback(
     async (pageNum: number, status: 'all' | MemberRewardPlanStatus) => {
+      const request = ++latestRequest.current;
       setFetchState('loading');
       setFetchError(null);
       setIsMarketGate(false);
@@ -78,13 +83,17 @@ export function RewardPage() {
         const result = await memberRewardApi.plans({
           page: pageNum,
           pageSize: PAGE_SIZE,
+          ...(marketId ? { marketId } : {}),
           ...(status === 'all' ? {} : { status }),
         });
-        if (abortController.signal.aborted) return;
+        if (abortController.signal.aborted || request !== latestRequest.current)
+          return;
         setData(result);
         setPage(result.page);
         setFetchState('success');
       } catch (err: unknown) {
+        if (abortController.signal.aborted || request !== latestRequest.current)
+          return;
         if (err instanceof DOMException && err.name === 'AbortError') return;
         const description = describeApiError(err);
         setIsMarketGate(description.kind === 'market');
@@ -92,10 +101,11 @@ export function RewardPage() {
         setFetchState('error');
       }
     },
-    [abortController],
+    [abortController, marketId],
   );
 
   useEffect(() => {
+    setData(null);
     void fetchPlans(1, statusFilter);
   }, [fetchPlans, statusFilter]);
 
@@ -222,28 +232,38 @@ export function RewardPage() {
                 <Badge tone={statusTone(plan.status)}>
                   {t(`reward.status.${plan.status}`)}
                 </Badge>
-                <Badge tone="neutral">{plan.sourceType}</Badge>
+                <Badge tone="neutral">
+                  {plan.sourceType === 'TRANSACTION'
+                    ? t('reward.purchaseSource')
+                    : plan.sourceType}
+                </Badge>
               </div>
               <div className="ip-reward-card__body">
                 <span className="ip-text-sm ip-text-muted">
-                  {t('reward.totalEarned')}
+                  {t(
+                    plan.status === 'REVERSED'
+                      ? 'wallet.rewardPreviouslyPosted'
+                      : 'reward.totalEarned',
+                  )}
                 </span>
                 <strong className="ip-reward-card__amount">
-                  {trimAmount(plan.totalEarned)}
+                  {trimAmount(plan.totalEarned)} iPoint
                 </strong>
                 {plan.capAmount !== null ? (
                   <span className="ip-text-sm ip-text-muted">
-                    {t('reward.capAmount')}: {trimAmount(plan.capAmount)}
+                    {t('reward.capAmount')}: {trimAmount(plan.capAmount)} iPoint
                   </span>
                 ) : null}
               </div>
               <div className="ip-reward-card__meta">
                 <span className="ip-text-sm ip-text-muted">
-                  {t('reward.createdAt')}: {formatDate(plan.createdAt)}
+                  {t('reward.createdAt')}:{' '}
+                  {formatDate(plan.createdAt, i18n.language)}
                 </span>
                 {plan.activatedAt ? (
                   <span className="ip-text-sm ip-text-muted">
-                    {t('reward.activatedAt')}: {formatDate(plan.activatedAt)}
+                    {t('reward.activatedAt')}:{' '}
+                    {formatDate(plan.activatedAt, i18n.language)}
                   </span>
                 ) : null}
               </div>

@@ -11,6 +11,7 @@ vi.mock('react-i18next', () => ({
     t: (key: string, options?: Record<string, unknown>) => {
       const translations: Record<string, string> = {
         'reward.title': 'Rewards',
+        'reward.purchaseSource': 'Purchase reward',
         'reward.subtitle': 'Your iPoint reward activity',
         'reward.statusFilterLabel': 'Status',
         'reward.statusFilterAll': 'All statuses',
@@ -131,9 +132,9 @@ const MOCK_PLANS = {
   totalPages: 1,
 };
 
-function renderRewardPage() {
+function renderRewardPage(path = '/reward') {
   return render(
-    <MemoryRouter initialEntries={['/reward']}>
+    <MemoryRouter initialEntries={[path]}>
       <RewardPage />
     </MemoryRouter>,
   );
@@ -159,9 +160,19 @@ describe('RewardPage', () => {
     expect(rows[0]!.textContent).toContain('15');
     expect(rows[0]!.textContent).toContain('100');
     expect(rows[0]!.textContent).toContain('Active');
-    expect(rows[0]!.textContent).toContain('TRANSACTION');
+    expect(rows[0]!.textContent).toContain('Purchase reward');
     expect(rows[1]!.textContent).toContain('3.5');
     expect(rows[1]!.textContent).toContain('Completed');
+  });
+
+  it('uses the market selected in the wallet', async () => {
+    renderRewardPage('/reward?marketId=market-my');
+    await screen.findAllByTestId('reward-plan-row');
+    expect(mockedRewardApi.plans).toHaveBeenCalledWith({
+      page: 1,
+      pageSize: 20,
+      marketId: 'market-my',
+    });
   });
 
   it('passes status filter to the client', async () => {

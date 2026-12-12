@@ -2036,6 +2036,107 @@
   min-height: 44px;
 }
 
+.ip-reward-list,
+.ip-reward-skeleton {
+  display: grid;
+  gap: var(--ip-space-1-5);
+}
+
+.ip-reward-list {
+  margin-block: var(--ip-space-1-5);
+}
+
+.ip-reward-card {
+  display: grid;
+  gap: var(--ip-space-1-5);
+}
+
+.ip-reward-card__header,
+.ip-reward-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ip-space-1);
+}
+
+.ip-reward-pagination {
+  justify-content: space-between;
+}
+
+.ip-reward-card__body,
+.ip-reward-card__meta {
+  display: grid;
+  gap: var(--ip-space-0-5);
+  overflow-wrap: anywhere;
+}
+
+.ip-reward-card__amount {
+  color: var(--ip-color-primary-active);
+  font-size: var(--ip-font-size-h3);
+}
+
+.ip-wallet-reward-estimate {
+  display: grid;
+  gap: var(--ip-space-0-5);
+  padding: var(--ip-space-1) var(--ip-space-1-5);
+  background: var(--ip-color-surface-muted);
+  border-radius: var(--ip-radius-md);
+  overflow-wrap: anywhere;
+}
+
+.ip-wallet-reward-estimate h3 {
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-wallet-reward-estimate :is(h3, p),
+.ip-wallet-purchase-list :is(p, dl) {
+  margin: 0;
+}
+
+.ip-wallet-reward-estimate div,
+.ip-wallet-purchase-list header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ip-space-0-5) var(--ip-space-1);
+}
+
+.ip-wallet-reward-estimate strong {
+  color: var(--ip-color-primary-active);
+  font-size: var(--ip-font-size-h3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ip-wallet-reward-estimate :is(p, time),
+.ip-wallet-purchase-list p {
+  color: var(--ip-color-text-muted);
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-wallet-reward-estimate a {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ip-color-primary-active);
+  font-size: var(--ip-font-size-body-sm);
+}
+
+.ip-wallet-purchase-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ip-wallet-purchase-list li {
+  display: grid;
+  gap: var(--ip-space-1);
+  padding-block: var(--ip-space-1-5);
+  border-top: 1px solid var(--ip-color-border);
+  overflow-wrap: anywhere;
+}
+
 .ip-member-wallet__rewards {
   display: flex;
   align-items: center;

@@ -1,6 +1,6 @@
 import type { Database } from '@ipoint/database';
 import { Decimal } from 'decimal.js';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 
 export const REWARD_PACKAGE_REFERENCE_MAX_RATE = {
   A: '0.0125',
@@ -30,7 +30,24 @@ export async function findPurchaseRewardRules(
   packageReference: string | null,
   effectiveAt: Date,
 ): Promise<PurchaseRewardRule[]> {
-  const result = await database.execute<PurchaseRewardRule>(sql`
+  const result = await database.execute<PurchaseRewardRule>(
+    purchaseRewardRuleQuery(
+      sql`${marketId}::uuid`,
+      sql`${merchantBranchId}::uuid`,
+      sql`${packageReference}::text`,
+      sql`${effectiveAt}::timestamptz`,
+    ),
+  );
+  return result.rows;
+}
+
+export function purchaseRewardRuleQuery(
+  marketId: SQL,
+  merchantBranchId: SQL,
+  packageReference: SQL,
+  effectiveAt: SQL,
+): SQL {
+  return sql`
     SELECT id, reward_rate AS "rewardRate", cap_type AS "capType",
            cap_value AS "capValue", minimum_reward AS "minimumReward"
       FROM (
@@ -51,8 +68,7 @@ export async function findPurchaseRewardRules(
       ) effective_rules
      ORDER BY merchant_branch_id IS NOT NULL DESC,
               package_reference IS NOT NULL DESC, market_id IS NOT NULL DESC
-  `);
-  return result.rows;
+  `;
 }
 
 const Financial = Decimal.clone({
