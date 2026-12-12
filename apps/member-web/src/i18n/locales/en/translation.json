@@ -532,12 +532,14 @@
     "reversedBalance": "Reversed",
     "ledgerTitle": "Ledger history",
     "entryGeneric": "Wallet entry",
+    "refundTransaction": "Transaction #{{number}}",
     "entryTypes": {
       "PENDING": "Pending",
       "PENDING_RELEASE": "Pending reservation released",
       "AVAILABLE": "Available",
       "REVERSED": "Reversed",
       "COMPENSATION": "Compensation",
+      "TRANSACTION_REFUND": "Points deducted for refund",
       "ADJUSTMENT": "Adjustment",
       "REDEMPTION_DEBIT": "Points redeemed",
       "REDEMPTION_REFUND": "Redemption refund"

@@ -38,10 +38,12 @@ vi.mock('react-i18next', () => ({
         'wallet.reversedBalance': 'Reversed',
         'wallet.ledgerTitle': 'Ledger history',
         'wallet.entryGeneric': 'Wallet entry',
+        'wallet.refundTransaction': 'Transaction #{number}',
         'wallet.entryTypes.PENDING': 'Pending',
         'wallet.entryTypes.AVAILABLE': 'Available',
         'wallet.entryTypes.REVERSED': 'Reversed',
         'wallet.entryTypes.COMPENSATION': 'Compensation',
+        'wallet.entryTypes.TRANSACTION_REFUND': 'Points deducted for refund',
         'wallet.entryTypes.ADJUSTMENT': 'Adjustment',
         'wallet.balanceAfter': 'After',
         'wallet.showing': 'Showing {from}-{to} of {total}',
@@ -247,6 +249,42 @@ describe('WalletPage', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('shows a transaction refund clawback as a deduction and preserves ordinary compensation', async () => {
+    const common = MOCK_ENTRIES.entries[0]!;
+    vi.mocked(mockedWalletApi.walletEntries).mockResolvedValue({
+      ...MOCK_ENTRIES,
+      total: 2,
+      entries: [
+        {
+          ...common,
+          id: 'refund-entry',
+          entryType: 'COMPENSATION',
+          referenceType: 'TRANSACTION_CORRECTION',
+          reason: 'TRANSACTION_REFUND',
+          description: 'REFUND compensation for transaction 50',
+          amount: '10.2840000000',
+          balanceBefore: '309.4242600000',
+          balanceAfter: '299.1402600000',
+        },
+        { ...common, entryType: 'COMPENSATION', description: 'Support credit' },
+      ],
+    });
+
+    renderWalletPage();
+
+    const [refund, credit] = await screen.findAllByTestId(
+      'wallet-ledger-entry',
+    );
+    expect(
+      within(refund!).getByText('Points deducted for refund'),
+    ).toBeVisible();
+    expect(within(refund!).getByText('Transaction #50')).toBeVisible();
+    expect(within(refund!).getByText('−10.284 iPoint')).toBeVisible();
+    expect(within(refund!).getByText('After 299.14026')).toBeVisible();
+    expect(within(credit!).getByText('Compensation')).toBeVisible();
+    expect(within(credit!).getByText('10 iPoint')).toBeVisible();
   });
 
   it('renders balance with exact decimal string and trimmed display', async () => {

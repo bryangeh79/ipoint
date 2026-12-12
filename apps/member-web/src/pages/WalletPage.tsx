@@ -445,23 +445,39 @@ export function WalletPage() {
                 <ul className="ip-member-wallet-history__list">
                   {ledger.kind === 'ipoint'
                     ? ledger.data.entries.map((entry) => {
-                        const kind = t(`wallet.entryTypes.${entry.entryType}`, {
-                          defaultValue: t('wallet.entryGeneric'),
-                        });
+                        const refundClawback =
+                          entry.entryType === 'COMPENSATION' &&
+                          entry.referenceType === 'TRANSACTION_CORRECTION' &&
+                          entry.reason === 'TRANSACTION_REFUND';
+                        const kind = t(
+                          `wallet.entryTypes.${refundClawback ? 'TRANSACTION_REFUND' : entry.entryType}`,
+                          {
+                            defaultValue: t('wallet.entryGeneric'),
+                          },
+                        );
+                        const transactionNumber = refundClawback
+                          ? /^REFUND compensation for transaction ([1-9][0-9]*)$/u.exec(
+                              entry.description ?? '',
+                            )?.[1]
+                          : undefined;
+                        const description = transactionNumber
+                          ? t('wallet.refundTransaction', {
+                              number: transactionNumber,
+                            })
+                          : entry.description;
                         return (
                           <li key={entry.id} data-testid="wallet-ledger-entry">
                             <div>
                               <strong>{kind}</strong>
-                              {entry.description && (
-                                <span>{entry.description}</span>
-                              )}
+                              {description && <span>{description}</span>}
                               <time dateTime={entry.createdAt}>
                                 {formatDate(entry.createdAt)}
                               </time>
                             </div>
                             <div>
                               <strong>
-                                {entry.entryType === 'PENDING_RELEASE'
+                                {refundClawback ||
+                                entry.entryType === 'PENDING_RELEASE'
                                   ? '−'
                                   : ''}
                                 {trimAmount(entry.amount)} iPoint

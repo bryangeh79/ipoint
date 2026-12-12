@@ -532,12 +532,14 @@
     "reversedBalance": "已冲正",
     "ledgerTitle": "流水记录",
     "entryGeneric": "钱包流水",
+    "refundTransaction": "交易 #{{number}}",
     "entryTypes": {
       "PENDING": "待入账",
       "PENDING_RELEASE": "解除待入账",
       "AVAILABLE": "可用",
       "REVERSED": "已冲正",
       "COMPENSATION": "补偿",
+      "TRANSACTION_REFUND": "退款扣回",
       "ADJUSTMENT": "调整",
       "REDEMPTION_DEBIT": "兑换扣减",
       "REDEMPTION_REFUND": "兑换退款"
