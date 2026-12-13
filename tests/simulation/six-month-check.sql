@@ -21,15 +21,24 @@ FROM expected_sale e LEFT JOIN transaction_service_fees f ON f.transaction_id=e.
 LEFT JOIN transaction_mcp_debits md ON md.transaction_id=e.tx;
 
 SELECT count(*) FILTER(WHERE j.amount IS DISTINCT FROM e.fee OR j.balance_delta IS DISTINCT FROM -e.fee
+ OR j.direction IS DISTINCT FROM 'DEBIT' OR j.entry_type IS DISTINCT FROM 'TRANSACTION_DEDUCTION'
+ OR j.source_type IS DISTINCT FROM 'TRANSACTION' OR j.source_id IS DISTINCT FROM e.tx::text
+ OR j.mcp_account_id IS DISTINCT FROM ma.id
  OR j.available_delta IS DISTINCT FROM -e.fee OR p.cap_amount IS DISTINCT FROM e.price
  OR t.service_fee_rate IS DISTINCT FROM tier.fee OR t.estimated_mcp_debit IS DISTINCT FROM e.fee
  OR t.daily_reward_amount IS DISTINCT FROM e.reward) snapshot_or_journal_errors
 FROM expected_sale e JOIN qa.stores s ON s.n=e.store_no JOIN qa.tiers tier ON tier.code=s.tier
 LEFT JOIN transactions tr ON tr.id=e.tx LEFT JOIN transaction_preview_sessions t ON t.id=tr.preview_session_id
 LEFT JOIN transaction_mcp_debits md ON md.transaction_id=e.tx LEFT JOIN mcp_ledger_entries j ON j.id=md.mcp_ledger_entry_id
+LEFT JOIN mcp_accounts ma ON ma.merchant_branch_id=e.store_id
 LEFT JOIN reward_plans p ON p.id=e.plan;
 
 SELECT min(n) min_sales_day,max(n) max_sales_day FROM (SELECT count(*) n FROM qa.sales GROUP BY business_day) d;
+SELECT tier,count(*) sales,sum(price) gross_myr,sum(fee) fee_mcp,
+  sum(reward*(DATE '2027-01-31'-business_day)) expected_available_points
+FROM expected_sale GROUP BY tier ORDER BY tier;
+SELECT to_char(business_day,'YYYY-MM') sale_month,count(*) sales,sum(price) gross_myr
+FROM expected_sale GROUP BY 1 ORDER BY 1;
 WITH RECURSIVE tree AS (
  SELECT n,1 AS depth FROM qa.members WHERE parent IS NULL UNION ALL
  SELECT m.n,t.depth+1 FROM tree t JOIN qa.members m ON m.parent=t.n)
@@ -37,8 +46,8 @@ SELECT count(*) members,max(depth) levels,(SELECT count(*) FROM qa.members WHERE
 
 WITH expected AS (
  SELECT store_id,100000-sum(fee) closing FROM expected_sale GROUP BY store_id)
-SELECT count(*) FILTER(WHERE available_balance<>closing OR total_balance<>closing) mcp_balance_errors
-FROM expected JOIN mcp_accounts ON merchant_branch_id=store_id;
+SELECT count(*) FILTER(WHERE available_balance IS DISTINCT FROM closing OR total_balance IS DISTINCT FROM closing) mcp_balance_errors
+FROM expected FULL JOIN mcp_accounts ON merchant_branch_id=store_id;
 
 CREATE TEMP VIEW expected_commission AS
 SELECT e.tx,e.business_day,a.id beneficiary, k.kind, round(e.fee*k.factor*
@@ -63,7 +72,8 @@ FROM daily_job_runs GROUP BY status;
 
 WITH exp AS (
  SELECT plan,buyer_id,day::date AS day,reward,daily,r.id rule_id FROM expected_sale e
- JOIN reward_rule_versions r ON r.package_reference=e.tier AND r.market_id=qa.uid('market',1)
+ LEFT JOIN LATERAL (SELECT id FROM reward_rule_versions WHERE package_reference=e.tier
+   AND market_id=qa.uid('market',1) ORDER BY effective_from,id LIMIT 1) r ON true
  CROSS JOIN LATERAL generate_series(business_day+1,DATE '2027-01-31',interval '1 day') day),
 act AS (SELECT a.reward_plan_id plan,a.market_local_date AS day,a.member_id buyer_id,a.amount,
   a.applied_rate,a.reward_rule_version_id,
@@ -76,6 +86,38 @@ SELECT count(e.reward) expected_credits,count(a.amount) actual_credits,
  OR e.rule_id IS DISTINCT FROM a.reward_rule_version_id OR e.daily IS DISTINCT FROM a.applied_rate) accrual_mismatches
 FROM exp e FULL JOIN act a USING(plan,day);
 WITH expected AS (
+ SELECT tx::text ref,buyer_id,reward,'PENDING' kind,'TRANSACTION' ref_type FROM expected_sale
+ UNION ALL SELECT tx::text,buyer_id,reward,'PENDING_RELEASE','TRANSACTION_REWARD_PENDING_RELEASE'
+ FROM expected_sale WHERE business_day<DATE '2027-01-31'),
+posted AS (SELECT reference_id ref,entry_type::text kind,member_id,amount,reference_type
+ FROM member_wallet_entries WHERE entry_type IN ('PENDING','PENDING_RELEASE'))
+SELECT (SELECT count(*) FROM expected) expected_pending_movements,
+  (SELECT count(*) FROM posted) actual_pending_movements,
+  (SELECT count(DISTINCT (ref,kind)) FROM posted) distinct_pending_movements,
+  count(*) FILTER(WHERE e.buyer_id IS DISTINCT FROM p.member_id OR e.reward IS DISTINCT FROM p.amount
+    OR e.ref_type IS DISTINCT FROM p.reference_type) pending_movement_errors
+FROM expected e FULL JOIN posted p USING(ref,kind);
+-- Independent cardinalities catch joins which would multiply the same expected row.
+SELECT (SELECT sum(DATE '2027-01-31'-business_day) FROM qa.sales) expected_plan_days,
+  (SELECT count(*) FROM reward_daily_accruals) actual_plan_days,
+  (SELECT count(DISTINCT (reward_plan_id,market_local_date)) FROM reward_daily_accruals) distinct_plan_days,
+  (SELECT count(*) FROM member_wallet_entries WHERE entry_type='AVAILABLE') available_entries,
+  (SELECT count(DISTINCT reference_id) FROM member_wallet_entries WHERE entry_type='AVAILABLE') distinct_available_refs,
+  (SELECT count(*)-count(DISTINCT (source_reference,beneficiary_id,entry_type)) FROM commission_ledger) duplicate_earnings,
+  (SELECT count(*) FROM qa.tiers t WHERE (SELECT count(*) FROM reward_rule_versions r
+    WHERE r.market_id=qa.uid('market',1) AND r.package_reference=t.code)<>1) fixture_rule_errors;
+WITH movement AS (
+ SELECT e.*,w.member_id account_member,w.market_id account_market,
+   CASE WHEN entry_type='PENDING_RELEASE' THEN -amount ELSE amount END signed_amount
+ FROM member_wallet_entries e LEFT JOIN member_wallet_accounts w ON w.id=e.wallet_account_id),
+running AS (SELECT *,
+ sum(signed_amount) OVER (PARTITION BY wallet_account_id,(entry_type='AVAILABLE')
+   ORDER BY entry_sequence ROWS UNBOUNDED PRECEDING) calculated_after FROM movement)
+SELECT count(*) checked_movements, count(*) FILTER(WHERE balance_after IS DISTINCT FROM calculated_after
+ OR balance_before IS DISTINCT FROM calculated_after-signed_amount
+ OR member_id IS DISTINCT FROM account_member OR market_id IS DISTINCT FROM account_market
+ OR entry_type NOT IN ('PENDING','AVAILABLE','PENDING_RELEASE')) wallet_movement_errors FROM running;
+WITH expected AS (
  SELECT buyer_id,sum(reward*(DATE '2027-01-31'-business_day)) available,
  sum(CASE WHEN business_day=DATE '2027-01-31' THEN reward ELSE 0 END) pending FROM expected_sale GROUP BY buyer_id)
 SELECT count(*) FILTER(WHERE available IS DISTINCT FROM available_balance OR pending IS DISTINCT FROM pending_balance)
@@ -84,6 +126,6 @@ FROM expected FULL JOIN member_wallet_accounts ON member_id=buyer_id;
 SELECT count(*) FILTER(WHERE p.total_earned IS DISTINCT FROM e.reward*(DATE '2027-01-31'-business_day)
  OR p.status::text IS DISTINCT FROM CASE WHEN business_day=DATE '2027-01-31' THEN 'SCHEDULED' ELSE 'ACTIVE' END)
  AS plan_errors FROM expected_sale e LEFT JOIN reward_plans p ON p.id=e.plan;
-SELECT count(*) AS confirmed_transactions FROM transactions;
+SELECT count(*) FILTER (WHERE status='CONFIRMED') AS confirmed_transactions, count(*) AS transactions_total FROM transactions;
 SELECT entry_type,count(*),sum(amount) FROM member_wallet_entries GROUP BY entry_type ORDER BY entry_type;
 ROLLBACK;

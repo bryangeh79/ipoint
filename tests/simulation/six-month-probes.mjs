@@ -4,6 +4,7 @@ import { mock } from 'node:test';
 import { AuthService } from '../../apps/api/dist/auth/auth.service.js';
 import { MemberQrService } from '../../apps/api/dist/member-qr/member-qr.service.js';
 import { AgentActivationService } from '../../apps/api/dist/domain/agent-activation/service.js';
+import { PackageService } from '../../apps/api/dist/merchant/package.service.js';
 
 export async function runProbes({
   app,
@@ -97,5 +98,49 @@ export async function runProbes({
   console.log(
     'suspended at confirmation, active before dispatch',
     JSON.stringify(await earnings(second)),
+  );
+
+  // An existing A preview and the next F checkout should retain independent terms.
+  const store = owners[0];
+  const input = { memberQrToken: buyer, amount: '100.00', marketId };
+  const preview = (fields) =>
+    tx.createPreview(store.owner, fields, randomUUID(), marketId, {});
+  const confirm = (p) =>
+    tx.confirm(store.owner, p.previewSessionId, {}, randomUUID(), {});
+  const oldPreview = await preview(input);
+  const [branch] = (
+    await db.query(
+      "SELECT qa.uid('store',1) id, qa.uid('version',ascii('F')) new_version",
+    )
+  ).rows;
+  const next = await app
+    .get(PackageService)
+    .assign(
+      marketId,
+      branch.id,
+      chain.admin,
+      { service_fee_version_id: branch.new_version, is_default: true },
+      randomUUID(),
+      {},
+    );
+  const oldSale = await confirm(oldPreview);
+  const newSale = await confirm(
+    await preview({ ...input, packageId: next.id }),
+  );
+  const details = (
+    await db.query(
+      `SELECT m.amount::float8 fee, t.daily_reward_amount::float8 daily, t.reward_cap::float8 cap
+       FROM transactions t JOIN transaction_mcp_debits m ON m.transaction_id=t.id
+       WHERE t.transaction_number IN ($1,$2) ORDER BY t.transaction_number`,
+      [oldSale.transactionNumber, newSale.transactionNumber],
+    )
+  ).rows;
+  assert.deepEqual(details, [
+    { fee: 2.5, daily: 0.0125, cap: 100 },
+    { fee: 25, daily: 0.05, cap: 100 },
+  ]);
+  console.log(
+    'A preview before F assignment; old and new confirmations',
+    JSON.stringify(details),
   );
 }

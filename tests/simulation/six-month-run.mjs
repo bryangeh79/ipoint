@@ -60,33 +60,55 @@ const owners = (
 ).rows;
 const mode = process.argv[2];
 const runId = randomUUID();
-assert.ok(['sales', 'settle', 'probe', 'refund'].includes(mode));
+assert.ok(
+  ['sales', 'settle', 'repeat-settlement', 'probe', 'refund', 'cap'].includes(
+    mode,
+  ),
+);
+const settlementMode = mode === 'settle' || mode === 'repeat-settlement';
+let settlementLock;
 mock.timers.enable({
   apis: ['Date'],
   now: mode === 'probe' ? Date.now() : start,
 });
 try {
+  if (mode === 'cap') {
+    const { runNaturalCaps } = await import('./six-month-cap.mjs');
+    await runNaturalCaps({ db, tx, jobs, owners, marketId, start });
+  }
   if (mode === 'refund') {
     mock.timers.setTime(date(days).getTime());
     const { runRefund } = await import('./six-month-refund.mjs');
-    await runRefund({ app, db });
+    await runRefund({ app, db, jobs, marketId });
   }
   if (mode === 'probe') {
     const { runProbes } = await import('./six-month-probes.mjs');
     await runProbes({ app, db, tx, commissions, owners, marketId });
   }
-  if (mode === 'settle') {
-    const { rows } = await db.query(
+  if (settlementMode) {
+    settlementLock = await db.connect();
+    const { rows } = await settlementLock.query(
       'SELECT pg_try_advisory_lock(20261213) acquired',
     );
     if (!rows[0].acquired)
       throw new Error('Another QA settlement runner owns this run');
+    if (mode === 'repeat-settlement') {
+      const { rows } = await settlementLock.query(
+        "SELECT count(*)::integer n FROM daily_job_runs WHERE market_id=$1 AND status='COMPLETED' AND failed_count=0 AND local_business_date BETWEEN '2026-08-01' AND '2027-01-31'",
+        [marketId],
+      );
+      assert.equal(
+        rows[0].n,
+        days,
+        'Complete the full settlement before repeating it',
+      );
+    }
   }
   let seq = 0;
   const completed = new Set(
     (await db.query('SELECT seq FROM qa.sales')).rows.map((r) => r.seq),
   );
-  for (let day = 0; ['sales', 'settle'].includes(mode) && day < days; day++) {
+  for (let day = 0; (mode === 'sales' || settlementMode) && day < days; day++) {
     const time = date(day);
     mock.timers.setTime(time.getTime());
     const businessDay = time.toISOString().slice(0, 10);
@@ -163,10 +185,12 @@ try {
             ': ' +
             JSON.stringify(result.results.find((r) => r.error)),
         );
+      if (mode === 'repeat-settlement') assert.equal(result.processedCount, 0);
     }
     if (day % 10 === 0 || day === days - 1) console.log(mode, businessDay, seq);
   }
 } finally {
+  settlementLock?.release(true);
   mock.timers.reset();
   await app.close();
 }
