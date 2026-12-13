@@ -57,13 +57,19 @@ CROSS JOIN LATERAL (VALUES (e.parent,'MEMBER_CONSUMPTION_G1_EARN',.01),
   (g1.parent,'MEMBER_CONSUMPTION_G2_EARN',.005),(e.recruiter,'MERCHANT_RECRUITMENT_EARN',.005)) k(recipient,kind,factor)
 JOIN qa.members a ON a.n=k.recipient AND a.agent;
 WITH exp AS (SELECT * FROM expected_commission WHERE amount>0),
-actual AS (SELECT source_reference::uuid tx,beneficiary_id beneficiary,entry_type kind,amount FROM commission_ledger)
-SELECT CASE WHEN s.business_day >= DATE '2026-11-01' THEN 'changed' ELSE 'baseline' END period,
- count(e.amount) expected_lines,count(a.amount) actual_lines,
- count(*) FILTER(WHERE e.amount IS DISTINCT FROM a.amount) mismatches,
- sum(coalesce(e.amount,0)) expected_myr,sum(coalesce(a.amount,0)) actual_myr,
- sum(coalesce(a.amount,0)-coalesce(e.amount,0)) actual_minus_expected
-FROM exp e FULL JOIN actual a USING(tx,beneficiary,kind) LEFT JOIN expected_sale s ON s.tx=coalesce(e.tx,a.tx) GROUP BY 1 ORDER BY 1;
+actual AS (SELECT source_reference::uuid tx,beneficiary_id beneficiary,entry_type::text kind,amount FROM commission_ledger),
+comparison AS (
+ SELECT CASE WHEN s.business_day >= DATE '2026-11-01' THEN 'changed' ELSE 'baseline' END period,
+   coalesce(e.kind,a.kind) category,e.amount expected,a.amount posted
+ FROM exp e FULL JOIN actual a USING(tx,beneficiary,kind)
+ LEFT JOIN expected_sale s ON s.tx=coalesce(e.tx,a.tx))
+SELECT period,coalesce(category,'TOTAL') category,
+ count(expected) expected_lines,count(posted) actual_lines,
+ count(*) FILTER(WHERE posted IS NULL) missing_lines,
+ count(*) FILTER(WHERE expected IS DISTINCT FROM posted) mismatches,
+ sum(coalesce(expected,0)) expected_myr,sum(coalesce(posted,0)) actual_myr,
+ sum(coalesce(posted,0)-coalesce(expected,0)) actual_minus_expected
+FROM comparison GROUP BY GROUPING SETS ((period),(period,category)) ORDER BY period,category;
 SELECT count(*) lines,count(*) FILTER(WHERE (rate_snapshot->>'residualAmount')::numeric
  IS DISTINCT FROM ((rate_snapshot->>'unroundedAmount')::numeric-amount)) residual_errors FROM commission_ledger;
 SELECT status,count(*) FROM transaction_commission_dispatch GROUP BY status;

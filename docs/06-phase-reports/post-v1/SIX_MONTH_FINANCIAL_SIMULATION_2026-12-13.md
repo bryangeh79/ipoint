@@ -24,6 +24,25 @@ The first database encountered an I/O error during settlement after exhausting h
 
 On a separate database, three RM100 purchases exercised the three standard daily rates without accelerating the rate or shortening the cap. Rates of 0.05%, 0.025% and 0.0125% reached exactly 100 iPoint on days 2,000, 4,000 and 8,000 respectively. For each rate the following date and repeated runs at the checkpoints produced no further credit for the capped purchase. A merchant package reassignment probe also confirmed that an A preview made before the F assignment retained its 2.50 MCP debit and 0.0125 daily reward. A new RM100 F checkout after the assignment debited 25 MCP with a 0.05 daily reward. Both caps were 100.
 
+### Recovery checkpoint, December 14
+
+Docker Desktop was running again on December 14. The original PostgreSQL QA container was stopped. Its volume was attached read-only, archived outside the Docker disk and unpacked to an isolated memory-backed volume. All 16,957 file hashes matched. PostgreSQL WAL recovery on the copy reached November 4. The original synthetic cluster had disabled fsync, synchronous commit and full-page writes. A full logical export failed on an unreadable MultiXact reference in reward_plans. PostgreSQL amcheck also reported B-tree inconsistencies on accruals and wallet entries. These findings apply to that QA cluster.
+
+The recovery database was built from a logical export excluding the damaged plan data. The confirmed transaction snapshots, original plan IDs, reward sources and actual accruals determined the replacement plan rows, accumulated earnings and next settlement dates. The original plan rows could not be verified byte for byte. The new database passed PostgreSQL amcheck with heap/index coverage and parent checks. The source volume stayed read-only throughout this procedure.
+
+At the recovered checkpoint, 96 days, 149,591 accruals, 158,499 wallet movements and 5,836 purchases reconciled. Available and pending balances were 7,312.36975 and 139.74822625 iPoint. Pending includes every preloaded purchase awaiting its first settlement. The recovered and independent databases matched on SHA-256 digests of normalized checkout, commission, accrual plus wallet credit, pending movement and daily job records. The comparison used fixture sale sequence, business dates and financial fields so generated database IDs could differ. Repeating all 96 completed dates posted nothing.
+
+### Commission variance by earning type
+
+The synthetic doubling effective November 1 produced the following differences. Missing rows include earnings that would have reached the posting threshold at the configured higher rate. Values are MYR, and the test measures synthetic ledger entries only.
+
+| Earning | Expected | Posted | Shortfall | Missing rows | All differing rows |
+|---|---:|---:|---:|---:|---:|
+| Direct member referral | 189.90 | 94.93 | 94.97 | 9 | 559 |
+| Second generation | 99.64 | 49.93 | 49.71 | 16 | 573 |
+| Merchant recruitment | 405.51 | 202.72 | 202.79 | 73 | 2,415 |
+| Total | 695.05 | 347.58 | 347.47 | 98 | 3,547 |
+
 ## Verification status
 
 ### Final six-month wallet and refund results
