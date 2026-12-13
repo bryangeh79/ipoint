@@ -625,7 +625,7 @@ test('BW-M1: member registration + OTP + login over the real API and UI', async 
     }
   });
   await page.getByLabel('Email').fill(uiEmail);
-  await page.getByLabel('Password').fill('Ui-Registration-Password-123!');
+  await page.getByLabel('Password', { exact: true }).fill('Ui-Registration-Password-123!');
   await page.getByRole('button', { name: 'Log In' }).click();
   // Settle window for the login POST + post-login bootstrap (GET /members/me)
   // before asserting the fixed journey.

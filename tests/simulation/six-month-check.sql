@@ -3,7 +3,7 @@ BEGIN ISOLATION LEVEL REPEATABLE READ;
 CREATE TEMP VIEW expected_sale AS
 SELECT s.*, t.id tx, t.confirmed_at, t.reward_principal, t.reward_cap, t.daily_reward_amount,
  t.member_id, t.merchant_branch_id, st.id store_id, m.id buyer_id, l.reward_plan_id plan,
- st.recruiter, m.parent, tier.daily, s.cents::numeric / 100 price,
+ st.recruiter, m.parent, tier.daily, st.tier, s.cents::numeric / 100 price,
  round(s.cents*tier.fee/10000,2) fee, round(s.cents*tier.daily/10000,10) reward
 FROM qa.sales s JOIN qa.stores st ON st.n=s.store_no JOIN qa.tiers tier ON tier.code=st.tier
 JOIN qa.members m ON m.n=s.member_no
@@ -62,15 +62,18 @@ SELECT status,count(*) days,sum(processed_count) processed,sum(failed_count) fai
 FROM daily_job_runs GROUP BY status;
 
 WITH exp AS (
- SELECT plan,buyer_id,day::date AS day,reward FROM expected_sale
+ SELECT plan,buyer_id,day::date AS day,reward,daily,r.id rule_id FROM expected_sale e
+ JOIN reward_rule_versions r ON r.package_reference=e.tier AND r.market_id=qa.uid('market',1)
  CROSS JOIN LATERAL generate_series(business_day+1,DATE '2027-01-31',interval '1 day') day),
 act AS (SELECT a.reward_plan_id plan,a.market_local_date AS day,a.member_id buyer_id,a.amount,
+  a.applied_rate,a.reward_rule_version_id,
   w.amount wallet_amount,w.member_id wallet_member FROM reward_daily_accruals a LEFT JOIN member_wallet_entries w
   ON w.reference_id=a.id::text AND w.reference_type='DAILY_REWARD_ACCRUAL' AND w.entry_type='AVAILABLE')
 SELECT count(e.reward) expected_credits,count(a.amount) actual_credits,
  sum(e.reward) expected_points,sum(a.amount) actual_points,sum(a.wallet_amount) wallet_credits,
  count(*) FILTER(WHERE e.reward IS DISTINCT FROM a.amount OR e.buyer_id IS DISTINCT FROM a.buyer_id
- OR e.reward IS DISTINCT FROM a.wallet_amount OR e.buyer_id IS DISTINCT FROM a.wallet_member) accrual_mismatches
+ OR e.reward IS DISTINCT FROM a.wallet_amount OR e.buyer_id IS DISTINCT FROM a.wallet_member
+ OR e.rule_id IS DISTINCT FROM a.reward_rule_version_id OR e.daily IS DISTINCT FROM a.applied_rate) accrual_mismatches
 FROM exp e FULL JOIN act a USING(plan,day);
 WITH expected AS (
  SELECT buyer_id,sum(reward*(DATE '2027-01-31'-business_day)) available,
@@ -78,4 +81,9 @@ WITH expected AS (
 SELECT count(*) FILTER(WHERE available IS DISTINCT FROM available_balance OR pending IS DISTINCT FROM pending_balance)
  AS wallet_errors,sum(available_balance) available,sum(pending_balance) pending
 FROM expected FULL JOIN member_wallet_accounts ON member_id=buyer_id;
+SELECT count(*) FILTER(WHERE p.total_earned IS DISTINCT FROM e.reward*(DATE '2027-01-31'-business_day)
+ OR p.status::text IS DISTINCT FROM CASE WHEN business_day=DATE '2027-01-31' THEN 'SCHEDULED' ELSE 'ACTIVE' END)
+ AS plan_errors FROM expected_sale e LEFT JOIN reward_plans p ON p.id=e.plan;
+SELECT count(*) AS confirmed_transactions FROM transactions;
+SELECT entry_type,count(*),sum(amount) FROM member_wallet_entries GROUP BY entry_type ORDER BY entry_type;
 ROLLBACK;

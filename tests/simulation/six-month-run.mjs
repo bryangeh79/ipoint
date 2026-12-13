@@ -60,12 +60,17 @@ const owners = (
 ).rows;
 const mode = process.argv[2];
 const runId = randomUUID();
-assert.ok(['sales', 'settle', 'probe'].includes(mode));
+assert.ok(['sales', 'settle', 'probe', 'refund'].includes(mode));
 mock.timers.enable({
   apis: ['Date'],
   now: mode === 'probe' ? Date.now() : start,
 });
 try {
+  if (mode === 'refund') {
+    mock.timers.setTime(date(days).getTime());
+    const { runRefund } = await import('./six-month-refund.mjs');
+    await runRefund({ app, db });
+  }
   if (mode === 'probe') {
     const { runProbes } = await import('./six-month-probes.mjs');
     await runProbes({ app, db, tx, commissions, owners, marketId });
@@ -81,7 +86,7 @@ try {
   const completed = new Set(
     (await db.query('SELECT seq FROM qa.sales')).rows.map((r) => r.seq),
   );
-  for (let day = 0; mode !== 'probe' && day < days; day++) {
+  for (let day = 0; ['sales', 'settle'].includes(mode) && day < days; day++) {
     const time = date(day);
     mock.timers.setTime(time.getTime());
     const businessDay = time.toISOString().slice(0, 10);
