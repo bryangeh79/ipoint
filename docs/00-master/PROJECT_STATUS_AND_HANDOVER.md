@@ -6,6 +6,8 @@
 
 ---
 
+**Agent promotion proposal, 2026-12-13 (新店开单奖).** Bryan requested that this proposal be saved for a later decision. Proposed pilot in one market: pay the recruiting agent a one-time RM30 bonus per new store when, within 30 days of opening, at least 10 distinct members have purchased across at least three trading days and qualifying platform service fees total at least RM300. Exclude refunds, reversals and agent or merchant self-purchases. Limit the pilot to 30 qualifying stores (RM900 maximum additional bonuses), alongside the existing 0.5% recruitment commission on confirmed service fees. Before authorizing launch, review margin after reward and operating costs and the feasibility of qualification for lower-fee stores. Compare incremental qualifying stores per 10 participating agents against existing terms, then measure whether those stores still transact at day 60. Pilot activation and payouts require Bryan's later decision.
+
 **Post-V1 update, 2026-12-08 (D-085).** Bryan accepted the software delivery at `1a6651c6`, scoring **20/20 (100%)**. The shop-floor first sale is pending. The accepted branch is `codex/sellable-delivery`. See [the phase brief and candidate evidence](../06-phase-reports/post-v1/SELLABLE_DELIVERY_PHASE_BRIEF.md). The V1 figures below are the frozen August baseline.
 
 **Member phone preview, 2026-12-08.** A dedicated member-experience chat has the project handover. A mobile-sized browser successfully signed in through the LAN preview, fetched the member profile (HTTP 200) and displayed My QR. The member-to-merchant first-sale smoke also passed against the isolated preview database. Bryan's physical-phone result is pending. The next checkpoint is his login result or the first reproducible issue.
