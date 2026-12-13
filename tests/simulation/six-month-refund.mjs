@@ -93,6 +93,28 @@ export async function runRefund({ app, db, jobs, marketId }) {
   assert.equal(originalPosts.length, 1);
   assert.deepEqual(originalPosts[0].wallet_rows, [originalPosts[0].wallet]);
   assert.ok(originalPosts[0].mcp);
+  const [compensation] = (
+    await db.query(
+      `SELECT NOT s.consumed AS source_released,
+         m.entry_type='REFUND' AND m.direction='CREDIT' AND m.reversal_of_entry_id=d.mcp_ledger_entry_id
+           AND m.mcp_account_id=d.mcp_account_id AND m.amount=$2 AND m.balance_delta=$2
+           AND m.available_delta=$2 AS mcp_restored,
+         w.entry_type='COMPENSATION' AND w.member_id=$3 AND w.amount=$4
+           AND w.balance_before-w.balance_after=$4 AS wallet_reversed
+       FROM correction_executions x
+       JOIN transaction_mcp_debits d ON d.transaction_id=x.transaction_id
+       JOIN reward_sources s ON s.id=x.reward_source_id
+       JOIN mcp_ledger_entries m ON m.id=x.mcp_ledger_entry_id
+       JOIN member_wallet_entries w ON w.id=x.wallet_ledger_entry_id
+       WHERE x.correction_request_id=$1`,
+      [correction.id, sale.fee, sale.member_id, sale.issued],
+    )
+  ).rows;
+  assert.deepEqual(compensation, {
+    source_released: true,
+    mcp_restored: true,
+    wallet_reversed: true,
+  });
   assert.deepEqual(await request(), requested);
   assert.deepEqual(
     await corrections.executeCorrection(correction.id, executionKey),
@@ -115,13 +137,17 @@ export async function runRefund({ app, db, jobs, marketId }) {
     lines: 6,
     net_zero: true,
   });
-  const followingDay = await jobs.processDailyAccruals({
+  const nextDay = {
     marketId,
     marketTimezone: 'Asia/Kuala_Lumpur',
     localBusinessDate: '2027-02-01',
-  });
+  };
+  const followingDay = await jobs.processDailyAccruals(nextDay);
   assert.equal(followingDay.failedCount, 0);
   assert.equal(followingDay.processedCount, 5835);
+  const repeatedDay = await jobs.processDailyAccruals(nextDay);
+  assert.equal(repeatedDay.processedCount, 0);
+  assert.equal(repeatedDay.failedCount, 0);
   const [following] = (
     await db.query(
       `SELECT count(*)::integer credits,
@@ -131,6 +157,26 @@ export async function runRefund({ app, db, jobs, marketId }) {
     )
   ).rows;
   assert.deepEqual(following, { credits: 5835, refunded_plan_credits: 0 });
+  // Independently sum each remaining sale's daily amount from fixture inputs.
+  const [closing] = (
+    await db.query(
+      `WITH expected AS (
+         SELECT m.id, sum(CASE WHEN t.id=$1 THEN 0 ELSE
+           s.cents*tier.daily/10000*(DATE '2027-02-01'-s.business_day) END) AS available
+         FROM qa.sales s JOIN transactions t USING(transaction_number)
+         JOIN qa.members m ON m.n=s.member_no JOIN qa.stores b ON b.n=s.store_no
+         JOIN qa.tiers tier ON tier.code=b.tier GROUP BY m.id)
+       SELECT sum(w.available_balance) available,sum(w.pending_balance) pending,
+         sum(w.reversed_balance) reversed,
+         count(*) FILTER (WHERE w.available_balance IS DISTINCT FROM e.available
+           OR w.pending_balance IS DISTINCT FROM 0
+           OR w.reversed_balance IS DISTINCT FROM CASE WHEN e.id=$2 THEN $3::numeric ELSE 0 END
+         )::integer AS mismatches
+       FROM expected e FULL JOIN member_wallet_accounts w ON w.member_id=e.id`,
+      [sale.id, sale.member_id, sale.issued],
+    )
+  ).rows;
+  assert.equal(closing.mismatches, 0);
   console.log(
     'Full refund and replay',
     JSON.stringify({
@@ -140,6 +186,7 @@ export async function runRefund({ app, db, jobs, marketId }) {
       checks,
       ledger,
       following,
+      closing,
       before,
       after,
     }),
