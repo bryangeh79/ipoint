@@ -178,8 +178,10 @@ const overlap = nextDay
       control: mode === 'control',
     })
   : null;
-const start = performance.now();
 const base = (await one('select coalesce(max(seq),0)::int n from qa.sales')).n;
+const startDelay = [],
+  dueToReceipt = [];
+const start = performance.now();
 async function work() {
   for (;;) {
     const i = sent++;
@@ -193,10 +195,11 @@ async function work() {
             ? 1500 + shop.n
             : 1 + ((k * 997) % 1500),
       token = 'qa-sixmonth-' + buyer;
-    const due = start + (i * 1000) / (perSec || 1);
+    const due = perSec ? start + (i * 1000) / perSec : start;
     if (perSec) await sleep(Math.max(0, due - performance.now()));
     if (safetyStop) return;
     const t = performance.now();
+    if (perSec || workers === n) startDelay.push(t - due);
     active++;
     issued++;
     maxActive = Math.max(maxActive, active);
@@ -255,6 +258,7 @@ async function work() {
         overlap?.record(t, end - t, buyer);
         cf.push(end - mid);
         receipt.push(end - t);
+        if (perSec || workers === n) dueToReceipt.push(end - due);
         queueMs.push(timing.wait);
         outsideQueueMs.push(end - t - timing.wait);
         await db.query('insert into qa.sales values ($1,$6,$2,$3,$4,$5)', [
@@ -332,6 +336,8 @@ try {
       preview: stats(pre),
       confirm: stats(cf),
       receipt: stats(receipt),
+      startDelay: stats(startDelay),
+      dueToReceipt: stats(dueToReceipt),
       checkoutWait: stats(queueMs),
       outsideQueue: stats(outsideQueueMs),
       poolLimit: db.options.max,

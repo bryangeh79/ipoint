@@ -730,7 +730,7 @@ export class TransactionService {
               updatedAt: now,
             });
             await this.dispatchWriter.writeDispatches(
-              this.database.db,
+              tx,
               completed.transactionId,
             );
             return {

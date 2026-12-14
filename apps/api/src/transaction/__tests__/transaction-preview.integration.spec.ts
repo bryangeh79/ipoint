@@ -44,6 +44,7 @@ import { AUTH_RATE_LIMITER } from '../../auth/auth.constants.js';
 import { AuthService } from '../../auth/auth.service.js';
 import type { InMemoryRateLimiter } from '../../auth/rate-limit.port.js';
 import { DatabaseService } from '../../database/database.service.js';
+import { TransactionCommissionDispatchWriter } from '../transaction-commission-dispatch.writer.js';
 import { TransactionService } from '../transaction.service.js';
 import type {
   TransactionConfirmResponse,
@@ -804,6 +805,10 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
       BEFORE INSERT ON transactions
       FOR EACH ROW EXECUTE FUNCTION p4_s4_test_hold_confirmation();
     `);
+    const dispatch = vi.spyOn(
+      app.get(TransactionCommissionDispatchWriter),
+      'writeDispatches',
+    );
     try {
       const [firstResponse, secondResponse] = await Promise.all([
         confirm(
@@ -820,7 +825,22 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
       const first = confirmBody(firstResponse);
       const second = confirmBody(secondResponse);
       expect(second).toEqual(first);
+      expect(dispatch).toHaveBeenCalledTimes(2);
+      for (const [connection, id] of dispatch.mock.calls) {
+        // Both confirmation keys must write through their own transaction.
+        expect(connection).not.toBe(database.db);
+        expect(id).toBe(dispatch.mock.calls[0]?.[1]);
+      }
+      const events = await database.pool.query(
+        'SELECT event_type FROM transaction_commission_dispatch WHERE transaction_id=$1',
+        [dispatch.mock.calls[0]?.[1]],
+      );
+      expect(events.rows.map((r) => r.event_type).sort()).toEqual([
+        'MEMBER_CONSUMPTION',
+        'MERCHANT_RECRUITMENT',
+      ]);
     } finally {
+      dispatch.mockRestore();
       await database.pool.query(`
         DROP TRIGGER IF EXISTS p4_s4_test_hold_confirmation ON transactions;
         DROP FUNCTION IF EXISTS p4_s4_test_hold_confirmation();

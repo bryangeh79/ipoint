@@ -2187,3 +2187,7 @@ Bryan authorized a local follow-up to D-089 on the shared checkout at `b42ce4b0`
 ## D-091 - A4c settlement lock scope and concurrent checkout (2026-12-15)
 
 Bryan authorized a bounded, reversible transaction boundary correction to the A4b wallet contention on shared baseline `8b0e6ce9`, following read-only financial review. Existing partial recovery and single-plan accounting contracts apply. Processing is serialized by market with committed batches visible during RUNNING. No change to midnight eligibility, financial rules, roles, checkout timeouts or pool defaults. Scope ends at A4c. See [isolation, recovery and reconciliation evidence](../06-phase-reports/post-v1/A4C_SETTLEMENT_CHECKOUT_2026-12-15.md).
+
+## D-092 - A4d isolated checkout queue diagnosis (2026-12-15)
+
+Bryan authorized a bounded same-host comparison on shared baseline `216b4b02`, including a small reversible change only where measured and financially reviewed. Reuse the existing transaction connection when concurrent confirmation keys converge on one receipt. No authorization to change accounting, permissions, timeout or pool defaults. No acceptance of synchronized store capacity, service-level target or subsequent scope. See [A4d queue evidence](../06-phase-reports/post-v1/A4D_CHECKOUT_QUEUE_2026-12-15.md).
