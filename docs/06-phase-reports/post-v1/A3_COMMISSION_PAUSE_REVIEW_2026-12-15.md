@@ -1,5 +1,7 @@
 # A3 transaction commission pause — authorization and baseline review
 
+> Historical baseline. D-088 resolved the pending authority decision for isolated A3 testing. See the [implementation and evidence](A3_COMMISSION_CONTROL_2026-12-15.md).
+
 2026-12-15. Shared branch `codex/sellable-delivery`, tested at `22586043`. **Open. No batch control or permission was activated.** This record is evidence for the next decision, not acceptance of A3.
 
 ## Authority boundary

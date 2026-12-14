@@ -2171,3 +2171,7 @@ Bryan delegated the format decision and authorized the A1 proposal recorded at `
 ## D-087 - A2 bounded UTC recovery for transaction commissions (2026-12-15)
 
 Bryan authorized the next mandatory item after A1. Recover known temporary transaction commission failures across UTC days, reconcile the original dispatch on verified automatic or authorized manual success, and retain failure and recovery history. Keep D-084 correction semantics and existing business terms. The engineering limit is one deferred claim per dispatch. No bulk historical repair, changes to rates or formulas, or authority for A3. See the [A2 record](../06-phase-reports/post-v1/A2_COMMISSION_RECOVERY_2026-12-15.md).
+
+## D-088 - A3 emergency commission holds and dual release in isolated testing (2026-12-15)
+
+Bryan approved the proposed test implementation following the review at `b86cd112`. Scope the hold separately to member consumption and merchant recruitment per market. Only a SUPER_ADMIN explicitly granted the dedicated right in that market may request a hold. The requester reconciles the paused scope and a different equally authorized administrator approves release against current evidence. Default deny, shared durable draining, no manual bypass. Checkout, refunds, activation rewards and other scopes continue. This authority covers isolated A3 work only. No real assignments, financial policy changes, historical edits or subsequent item. See [A3 evidence](../06-phase-reports/post-v1/A3_COMMISSION_CONTROL_2026-12-15.md).

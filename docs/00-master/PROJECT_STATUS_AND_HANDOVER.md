@@ -6,7 +6,7 @@
 
 ---
 
-**A3 open, December 15, 2026.** The A2 baseline at `22586043` passed the two-process recovery and correction checks. A3 needs Bryan's scope and operator/approval decision. The existing rate and single-source reprocess rights do not grant batch control. No batch action is enabled. See the [authorization review, QA snapshot and remaining checks](../06-phase-reports/post-v1/A3_COMMISSION_PAUSE_REVIEW_2026-12-15.md).
+**A3 implemented and verified in isolation, December 15, 2026 (D-088).** Bryan resolved the authority question at `b86cd112`. Implementation `42a84e3e` adds default-off per-market SUPER_ADMIN control for each transaction commission family, shared draining and reconciled two-person release. Two same-host workers, admin browser checks and A2 regression passed. Nine corrected sales reconciled to zero commission, MCP and wallet difference. No real grants or financial history changes. See [A3 evidence and limitations](../06-phase-reports/post-v1/A3_COMMISSION_CONTROL_2026-12-15.md) for exception fixtures, two existing database typecheck errors and unverified cross-host behavior. A4 remains untouched.
 
 **A2 verified in isolation, December 15, 2026 (D-087).** Commit `23694e8f` adds migration 0047, one bounded UTC recovery window and evidence-based dispatch reconciliation on automatic and authorized manual recovery. A1 failures were reproduced and reconciled individually without rewriting earnings. A 100-sale race recovered all 200 dispatches once. Refunds matched 200 originals with zero commission, MCP and wallet differences. Older FAILED events still require explicit review. See [A2 tests, audit semantics and limits](../06-phase-reports/post-v1/A2_COMMISSION_RECOVERY_2026-12-15.md). No A3 work started.
 
