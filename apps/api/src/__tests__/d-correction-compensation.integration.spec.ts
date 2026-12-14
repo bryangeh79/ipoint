@@ -699,7 +699,7 @@ describe('D: Correction Compensation Integration', () => {
         rateType: 'PERCENTAGE',
         effectiveFrom: new Date('2020-01-01T00:00:00.000Z'),
         effectiveUntil: new Date('2029-01-01T00:00:00.000Z'),
-        createdBy: input.adminUserId,
+        createdBy: '00000000-0000-0000-0000-000000000000',
       },
       {
         commissionType: 'MEMBER_CONSUMPTION',
@@ -709,7 +709,7 @@ describe('D: Correction Compensation Integration', () => {
         rateType: 'PERCENTAGE',
         effectiveFrom: new Date('2020-01-01T00:00:00.000Z'),
         effectiveUntil: new Date('2029-01-01T00:00:00.000Z'),
-        createdBy: input.adminUserId,
+        createdBy: '00000000-0000-0000-0000-000000000000',
       },
       {
         commissionType: 'MERCHANT_RECRUITMENT',
@@ -719,7 +719,7 @@ describe('D: Correction Compensation Integration', () => {
         rateType: 'PERCENTAGE',
         effectiveFrom: new Date('2020-01-01T00:00:00.000Z'),
         effectiveUntil: new Date('2029-01-01T00:00:00.000Z'),
-        createdBy: input.adminUserId,
+        createdBy: '00000000-0000-0000-0000-000000000000',
       },
       {
         commissionType: 'AGENT_UPGRADE',
@@ -830,10 +830,12 @@ describe('D: Correction Compensation Integration', () => {
     const g1 = await createMember('DG1');
     const consumer = await createMember('DMC');
     await db.insert(referralRelationships).values({
+      createdAt: new Date('2019-12-31T00:00:00Z'),
       referrerId: g2.memberId,
       refereeId: g1.memberId,
     });
     await db.insert(referralRelationships).values({
+      createdAt: new Date('2019-12-31T00:00:00Z'),
       referrerId: g1.memberId,
       refereeId: consumer.memberId,
     });

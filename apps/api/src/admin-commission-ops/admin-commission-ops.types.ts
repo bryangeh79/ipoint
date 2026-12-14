@@ -49,6 +49,7 @@ export type AdminCommissionRateWindowStatus =
 
 /** One commission rate version, projected for the selected market. */
 export interface AdminCommissionRateVersionDto {
+  rate_unit?: 'MULTIPLIER' | 'PERCENTAGE_POINTS' | 'FIXED' | 'UNVERIFIED';
   id: string;
   commission_type: string;
   generation: number;

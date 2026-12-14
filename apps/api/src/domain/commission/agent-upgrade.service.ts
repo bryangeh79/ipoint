@@ -16,15 +16,15 @@
  * @packageDocumentation
  */
 
+import { activeAgentAt, referralChainAt } from './commission-source.js';
+import { findSourceRate, type SourceRate } from './commission-rate.js';
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, lte, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service.js';
 import {
   agentActivations,
-  referralRelationships,
   commissionProcessing,
-  commissionRateVersions,
   commissionLedger,
   commissionStatusEvents,
   commissionProcessingResults,
@@ -114,10 +114,6 @@ export class AgentUpgradeCommissionService {
     const activation = activationRows[0]!;
     const { memberId, market, activatedAt } = activation;
 
-    if (activation.status !== 'ACTIVE') {
-      throw upgradeActivationNotActiveError(activationId, activation.status);
-    }
-
     if (!activatedAt) {
       throw upgradeActivationNotActiveError(
         activationId,
@@ -134,25 +130,7 @@ export class AgentUpgradeCommissionService {
     const sourceReference = activationId;
 
     // ---------------------------------------------------------------
-    // 2. Determine G1 referrer (via referral_relationship)
-    // ---------------------------------------------------------------
-    const g1 = await this.findActiveReferrer(db, memberId, effectiveTime);
-    const g1BeneficiaryId = g1?.referrerId ?? null;
 
-    // ---------------------------------------------------------------
-    // 3. Determine G2 referrer if G1 exists
-    // ---------------------------------------------------------------
-    let g2BeneficiaryId: string | null = null;
-    if (g1BeneficiaryId) {
-      const g2 = await this.findActiveReferrer(
-        db,
-        g1BeneficiaryId,
-        effectiveTime,
-      );
-      g2BeneficiaryId = g2?.referrerId ?? null;
-    }
-
-    // ---------------------------------------------------------------
     // 4. Build canonical processing key and check idempotency
     // ---------------------------------------------------------------
     const canonicalProcessingKey = `${marketCode}:${sourceType}:${sourceReference}`;
@@ -177,17 +155,27 @@ export class AgentUpgradeCommissionService {
       }
     }
 
-    // ---------------------------------------------------------------
+    if (
+      activation.status !== 'ACTIVE' &&
+      !(await activeAgentAt(db, memberId, marketCode, activatedAt))
+    ) {
+      throw upgradeActivationNotActiveError(activationId, activation.status);
+    }
+    const { g1BeneficiaryId, g2BeneficiaryId } = await referralChainAt(
+      db,
+      memberId,
+      activatedAt,
+    );
     // 5. Look up commission rate versions
     // ---------------------------------------------------------------
-    const g1RateVersion = await this.findRateVersion(
+    const g1RateVersion = await findSourceRate(
       db,
       'AGENT_UPGRADE',
       1,
       marketCode,
       activatedAt,
     );
-    const g2RateVersion = await this.findRateVersion(
+    const g2RateVersion = await findSourceRate(
       db,
       'AGENT_UPGRADE',
       2,
@@ -361,75 +349,6 @@ export class AgentUpgradeCommissionService {
   /* ================================================================ */
 
   /**
-   * Find the active referrer for a member at a given effective time.
-   *
-   * Checks that the referrer is ACTIVE in the same market at the
-   * activation time (eligibility check per Section 8.1).
-   *
-   * @returns The referrer's member ID and activation status, or null
-   */
-  private async findActiveReferrer(
-    db: Queryable,
-    memberId: string,
-    _effectiveTime: string,
-  ): Promise<{ referrerId: string; isActive: boolean } | null> {
-    // Find the direct referrer
-    const referralRows = await db
-      .select({ referrerId: referralRelationships.referrerId })
-      .from(referralRelationships)
-      .where(eq(referralRelationships.refereeId, memberId))
-      .limit(1);
-
-    if (referralRows.length === 0) return null;
-
-    const referrerId = referralRows[0]!.referrerId;
-
-    // Active status check is done later in processGeneration
-    return { referrerId, isActive: false };
-  }
-
-  /**
-   * Find the active rate version for a commission type, generation,
-   * and market at the given effective time.
-   */
-  private async findRateVersion(
-    db: Queryable,
-    commissionType: string,
-    generation: number,
-    market: string,
-    effectiveTime: Date,
-  ): Promise<{
-    id: string;
-    rateValue: string;
-    rateType: string;
-  } | null> {
-    const rows = await db
-      .select({
-        id: commissionRateVersions.id,
-        rateValue: commissionRateVersions.rateValue,
-        rateType: commissionRateVersions.rateType,
-      })
-      .from(commissionRateVersions)
-      .where(
-        and(
-          eq(commissionRateVersions.commissionType, commissionType),
-          eq(commissionRateVersions.generation, generation),
-          eq(commissionRateVersions.market, market),
-          lte(commissionRateVersions.effectiveFrom, effectiveTime),
-          sql`(${commissionRateVersions.effectiveUntil} IS NULL OR ${commissionRateVersions.effectiveUntil} > ${effectiveTime})`,
-        ),
-      )
-      // D-054 §9: logical half-open resolution — when a successor
-      // supersedes an open-ended predecessor, the LATEST effective start
-      // wins (derived [start, next_start) windows).
-      .orderBy(desc(commissionRateVersions.effectiveFrom))
-      .limit(1);
-
-    if (rows.length === 0) return null;
-    return rows[0]!;
-  }
-
-  /**
    * Process commission for a single generation.
    *
    * Handles eligibility checks, amount calculation, and ledger writing.
@@ -486,13 +405,13 @@ export class AgentUpgradeCommissionService {
     // ---------------------------------------------------------------
     // Check: referrer active at source time
     // ---------------------------------------------------------------
-    const referrerActive = await this.isReferrerActiveAtTime(
+    const agentStatusSnapshot = await activeAgentAt(
       tx,
       beneficiaryId,
+      market,
       effectiveTime,
     );
-
-    if (!referrerActive) {
+    if (!agentStatusSnapshot) {
       return {
         generation,
         beneficiaryId,
@@ -518,7 +437,7 @@ export class AgentUpgradeCommissionService {
     const canonicalEntryKey = `${market}:${sourceReference}:${beneficiaryId}:${generation}:${entryType}`;
 
     const existingEntry = await tx
-      .select({ id: commissionLedger.id })
+      .select({ id: commissionLedger.id, amount: commissionLedger.amount })
       .from(commissionLedger)
       .where(eq(commissionLedger.canonicalEntryKey, canonicalEntryKey))
       .limit(1);
@@ -528,7 +447,7 @@ export class AgentUpgradeCommissionService {
         generation,
         beneficiaryId,
         beneficiaryActiveAtSource: true,
-        amount: existingEntry[0]!.id,
+        amount: existingEntry[0]!.amount,
         entryType,
         outcome: 'CREATED',
         ledgerEntryId: existingEntry[0]!.id,
@@ -554,10 +473,12 @@ export class AgentUpgradeCommissionService {
       residualAmount: '0.0000000000',
       market,
       currency,
-      agentStatusAtSource: 'ACTIVE',
-      activationId,
-      revokedAt: null,
-      reactivatedAt: null,
+      agentStatusAtSource: agentStatusSnapshot.status,
+      activationId: agentStatusSnapshot.activationId,
+      sourceActivationId: activationId,
+      revokedAt: agentStatusSnapshot.revokedAt,
+      reactivatedAt: agentStatusSnapshot.reactivatedAt,
+
       eligibilityResult: true,
       eligibilityReason: 'ACTIVE at source time, not revoked.',
     };
@@ -714,30 +635,6 @@ export class AgentUpgradeCommissionService {
   }
 
   /**
-   * Check if a referrer was ACTIVE at a specific time.
-   */
-  private async isReferrerActiveAtTime(
-    tx: Queryable,
-    memberId: string,
-    effectiveTime: string,
-  ): Promise<boolean> {
-    const rows = await tx
-      .select({ id: agentActivations.id })
-      .from(agentActivations)
-      .where(
-        and(
-          eq(agentActivations.memberId, memberId),
-          eq(agentActivations.status, 'ACTIVE'),
-          sql`${agentActivations.activatedAt} <= ${effectiveTime}::timestamptz`,
-          sql`(${agentActivations.revokedAt} IS NULL OR ${agentActivations.revokedAt} > ${effectiveTime}::timestamptz)`,
-        ),
-      )
-      .limit(1);
-
-    return rows.length > 0;
-  }
-
-  /**
    * Generate a public reference for a ledger entry.
    *
    * Format: COM-YYMMDD-XXXXX-GN where XXXXX is an incrementing hex suffix.
@@ -766,7 +663,7 @@ interface ProcessGenerationParams {
   market: string;
   currency: string;
   effectiveTime: string;
-  rateVersion: { id: string; rateValue: string; rateType: string } | null;
+  rateVersion: SourceRate | null;
   processingId: string;
   sourceReference: string;
   sourceType: string;

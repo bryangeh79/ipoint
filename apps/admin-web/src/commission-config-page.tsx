@@ -304,7 +304,7 @@ export function CommissionConfigPage() {
                   <th scope="col">Type / Generation</th>
                   <th scope="col">Rate type</th>
                   <th scope="col">Rate (display)</th>
-                  <th scope="col">Full precision</th>
+                  <th scope="col">Stored value</th>
                   <th scope="col">Window status</th>
                   <th scope="col">Effective window (market-local)</th>
                   <th scope="col">Resolved UTC</th>
@@ -350,7 +350,12 @@ export function CommissionConfigPage() {
                       </td>
                       <td>{version.rate_type}</td>
                       <td data-testid={`commission-rate-${version.id}`}>
-                        {version.display_rate}
+                        {version.rate_type !== 'PERCENTAGE'
+                          ? version.display_rate
+                          : !version.rate_unit ||
+                              version.rate_unit === 'UNVERIFIED'
+                            ? 'Verify unit'
+                            : version.display_rate + '%'}
                       </td>
                       <td>
                         <span
@@ -472,7 +477,7 @@ export function CommissionConfigPage() {
                   <p className="admin-reward-muted">
                     {draftRateType === 'FIXED'
                       ? `FIXED rate denominated in ${currency}; up to 10 decimals accepted.`
-                      : 'PERCENTAGE rate up to 100%; up to 10 decimals accepted.'}
+                      : 'Enter 2 for 2%. Maximum 100%, up to 10 decimal places.'}
                   </p>
                 </FormField>
                 <FormField

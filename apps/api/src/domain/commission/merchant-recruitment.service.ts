@@ -5,7 +5,7 @@
  * P5-S0 Sections 7, 8, 9.3, and merchant_attribution table schema.
  *
  * ## Key Rules
- * - One generation only, 0.5% of recognised service fee
+ * - One generation only, source-time percentage of recognised service fee
  * - Recruiter must be ACTIVE at each transaction Confirm time (D-05 frozen)
  * - Parent attribution (MERCHANT) and Branch attribution (BRANCH) supported
  * - No parent fallback — if branch has no attribution, no commission
@@ -21,17 +21,21 @@
  * @packageDocumentation
  */
 
+import { activeAgentAt } from './commission-source.js';
+import {
+  findSourceRate,
+  calculateCommission,
+  type SourceRate,
+} from './commission-rate.js';
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   DatabaseService,
   type DatabaseTransaction,
 } from '../../database/database.service.js';
 import {
-  agentActivations,
   commissionProcessing,
-  commissionRateVersions,
   commissionLedger,
   commissionStatusEvents,
   commissionProcessingResults,
@@ -55,9 +59,6 @@ const CALCULATION_SCALE = 10;
 
 /** Rounding mode per D-24 frozen. */
 const ROUNDING_MODE = 'HALF_UP';
-
-/** Merchant Recruitment commission rate: 0.5% = 0.005 */
-const MERCHANT_RECRUITMENT_RATE = '0.005';
 
 /** Generation value for single-generation Merchant Recruitment. */
 const GENERATION = 0;
@@ -243,6 +244,7 @@ export class MerchantRecruitmentCommissionService {
       db,
       merchantAccountId,
       merchantBranchId,
+      effectiveTime,
     );
 
     const recruiterMemberId = attributionResult?.recruiterMemberId ?? null;
@@ -278,7 +280,7 @@ export class MerchantRecruitmentCommissionService {
     // ---------------------------------------------------------------
     // 5. Look up commission rate version
     // ---------------------------------------------------------------
-    const rateVersion = await this.findRateVersion(
+    const rateVersion = await findSourceRate(
       db,
       'MERCHANT_RECRUITMENT',
       0, // Merchant Recruitment is single-gen, generation 0
@@ -318,7 +320,6 @@ export class MerchantRecruitmentCommissionService {
         effectiveTime: effectiveTimeIso,
         recognizedServiceFee,
         rateVersion,
-        commissionRate: MERCHANT_RECRUITMENT_RATE,
         processingId,
         sourceReference: transactionId,
         sourceType,
@@ -395,6 +396,7 @@ export class MerchantRecruitmentCommissionService {
     db: Queryable,
     merchantAccountId: string,
     merchantBranchId: string,
+    at: Date,
   ): Promise<{
     recruiterMemberId: string;
     attributionType: 'MERCHANT' | 'BRANCH';
@@ -411,7 +413,7 @@ export class MerchantRecruitmentCommissionService {
           eq(merchantAttributions.attributedEntityType, 'BRANCH'),
           eq(merchantAttributions.branchId, merchantBranchId),
           eq(merchantAttributions.attributionScope, 'PERMANENT'),
-          sql`${merchantAttributions.effectiveUntil} IS NULL`,
+          sql`${merchantAttributions.effectiveFrom} <= ${at.toISOString()}::timestamptz AND (${merchantAttributions.effectiveUntil} IS NULL OR ${merchantAttributions.effectiveUntil} > ${at.toISOString()}::timestamptz)`,
         ),
       )
       .limit(1);
@@ -464,7 +466,7 @@ export class MerchantRecruitmentCommissionService {
           eq(merchantAttributions.attributedEntityType, 'MERCHANT'),
           sql`${merchantAttributions.branchId} IS NULL`,
           eq(merchantAttributions.attributionScope, 'PERMANENT'),
-          sql`${merchantAttributions.effectiveUntil} IS NULL`,
+          sql`${merchantAttributions.effectiveFrom} <= ${at.toISOString()}::timestamptz AND (${merchantAttributions.effectiveUntil} IS NULL OR ${merchantAttributions.effectiveUntil} > ${at.toISOString()}::timestamptz)`,
         ),
       )
       .limit(1);
@@ -477,47 +479,6 @@ export class MerchantRecruitmentCommissionService {
     }
 
     return null;
-  }
-
-  /**
-   * Find the applicable commission rate version for Merchant Recruitment
-   * in the given market at the effective time.
-   */
-  private async findRateVersion(
-    db: Queryable,
-    commissionType: string,
-    generation: number,
-    market: string,
-    effectiveTime: Date,
-  ): Promise<{
-    id: string;
-    rateValue: string;
-    rateType: string;
-  } | null> {
-    const rows = await db
-      .select({
-        id: commissionRateVersions.id,
-        rateValue: commissionRateVersions.rateValue,
-        rateType: commissionRateVersions.rateType,
-      })
-      .from(commissionRateVersions)
-      .where(
-        and(
-          eq(commissionRateVersions.commissionType, commissionType),
-          eq(commissionRateVersions.generation, generation),
-          eq(commissionRateVersions.market, market),
-          lte(commissionRateVersions.effectiveFrom, effectiveTime),
-          sql`(${commissionRateVersions.effectiveUntil} IS NULL OR ${commissionRateVersions.effectiveUntil} > ${effectiveTime})`,
-        ),
-      )
-      // D-054 §9: logical half-open resolution — when a successor
-      // supersedes an open-ended predecessor, the LATEST effective start
-      // wins (derived [start, next_start) windows).
-      .orderBy(desc(commissionRateVersions.effectiveFrom))
-      .limit(1);
-
-    if (rows.length === 0) return null;
-    return rows[0]!;
   }
 
   /**
@@ -538,7 +499,6 @@ export class MerchantRecruitmentCommissionService {
       effectiveTime,
       recognizedServiceFee,
       rateVersion,
-      commissionRate,
       processingId,
       sourceReference,
       now,
@@ -630,14 +590,13 @@ export class MerchantRecruitmentCommissionService {
     //   eligible = (agent_status_at_source = ACTIVE)
     //              AND (source_event_time < revoked_at OR revoked_at IS NULL)
     // ---------------------------------------------------------------
-    const recruiterActive = await this.isBeneficiaryActiveAtTime(
+    const agentStatusSnapshot = await activeAgentAt(
       tx,
       beneficiaryId,
       market,
       effectiveTime,
     );
-
-    if (!recruiterActive) {
+    if (!agentStatusSnapshot) {
       const reason =
         `Merchant recruiter was not ACTIVE at source event time (${effectiveTime}). ` +
         `Attribution type: ${attributionType ?? 'none'}. ` +
@@ -675,44 +634,15 @@ export class MerchantRecruitmentCommissionService {
     }
 
     // ---------------------------------------------------------------
-    // Calculate commission: recognized_service_fee × 0.005
-    //
-    // Uses decimal arithmetic via PostgreSQL numeric type cast.
-    // All intermediary arithmetic is carried at 10dp precision.
-    // ---------------------------------------------------------------
-    const calcResult = await tx.execute(
-      sql`
-        SELECT
-          (
-            CAST(${recognizedServiceFee} AS NUMERIC(38,10))
-            * CAST(${commissionRate} AS NUMERIC(38,10))
-          )::TEXT AS unrounded,
-          ROUND(
-            CAST(${recognizedServiceFee} AS NUMERIC(38,10))
-            * CAST(${commissionRate} AS NUMERIC(38,10)),
-            ${POSTING_SCALE}
-          )::TEXT AS posted
-      `,
-    );
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const execResult = calcResult as any;
-    const calcRow = Array.isArray(execResult)
-      ? execResult[0]
-      : execResult?.rows?.[0];
-    const unroundedVal: string = calcRow?.unrounded ?? '0';
-    const postedVal: string = calcRow?.posted ?? '0';
-
-    // Compute residual = unrounded - posted (decimal string arithmetic)
-    const residualVal = this.subtractDecimalStrings(unroundedVal, postedVal);
-
-    // ---------------------------------------------------------------
-    // Zero-rounded check (D-26 frozen)
-    //
-    // If ABS(posted_amount) < 10^(-posting_scale), skip the entry
-    // and record SKIPPED_ZERO_AMOUNT.
-    // ---------------------------------------------------------------
-    const zeroThreshold = Math.pow(10, -POSTING_SCALE);
-    if (Math.abs(parseFloat(postedVal)) < zeroThreshold) {
+    const {
+      unroundedAmount: unroundedVal,
+      postedAmount: postedVal,
+      residualAmount: residualVal,
+      appliedFactor,
+      rateUnit,
+    } = calculateCommission(recognizedServiceFee, rateVersion);
+    // D-26: retain a processing result, never post a zero line.
+    if (postedVal === '0.00') {
       const reason = `Commission ${postedVal} rounded to zero at posting scale (${POSTING_SCALE}dp).`;
       await tx.insert(commissionProcessingResults).values({
         id: randomUUID(),
@@ -775,14 +705,6 @@ export class MerchantRecruitmentCommissionService {
     const ledgerId = randomUUID();
     const publicReference = await this.generatePublicReference(tx);
 
-    // Snapshot: captured beneficiary ACTIVE status and revocation info
-    const agentStatusSnapshot = await this.getAgentStatusSnapshot(
-      tx,
-      beneficiaryId,
-      market,
-      effectiveTime,
-    );
-
     const notesAttribution =
       attributionType === 'BRANCH'
         ? `branch ${merchantBranchId}`
@@ -792,6 +714,8 @@ export class MerchantRecruitmentCommissionService {
       rateVersionId: rateVersion.id,
       rateValue: rateVersion.rateValue,
       rateType: rateVersion.rateType,
+      rateUnit,
+      appliedFactor,
       calculationScale: CALCULATION_SCALE,
       postingScale: POSTING_SCALE,
       roundingMode: ROUNDING_MODE,
@@ -990,89 +914,6 @@ export class MerchantRecruitmentCommissionService {
   }
 
   /**
-   * Check if a beneficiary was ACTIVE at the source event time
-   * using the D-06 T1 cut-off rule.
-   *
-   * eligible = (agent_status_at_source = ACTIVE)
-   *            AND (source_event_time < revoked_at OR revoked_at IS NULL)
-   */
-  private async isBeneficiaryActiveAtTime(
-    tx: Queryable,
-    memberId: string,
-    market: string,
-    effectiveTime: string,
-  ): Promise<boolean> {
-    const rows = await tx
-      .select({ id: agentActivations.id })
-      .from(agentActivations)
-      .where(
-        and(
-          eq(agentActivations.memberId, memberId),
-          eq(agentActivations.market, market),
-          eq(agentActivations.status, 'ACTIVE'),
-          sql`${agentActivations.activatedAt} <= ${effectiveTime}::timestamptz`,
-          sql`(${agentActivations.revokedAt} IS NULL
-            OR ${agentActivations.revokedAt} > ${effectiveTime}::timestamptz)`,
-        ),
-      )
-      .limit(1);
-
-    return rows.length > 0;
-  }
-
-  /**
-   * Get the agent status snapshot for a beneficiary at a given time.
-   * Returns the activation ID, status, and revocation information.
-   */
-  private async getAgentStatusSnapshot(
-    tx: Queryable,
-    memberId: string,
-    market: string,
-    effectiveTime: string,
-  ): Promise<{
-    activationId: string | null;
-    status: string;
-    revokedAt: string | null;
-    reactivatedAt: string | null;
-  }> {
-    const rows = await tx
-      .select({
-        id: agentActivations.id,
-        status: agentActivations.status,
-        revokedAt: agentActivations.revokedAt,
-      })
-      .from(agentActivations)
-      .where(
-        and(
-          eq(agentActivations.memberId, memberId),
-          eq(agentActivations.market, market),
-          eq(agentActivations.status, 'ACTIVE'),
-          sql`${agentActivations.activatedAt} <= ${effectiveTime}::timestamptz`,
-          sql`(${agentActivations.revokedAt} IS NULL OR ${agentActivations.revokedAt} > ${effectiveTime}::timestamptz)`,
-        ),
-      )
-      .orderBy(agentActivations.activatedAt)
-      .limit(1);
-
-    if (rows.length === 0) {
-      return {
-        activationId: null,
-        status: 'NOT_ACTIVE',
-        revokedAt: null,
-        reactivatedAt: null,
-      };
-    }
-
-    const row = rows[0]!;
-    return {
-      activationId: row.id,
-      status: row.status,
-      revokedAt: row.revokedAt?.toISOString() ?? null,
-      reactivatedAt: null,
-    };
-  }
-
-  /**
    * Generate a public reference for a ledger entry.
    *
    * Format: COM-YYMMDD-XXXXX-MR where MR indicates Merchant Recruitment.
@@ -1084,40 +925,6 @@ export class MerchantRecruitmentCommissionService {
       .toUpperCase()
       .padStart(5, '0');
     return `COM-${datePart}-${suffix}-MR`;
-  }
-
-  /**
-   * Subtract two decimal strings and return the result as a string.
-   * Used to compute residual = unrounded - posted at 10dp precision.
-   */
-  private subtractDecimalStrings(a: string, b: string): string {
-    const scale = CALCULATION_SCALE;
-    const aInt = BigInt(
-      a.includes('.')
-        ? a
-            .replace('.', '')
-            .padEnd(a.indexOf('.') + scale + 1, '0')
-            .slice(0, a.indexOf('.') + scale + 1)
-            .replace('.', '')
-        : a + '0'.repeat(scale),
-    );
-    const bInt = BigInt(
-      b.includes('.')
-        ? b
-            .replace('.', '')
-            .padEnd(b.indexOf('.') + scale + 1, '0')
-            .slice(0, b.indexOf('.') + scale + 1)
-            .replace('.', '')
-        : b + '0'.repeat(scale),
-    );
-    const resultInt = aInt - bInt;
-    const sign = resultInt < 0n ? '-' : '';
-    const absStr = (resultInt < 0n ? -resultInt : resultInt)
-      .toString()
-      .padStart(scale + 1, '0');
-    const intPart = absStr.slice(0, absStr.length - scale) || '0';
-    const fracPart = absStr.slice(absStr.length - scale);
-    return `${sign}${intPart}.${fracPart}`;
   }
 }
 
@@ -1132,8 +939,7 @@ interface ProcessGenerationParams {
   currency: string;
   effectiveTime: string;
   recognizedServiceFee: string;
-  rateVersion: { id: string; rateValue: string; rateType: string } | null;
-  commissionRate: string;
+  rateVersion: SourceRate | null;
   processingId: string;
   sourceReference: string;
   sourceType: string;

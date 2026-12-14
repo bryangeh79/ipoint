@@ -1,10 +1,13 @@
 import axe from 'axe-core';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { AdminApp, createAdminMemoryRouter } from './admin-app.js';
 import { adminApi } from './admin-api.js';
-import { commissionOpsMarketA } from './test/commission-config-fixtures.js';
+import {
+  commissionConfigFixture,
+  commissionOpsMarketA,
+} from './test/commission-config-fixtures.js';
 import {
   mockCommissionConfigApi,
   mockCommissionConfigApi as mockCommissionBlockedMarket,
@@ -38,6 +41,52 @@ async function signIn() {
 }
 
 describe('P7-S6D commission rate configuration page', () => {
+  it('labels normalized percentages and flags unresolved historical units', async () => {
+    const configBody = structuredClone(commissionConfigFixture);
+    const definition = configBody.definitions.find(
+      (d) => d.commission_type === 'MEMBER_CONSUMPTION' && d.generation === 1,
+    )!;
+    const base = {
+      ...configBody.definitions[0]!.history[0]!,
+      commission_type: definition.commission_type,
+      rate_type: definition.rate_type,
+    };
+    definition.history = [
+      {
+        ...base,
+        id: 'seed',
+        rate_unit: 'MULTIPLIER',
+        rate_value: '0.0100000000',
+        display_rate: '1',
+      },
+      {
+        ...base,
+        id: 'owner',
+        rate_unit: 'PERCENTAGE_POINTS',
+        rate_value: '2.0000000000',
+        display_rate: '2',
+      },
+      {
+        ...base,
+        id: 'legacy',
+        rate_unit: 'UNVERIFIED',
+        rate_value: '0.5000000000',
+        display_rate: '0.5',
+      },
+    ];
+    mockCommissionConfigApi({ configBody });
+    await signIn();
+    expect(await screen.findByTestId('commission-rate-seed')).toHaveTextContent(
+      '1%',
+    );
+    expect(screen.getByTestId('commission-rate-owner')).toHaveTextContent('2%');
+    expect(screen.getByTestId('commission-rate-legacy')).toHaveTextContent(
+      'Verify unit',
+    );
+    expect(screen.getByTestId('commission-full-legacy')).toHaveTextContent(
+      '0.5000000000',
+    );
+  });
   it('renders the per-definition table with current + scheduled + full precision', async () => {
     mockCommissionConfigApi();
     await signIn();
@@ -187,9 +236,8 @@ describe('P7-S6D commission rate configuration page', () => {
     expect(
       await screen.findByLabelText('Rate (PERCENTAGE %)'),
     ).toBeInTheDocument();
-    const generationSelect = screen.getByLabelText(
-      'Generation',
-    ) as HTMLSelectElement;
+    const generationSelect =
+      screen.getByLabelText<HTMLSelectElement>('Generation');
     expect(generationSelect.options.length).toBe(2);
     expect(generationSelect.options[0]?.text).toBe('Generation 1');
 
@@ -259,10 +307,10 @@ describe('P7-S6D commission rate configuration page', () => {
     ).toBeInTheDocument();
 
     // No create request ever reached the adapter.
-    const createCalls = mock.fetchSpy.mock.calls.filter(
-      (call) =>
-        String(call[0]).endsWith('/rates') && call[1]?.method === 'POST',
-    );
+    const createCalls = mock.fetchSpy.mock.calls.filter(([input, init]) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.endsWith('/rates') && init?.method === 'POST';
+    });
     expect(createCalls.length).toBe(0);
   });
 

@@ -32,9 +32,8 @@ SELECT id,qa.uid('account',n),'QM-'||n,'QR-'||n,'ACTIVE','LEVEL_1' FROM qa.membe
 INSERT INTO member_profiles(member_id,display_name) SELECT id,'QA Member '||n FROM qa.members;
 INSERT INTO member_qr_identities(member_id,public_qr_id,token_hash,status)
 SELECT id,'QA-QR-'||n,encode(sha256(convert_to('qa-sixmonth-'||n,'UTF8')),'hex'),'ACTIVE' FROM qa.members;
-INSERT INTO referral_relationship(referee_id,referrer_id) SELECT id,qa.uid('member',parent) FROM qa.members WHERE parent IS NOT NULL;
-INSERT INTO member_referrals(member_id,referrer_member_id,referral_code_snapshot,source,status)
-SELECT id,qa.uid('member',parent),'QR-'||parent,'REGISTRATION','ACTIVE' FROM qa.members WHERE parent IS NOT NULL;
+INSERT INTO member_referrals(member_id,referrer_member_id,referral_code_snapshot,source,status,created_at)
+SELECT id,qa.uid('member',parent),'QR-'||parent,'REGISTRATION','ACTIVE','2026-01-01' FROM qa.members WHERE parent IS NOT NULL;
 UPDATE members SET kyc_level='LEVEL_2' WHERE id IN (SELECT id FROM qa.members WHERE agent);
 INSERT INTO agent_activation(member_id,status,market,activated_at) SELECT id,'ACTIVE','MY','2026-01-01' FROM qa.members WHERE agent;
 INSERT INTO merchant_groups(id,account_id,market_id,name) SELECT qa.uid('group',n),qa.uid('owner',n),qa.uid('market',1),'QA group '||n FROM qa.stores;

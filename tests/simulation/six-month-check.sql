@@ -50,7 +50,9 @@ SELECT count(*) FILTER(WHERE available_balance IS DISTINCT FROM closing OR total
 FROM expected FULL JOIN mcp_accounts ON merchant_branch_id=store_id;
 
 CREATE TEMP VIEW expected_commission AS
-SELECT e.tx,e.business_day,a.id beneficiary, k.kind, round(e.fee*k.factor*
+SELECT e.tx,e.business_day,a.id beneficiary, k.kind,e.fee,
+ k.factor*CASE WHEN e.business_day >= DATE '2026-11-01' THEN 2 ELSE 1 END factor,
+ round(e.fee*k.factor*
   CASE WHEN e.business_day >= DATE '2026-11-01' THEN 2 ELSE 1 END,2) amount
 FROM expected_sale e LEFT JOIN qa.members g1 ON g1.n=e.parent
 CROSS JOIN LATERAL (VALUES (e.parent,'MEMBER_CONSUMPTION_G1_EARN',.01),
@@ -73,6 +75,33 @@ FROM comparison GROUP BY GROUPING SETS ((period),(period,category)) ORDER BY per
 SELECT count(*) lines,count(*) FILTER(WHERE (rate_snapshot->>'residualAmount')::numeric
  IS DISTINCT FROM ((rate_snapshot->>'unroundedAmount')::numeric-amount)) residual_errors FROM commission_ledger;
 SELECT status,count(*) FROM transaction_commission_dispatch GROUP BY status;
+-- Fail closed on the post-fix fixture, while preserving the historical audit.
+DO $$
+BEGIN
+ IF current_database() LIKE 'ipoint_sixmonth_qa_fixed%' AND (
+   (SELECT count(*) FROM qa.sales) <> 5836
+   OR (SELECT count(*) FROM transaction_commission_dispatch WHERE status='COMPLETED') <> 11672
+   OR (SELECT count(*) FROM commission_ledger) <> 7347
+   OR EXISTS (
+    SELECT 1 FROM (SELECT * FROM expected_commission WHERE amount>0) e
+    FULL JOIN commission_ledger l ON l.source_reference=e.tx::text
+      AND l.entry_type::text=e.kind AND l.beneficiary_id=e.beneficiary
+    LEFT JOIN commission_rate_version v ON v.id=l.rate_version_id
+    WHERE e.amount IS DISTINCT FROM l.amount OR l.calculation_basis IS DISTINCT FROM e.fee
+      OR v.rate_value IS DISTINCT FROM e.factor OR v.market IS DISTINCT FROM 'MY'
+      OR v.generation IS DISTINCT FROM l.generation
+      OR v.commission_type IS DISTINCT FROM CASE WHEN e.kind='MERCHANT_RECRUITMENT_EARN'
+        THEN 'MERCHANT_RECRUITMENT' ELSE 'MEMBER_CONSUMPTION' END
+      OR (l.rate_snapshot->>'rateVersionId')::uuid IS DISTINCT FROM v.id
+      OR (l.rate_snapshot->>'appliedFactor')::numeric IS DISTINCT FROM e.factor
+      OR (l.rate_snapshot->>'unroundedAmount')::numeric IS DISTINCT FROM e.fee*e.factor
+      OR (l.rate_snapshot->>'residualAmount')::numeric IS DISTINCT FROM e.fee*e.factor-e.amount
+      OR (l.rate_snapshot->>'agentStatusAtSource') IS DISTINCT FROM 'ACTIVE'
+   )
+   OR EXISTS (SELECT FROM commission_processing_result WHERE unrounded_amount IS NOT NULL
+     AND residual_amount IS DISTINCT FROM unrounded_amount-posted_amount)
+ ) THEN RAISE EXCEPTION 'Commission reconciliation failed'; END IF;
+END $$;
 SELECT status,count(*) days,sum(processed_count) processed,sum(failed_count) failed
 FROM daily_job_runs GROUP BY status;
 

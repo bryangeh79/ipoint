@@ -1,3 +1,7 @@
+import {
+  percentageTerms,
+  rateUnitFor,
+} from '../domain/commission/commission-rate.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { commissionRateVersions, markets } from '@ipoint/database';
 import { desc, eq } from 'drizzle-orm';
@@ -456,13 +460,19 @@ export class AdminCommissionOpsService {
     row: typeof commissionRateVersions.$inferSelect,
     timezone: string,
   ): AdminCommissionRateVersionDto {
+    const rate_unit = rateUnitFor(row);
     return {
+      rate_unit,
       id: row.id,
       commission_type: row.commissionType,
       generation: row.generation,
       rate_type: row.rateType,
       rate_value: String(row.rateValue),
-      display_rate: displayRateString(String(row.rateValue)),
+      display_rate: displayRateString(
+        row.rateType === 'PERCENTAGE' && rate_unit !== 'UNVERIFIED'
+          ? percentageTerms(row).percentage
+          : row.rateValue,
+      ),
       effective_from_utc: row.effectiveFrom.toISOString(),
       effective_from_local: localWallString(row.effectiveFrom, timezone),
       effective_until_utc: row.effectiveUntil

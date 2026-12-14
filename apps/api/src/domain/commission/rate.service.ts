@@ -208,10 +208,7 @@ export class RateManagementService {
 
     const conditions: ReturnType<
       typeof eq | typeof lte | typeof isNull | typeof sql
-    >[] = [
-      lte(commissionRateVersions.effectiveFrom, now),
-      sql`(${commissionRateVersions.effectiveUntil} IS NULL OR ${commissionRateVersions.effectiveUntil} > ${now})`,
-    ];
+    >[] = [lte(commissionRateVersions.effectiveFrom, now)];
 
     if (market) {
       conditions.push(eq(commissionRateVersions.market, market.toUpperCase()));
@@ -245,6 +242,7 @@ export class RateManagementService {
       const key = `${row.commissionType}:${row.generation}:${row.market}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      if (row.effectiveUntil && row.effectiveUntil <= now) continue;
       active.push(this.toRateVersionResponse(row));
     }
 

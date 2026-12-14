@@ -89,6 +89,8 @@ afterAll(async () => {
 // ── DRIZZLE ORM SEED ──
 
 async function seedBScenario(opts?: {
+  unverifiedUnit?: boolean;
+  tinyRates?: boolean;
   g1Active?: boolean;
   g2Active?: boolean;
   merchantAttributionLevel?: 'NONE' | 'MERCHANT' | 'BRANCH';
@@ -418,31 +420,33 @@ async function seedBScenario(opts?: {
         commissionType: 'MEMBER_CONSUMPTION',
         generation: 1,
         market: mc,
-        rateValue: '0.002',
+        rateValue: opts?.tinyRates ? '0.002' : '0.01',
         rateType: 'PERCENTAGE',
         currency: 'MYR',
         effectiveFrom: new Date(),
-        createdBy: ma.id,
+        createdBy: opts?.unverifiedUnit
+          ? ma.id
+          : '00000000-0000-0000-0000-000000000000',
       },
       {
         commissionType: 'MEMBER_CONSUMPTION',
         generation: 2,
         market: mc,
-        rateValue: '0.001',
+        rateValue: opts?.tinyRates ? '0.001' : '0.005',
         rateType: 'PERCENTAGE',
         currency: 'MYR',
         effectiveFrom: new Date(),
-        createdBy: ma.id,
+        createdBy: '00000000-0000-0000-0000-000000000000',
       },
       {
         commissionType: 'MERCHANT_RECRUITMENT',
         generation: 0,
         market: mc,
-        rateValue: '0.001',
+        rateValue: opts?.tinyRates ? '0.001' : '0.005',
         rateType: 'PERCENTAGE',
         currency: 'MYR',
         effectiveFrom: new Date(),
-        createdBy: ma.id,
+        createdBy: '00000000-0000-0000-0000-000000000000',
       },
     ])
     .onConflictDoNothing();
@@ -647,6 +651,17 @@ function expectExactMemberResult(
 }
 
 describe('B: Transaction to Commission Integration', () => {
+  it('leaves an old administrator version with unknown units for investigation', async () => {
+    const sc = await seedBScenario({ unverifiedUnit: true, memberHasG2: true });
+    const r = await executeAndProcess(sc);
+    const dispatch = r.dispatchAfter.find(
+      (d: { eventType: string }) => d.eventType === 'MEMBER_CONSUMPTION',
+    );
+    expect(dispatch.status).not.toBe('COMPLETED');
+    expect(dispatch.lastError).toContain('COMMISSION_RATE_UNIT_UNVERIFIED');
+    expect(r.memberProc).toHaveLength(0);
+    expect(r.ledger).toHaveLength(0);
+  });
   for (const type of ['REFUND', 'REVERSAL'] as const) {
     it.each([true, false])(
       `settles both dispatches exactly once for ${type} (commission posted first: %s)`,
@@ -802,6 +817,21 @@ describe('B: Transaction to Commission Integration', () => {
     }
   });
 
+  it('honours smaller versions even when G2 and recruitment round to zero', async () => {
+    const sc = await seedBScenario({
+      tinyRates: true,
+      memberHasG2: true,
+      merchantAttributionLevel: 'BRANCH',
+    });
+    const r = await executeAndProcess(sc);
+    expect(r.confirm.serviceFee).toBe('2.50');
+    expect(r.ledger).toHaveLength(1);
+    expect(r.ledger[0].amount).toBe('0.0100000000');
+    expectExactMemberResult(r.memberResults, 2, 'SKIPPED_ZERO_AMOUNT');
+    expect(r.recruitResults[0].outcome).toBe('SKIPPED_ZERO_AMOUNT');
+    expect(r.recruitResults[0].residualAmount).toBe('0.0025000000');
+  });
+
   it('B-01: CONFIRMED leads to Member Consumption G1 ledger', async () => {
     const sc = await seedBScenario();
     const r = await executeAndProcess(sc);
@@ -898,7 +928,7 @@ describe('B: Transaction to Commission Integration', () => {
     expect(rl.sourceReference).toBe(r.transactionId);
     expect(rl.market).toBe(sc.marketCode);
     expect(rl.currency).toBe('MYR');
-    expect(Number(rl.amount)).toBeGreaterThan(0);
+    expect(rl.amount).toBe('0.0100000000');
   });
 
   it('B-04: Same idempotency key replay does not create duplicates', async () => {
@@ -1165,7 +1195,7 @@ describe('B: Transaction to Commission Integration', () => {
     expect(g1l.sourceReference).toBe(r.transactionId);
 
     // Exact amount: based on confirm-time service fee snapshot (2.5% rate = 2.50 service fee × 1% G1 = 0.025 → HALF_UP = 0.03)
-    expect(Number(g1l.amount)).toBeGreaterThan(0);
+    expect(g1l.amount).toBe('0.0300000000');
     expect(g1l.calculationBasis).toBeTruthy();
     // calculationBasis must match the confirm-time snapshot, not mutated package
     expect(g1l.calculationBasis).not.toBe('0');

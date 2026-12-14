@@ -4,7 +4,49 @@ Bryan requested a system scan and randomized six-month consumption simulation. A
 
 The purchase generator uses seed 20261213 and runs from August 1, 2026 through January 31, 2027 inclusive in Asia/Kuala_Lumpur, with 24–40 purchases per day. All six package-specific daily rates use Bryan's confirmed schedule; each purchase locks a cap equal to its original amount. Three synthetic commission successors take effect November 1 and double the MY baseline multipliers. These are test records only. Checkout calls the normal preview and confirmation owners; the normal commission outbox worker processes confirmations. An independent PostgreSQL calculation reconstructs each expected beneficiary, rounded posting, daily credit and closing balance from the generated inputs.
 
-## Reproduced findings
+## Commission remediation on December 14, 2026
+
+Bryan authorized the four calculation fixes after the original audit. This applies to unprocessed source events on the corrected software. It introduces no new commercial version, backfill, migration, payout or deployment. The original findings below describe the pre-fix baseline. The isolated QA successor on November 1 is synthetic.
+
+| Source | Recognition and calculation | Scope and replay |
+| --- | --- | --- |
+| Member purchase | Confirmed transaction service fee in MYR × the G1 or G2 version effective at confirmation. Seed multipliers are 0.01 and 0.005. | Resolve the registered parent and grandparent independently. Inactive G1 does not displace G2. The original referral table remains a fallback when no primary edge existed at that instant. Void suppresses fallback. Conflicting edges fail dispatch. |
+| Merchant recruitment | Same recognized fee × the applicable G0 version, initially 0.005. | Check permanent branch or eligible registration attribution and recruiter activation at confirmation. No substitution for an inactive recruiter. |
+| Agent upgrade | Fixed G1/G2 amounts at original activation, initially MYR 88/38. The activation fee is separately versioned at application. | Shared source-time referral and eligibility checks. Completed processing is returned on replay, including after suspension. Purchase refunds do not claw back independent upgrade entries. |
+
+The backend resolves the latest effective start by market, type and generation before testing its exclusive end. An expired successor cannot revive its predecessor. System seed rows (nil creator) store multipliers. D-054 admin rows with a mandatory reason store percentage points, so an input of 2 means 2%. Non-system legacy rows without a reason remain visible with the original value and an unverified unit. Affected calculations fail for investigation rather than guessing a unit. No historical rows are edited. Check such versions and unresolved status histories before release. Application of an existing version still uses the original event time, even if the worker is delayed.
+
+Each percentage line uses exact decimal arithmetic, HALF_UP at 10 calculation places, then HALF_UP at two posting places. The residual equals the 10-place amount less the posted amount. Zero amounts have a processing result only. The snapshot includes the raw rate, unit, applied factor, service fee, activation and lifecycle information. Refund compensation negates the original posting and retains its snapshot.
+
+### Isolated replay evidence
+
+The same seed, dates, market, packages and 5,836 preview/confirmation pairs used registration edges alone, dated before August 1. This removes the prior fixture's artificial duplicate relationship. All 11,672 dispatches completed. Gross purchases were MYR 738,625.83. Expected and actual merchant debits both equal 95,201.65 MCP. Checkout, preview, journal and closing MCP errors were all zero.
+
+| Period | G1 lines / MYR | G2 lines / MYR | Recruitment lines / MYR | Expected / posted MYR | Missing / mismatched |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Aug–Oct, seed versions | 584 / 100.31 | 602 / 51.89 | 2,503 / 207.29 | 359.49 / 359.49 | 0 / 0 |
+| Nov–Jan, QA double rates | 566 / 189.90 | 595 / 99.64 | 2,497 / 405.51 | 695.05 / 695.05 | 0 / 0 |
+| All | 1,150 / 290.21 | 1,197 / 151.53 | 5,000 / 612.80 | 1,054.54 / 1,054.54 | 0 / 0 |
+
+The original synthetic shortfall of MYR 347.47, 98 missing lines, 3,547 differences and 7,201 erroneous residuals all fell to zero. There were 7,347 earnings, 294 rounded-zero results, 645 missing-beneficiary skips and 9,222 ineligible results. For the new fixture, name the database with the prefix `ipoint_sixmonth_qa_fixed` to enable the strict SQL assertions. The commission-only run executes the check script through the commission assertion and rolls back the read transaction before the daily-job section.
+
+| App | Entry, role and source | Observed checks |
+| --- | --- | --- |
+| Member | Team and Wallet read the authenticated beneficiary's commission summary and ledger. | Normal OTP registration and signed QR at a MYR 100 tier C checkout under QA rates produced G1/G2/recruiter MYR 0.20/0.10/0.10. A suspended G1 was skipped independently. After the admin G2 switch, the beneficiary saw MYR 0.20, another member received 403 and the response omitted the rate snapshot. |
+| Merchant | Authorized checkout preview, confirmation and receipt use the transaction service. | The same purchase previewed and deducted 10.00 MCP. Commission details were absent. Switching A to F retained the old preview's 2.50 MCP and 0.0125 daily points. A fresh sale used 25 MCP and 0.05 daily. Both caps were 100. |
+| Admin | Market-scoped commission config read and authorized audited create, selected-market ledger search. | The owner accepted 2% for G2, effective at MY midnight. The two adjacent transactions posted MYR 0.10 and 0.20 even though both dispatched after midnight. The admin and beneficiary amounts agreed. Wrong-market lookup failed. The additive rate_unit field distinguishes display percentage from stored value and flags unknown units. |
+
+The probe also exercised rate expiry, edge timing below a millisecond, conflict, void, revocation at the cutoff, reactivation, fixed upgrade and replay, and an exact three-line refund of the new G2 sale after a version change. On a separate restored pre-fix month-end copy the new build replayed 184 completed jobs with zero new credits. Refund and retry reversed 8.36859 points, restored 22.87 MCP, and offset three historical commissions with their original snapshots. The following day credited 5,835 other plans, zero to the refunded plan, with zero wallet differences. The 540,455 historical credits were reused, not regenerated for this commission-only change.
+
+API build and admin typecheck passed. Targeted API suites passed 198 rate/owner/activation, 22 dispatch, 10 compensation, 42 preview, 36 correction and 37 transaction read/hardening tests. Client tests passed 101. Member, merchant and admin web suites passed 340, 28 and 338 respectively. A parallel admin run initially missed a redemption queue item. The full suite passed with three workers. Verification used actual service calls, isolated database comparisons and web component tests. No new browser acceptance or production exercise is claimed.
+
+### Separate same-day dispatch stress run
+
+A fresh logical copy of the same 5,836 confirmed transactions excluded all commission postings, processing, results, status events and dispatch data. The final build drained 11,672 new dispatches against those unchanged source snapshots in a single simulated processing day. Both rate periods, beneficiary and version comparisons, 7,347 postings and the MYR 1,054.54 total matched the first run. Duplicate economic entries and residual errors were zero.
+
+PostgreSQL rejected 15 first attempts on `uq_ledger_public_ref` (14 recruitment, one consumption). Each owner generates a five-hex-digit random suffix per processing date and category. Of the 11,672 jobs, 11,657 completed on the first attempt. All 15 remaining jobs completed on the second attempt after the normal retry delay, including a final worker invocation when the last ten became eligible. This is a separate identifier-space risk under concentrated dispatch. The existing uniqueness constraint and retry preserved the ledger. Review the reference format across earning, adjustment and compensation consumers before changing it. This run changes no reference format.
+
+## Reproduced findings before remediation
 
 1. **Registration and commission attribution diverge.** In a separate database the auth owner completed registration with a valid direct agent referral code and non-delivered test OTP. The new member obtained a display QR through the QR owner and purchased MYR 100 at a 10% store. The member had one matching `member_referrals` row and zero matching `referral_relationship` rows. Both the direct and indirect referrers were eligible active agents. Only the merchant recruitment earning posted. The large arithmetic fixture explicitly populated both relationship representations to exercise the downstream earnings engine as well. The registration probe is necessary to catch this integration defect.
 2. **Commission eligibility changes while a sale awaits dispatch.** On a control chain with both relationship rows populated, a G1 agent suspended after confirmation lost the earning. A second sale confirmed during the suspension produced a positive G1 earning after reactivation. G2 still posted in both cases. Both transitions used the activation owner. The code reads current ACTIVE status along with event-time fields.

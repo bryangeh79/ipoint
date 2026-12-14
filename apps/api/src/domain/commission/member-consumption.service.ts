@@ -5,8 +5,8 @@
  * P5-S0 Sections 7, 8, 9.2, 14, and 16.
  *
  * ## Key Rules
- * - G1 = recognized service fee × 1%
- * - G2 = recognized service fee × 0.5%
+ * - G1 and G2 use the recognized fee and their source-time rate versions
+
  * - Fee snapshot from Phase 4 Transaction at CONFIRMED time
  * - Each generation independently evaluated for ACTIVE status
  * - No compression (G1 inactive doesn't block G2)
@@ -20,18 +20,21 @@
  * @packageDocumentation
  */
 
+import { activeAgentAt, referralChainAt } from './commission-source.js';
+import {
+  findSourceRate,
+  calculateCommission,
+  type SourceRate,
+} from './commission-rate.js';
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, lte, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   DatabaseService,
   type DatabaseTransaction,
 } from '../../database/database.service.js';
 import {
-  agentActivations,
-  referralRelationships,
   commissionProcessing,
-  commissionRateVersions,
   commissionLedger,
   commissionStatusEvents,
   commissionProcessingResults,
@@ -52,12 +55,6 @@ const CALCULATION_SCALE = 10;
 
 /** Rounding mode per D-24 frozen. */
 const ROUNDING_MODE = 'HALF_UP';
-
-/** G1 commission rate: 1% = 0.01 */
-const G1_RATE = '0.01';
-
-/** G2 commission rate: 0.5% = 0.005 */
-const G2_RATE = '0.005';
 
 /* ------------------------------------------------------------------ */
 /*  Database Type                                                     */
@@ -213,52 +210,7 @@ export class MemberConsumptionCommissionService {
     const sourceReference = transactionId;
 
     // ---------------------------------------------------------------
-    // 3. Determine G1 referrer (via referral_relationship)
-    // ---------------------------------------------------------------
-    const g1 = await this.findReferrer(db, memberId);
-    const g1BeneficiaryId = g1?.referrerId ?? null;
 
-    // ---------------------------------------------------------------
-    // 4. Determine G2 referrer if G1 exists
-    // ---------------------------------------------------------------
-    let g2BeneficiaryId: string | null = null;
-    if (g1BeneficiaryId) {
-      const g2 = await this.findReferrer(db, g1BeneficiaryId);
-      g2BeneficiaryId = g2?.referrerId ?? null;
-    }
-
-    // ---------------------------------------------------------------
-    // 4a. Market mismatch detection: verify referrers are activated
-    //     in the same market as the transaction
-    // ---------------------------------------------------------------
-    if (g1BeneficiaryId) {
-      const g1MarketOk = await this.isReferrerActiveInMarket(
-        db,
-        g1BeneficiaryId,
-        marketCode,
-        effectiveTime,
-      );
-      if (!g1MarketOk) {
-        throw new Error(
-          `COMMISSION_MARKET_MISMATCH: G1 referrer ${g1BeneficiaryId} is not activated in market ${marketCode}.`,
-        );
-      }
-    }
-    if (g2BeneficiaryId) {
-      const g2MarketOk = await this.isReferrerActiveInMarket(
-        db,
-        g2BeneficiaryId,
-        marketCode,
-        effectiveTime,
-      );
-      if (!g2MarketOk) {
-        throw new Error(
-          `COMMISSION_MARKET_MISMATCH: G2 referrer ${g2BeneficiaryId} is not activated in market ${marketCode}.`,
-        );
-      }
-    }
-
-    // ---------------------------------------------------------------
     // 5. Build canonical processing key and check idempotency
     // ---------------------------------------------------------------
     const canonicalProcessingKey = `${marketCode}:${sourceType}:${sourceReference}`;
@@ -285,17 +237,21 @@ export class MemberConsumptionCommissionService {
       }
     }
 
-    // ---------------------------------------------------------------
+    const { g1BeneficiaryId, g2BeneficiaryId } = await referralChainAt(
+      db,
+      memberId,
+      effectiveTime,
+    );
     // 6. Look up commission rate versions
     // ---------------------------------------------------------------
-    const g1RateVersion = await this.findRateVersion(
+    const g1RateVersion = await findSourceRate(
       db,
       'MEMBER_CONSUMPTION',
       1,
       marketCode,
       effectiveTime,
     );
-    const g2RateVersion = await this.findRateVersion(
+    const g2RateVersion = await findSourceRate(
       db,
       'MEMBER_CONSUMPTION',
       2,
@@ -335,7 +291,6 @@ export class MemberConsumptionCommissionService {
         effectiveTime: effectiveTime,
         recognizedServiceFee,
         rateVersion: g1RateVersion,
-        commissionRate: G1_RATE,
         processingId,
         sourceReference: transactionId,
         sourceType,
@@ -361,7 +316,6 @@ export class MemberConsumptionCommissionService {
         effectiveTime: effectiveTime,
         recognizedServiceFee,
         rateVersion: g2RateVersion,
-        commissionRate: G2_RATE,
         processingId,
         sourceReference: transactionId,
         sourceType,
@@ -422,66 +376,6 @@ export class MemberConsumptionCommissionService {
   /* ================================================================ */
 
   /**
-   * Find the direct referrer for a member via referral_relationship.
-   *
-   * @returns The referrer's member ID, or null if no referrer exists.
-   */
-  private async findReferrer(
-    db: Queryable,
-    memberId: string,
-  ): Promise<{ referrerId: string } | null> {
-    const rows = await db
-      .select({ referrerId: referralRelationships.referrerId })
-      .from(referralRelationships)
-      .where(eq(referralRelationships.refereeId, memberId))
-      .limit(1);
-
-    if (rows.length === 0) return null;
-    return rows[0]!;
-  }
-
-  /**
-   * Find the applicable commission rate version for a given type,
-   * generation, market, and effective time.
-   */
-  private async findRateVersion(
-    db: Queryable,
-    commissionType: string,
-    generation: number,
-    market: string,
-    effectiveTime: Date,
-  ): Promise<{
-    id: string;
-    rateValue: string;
-    rateType: string;
-  } | null> {
-    const rows = await db
-      .select({
-        id: commissionRateVersions.id,
-        rateValue: commissionRateVersions.rateValue,
-        rateType: commissionRateVersions.rateType,
-      })
-      .from(commissionRateVersions)
-      .where(
-        and(
-          eq(commissionRateVersions.commissionType, commissionType),
-          eq(commissionRateVersions.generation, generation),
-          eq(commissionRateVersions.market, market),
-          lte(commissionRateVersions.effectiveFrom, effectiveTime),
-          sql`(${commissionRateVersions.effectiveUntil} IS NULL OR ${commissionRateVersions.effectiveUntil} > ${effectiveTime})`,
-        ),
-      )
-      // D-054 §9: logical half-open resolution — when a successor
-      // supersedes an open-ended predecessor, the LATEST effective start
-      // wins (derived [start, next_start) windows).
-      .orderBy(desc(commissionRateVersions.effectiveFrom))
-      .limit(1);
-
-    if (rows.length === 0) return null;
-    return rows[0]!;
-  }
-
-  /**
    * Process commission for a single generation.
    *
    * Handles eligibility checks, amount calculation with decimal
@@ -499,7 +393,6 @@ export class MemberConsumptionCommissionService {
       effectiveTime,
       recognizedServiceFee,
       rateVersion,
-      commissionRate,
       processingId,
       sourceReference,
       now,
@@ -574,13 +467,14 @@ export class MemberConsumptionCommissionService {
     // ---------------------------------------------------------------
     // Check: referrer was ACTIVE at source event time
     // ---------------------------------------------------------------
-    const referrerActive = await this.isReferrerActiveAtTime(
+    const agentStatusSnapshot = await activeAgentAt(
       tx,
       beneficiaryId,
+      market,
       effectiveTime,
+      true,
     );
-
-    if (!referrerActive) {
+    if (!agentStatusSnapshot) {
       const reason = `Beneficiary was not ACTIVE at source event time (${effectiveTime.toISOString()}).`;
       await tx.insert(commissionProcessingResults).values({
         id: randomUUID(),
@@ -611,27 +505,13 @@ export class MemberConsumptionCommissionService {
     }
 
     // ---------------------------------------------------------------
-    // Calculate commission: recognized_service_fee × rate
-    //
-    // Uses decimal arithmetic via PostgreSQL numeric type cast.
-    // All intermediary arithmetic is carried at 10dp precision.
-    // ---------------------------------------------------------------
-    const unroundedAmount = sql<string>`
-      CAST(${recognizedServiceFee} AS NUMERIC(38,10)) * CAST(${commissionRate} AS NUMERIC(38,10))
-    `;
 
-    // Round HALF_UP to posting scale (2dp)
-    const postedAmount = sql<string>`
-      ROUND(CAST(${unroundedAmount} AS NUMERIC(38,10)), ${POSTING_SCALE})
-    `;
-
-    // ---------------------------------------------------------------
     // Check idempotency: canonical entry key
     // ---------------------------------------------------------------
     const canonicalEntryKey = `${market}:${sourceReference}:${beneficiaryId}:${generation}:${entryType}`;
 
     const existingEntry = await tx
-      .select({ id: commissionLedger.id })
+      .select({ id: commissionLedger.id, amount: commissionLedger.amount })
       .from(commissionLedger)
       .where(eq(commissionLedger.canonicalEntryKey, canonicalEntryKey))
       .limit(1);
@@ -641,7 +521,7 @@ export class MemberConsumptionCommissionService {
         generation,
         beneficiaryId,
         beneficiaryActiveAtSource: true,
-        amount: existingEntry[0]!.id,
+        amount: existingEntry[0]!.amount,
         entryType,
         outcome: 'CREATED',
         ledgerEntryId: existingEntry[0]!.id,
@@ -650,42 +530,15 @@ export class MemberConsumptionCommissionService {
     }
 
     // ---------------------------------------------------------------
-    // Compute the exact decimal values using PostgreSQL NUMERIC
-    // ---------------------------------------------------------------
-    // Use a single SQL expression for unrounded + posted amounts
-    // to keep calculations inside PG to preserve decimal precision.
-    const calcResult = await tx.execute(
-      sql`
-        SELECT
-          (
-            CAST(${recognizedServiceFee} AS NUMERIC(38,10))
-            * CAST(${commissionRate} AS NUMERIC(38,10))
-          )::TEXT AS unrounded,
-          ROUND(
-            CAST(${recognizedServiceFee} AS NUMERIC(38,10))
-            * CAST(${commissionRate} AS NUMERIC(38,10)),
-            ${POSTING_SCALE}
-          )::TEXT AS posted
-      `,
-    );
-    // tx.execute() returns { rows: [...] } or array, extract first row
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const execResult = calcResult as any;
-    const calcRow = Array.isArray(execResult)
-      ? execResult[0]
-      : execResult?.rows?.[0];
-    const unroundedVal: string = calcRow?.unrounded ?? '0';
-    const postedVal: string = calcRow?.posted ?? '0';
-
-    // Compute residual = unrounded - posted (decimal string arithmetic)
-    const residualVal = this.subtractDecimalStrings(unroundedVal, postedVal);
-
-    // ---------------------------------------------------------------
-    // Zero-rounded check (D-26 frozen)
-    // ---------------------------------------------------------------
-    // If ABS(posted_amount) < 10^(-posting_scale), skip the entry.
-    const zeroThreshold = Math.pow(10, -POSTING_SCALE);
-    if (Math.abs(parseFloat(postedVal)) < zeroThreshold) {
+    const {
+      unroundedAmount: unroundedVal,
+      postedAmount: postedVal,
+      residualAmount: residualVal,
+      appliedFactor,
+      rateUnit,
+    } = calculateCommission(recognizedServiceFee, rateVersion);
+    // D-26: retain a processing result, never post a zero line.
+    if (postedVal === '0.00') {
       const reason = `Commission ${postedVal} rounded to zero at posting scale (${POSTING_SCALE}dp).`;
       await tx.insert(commissionProcessingResults).values({
         id: randomUUID(),
@@ -721,17 +574,12 @@ export class MemberConsumptionCommissionService {
     const ledgerId = randomUUID();
     const publicReference = await this.generatePublicReference(tx, generation);
 
-    // Snapshot: captured beneficiary ACTIVE status and revocation info
-    const agentStatusSnapshot = await this.getAgentStatusSnapshot(
-      tx,
-      beneficiaryId,
-      effectiveTime,
-    );
-
     const rateSnapshot = {
       rateVersionId: rateVersion.id,
       rateValue: rateVersion.rateValue,
       rateType: rateVersion.rateType,
+      rateUnit,
+      appliedFactor,
       calculationScale: CALCULATION_SCALE,
       postingScale: POSTING_SCALE,
       roundingMode: ROUNDING_MODE,
@@ -919,124 +767,6 @@ export class MemberConsumptionCommissionService {
   }
 
   /**
-   * Check if a beneficiary was ACTIVE at the source event time
-   * using the D-06 T1 cut-off rule.
-   *
-   * eligible = (agent_status_at_source = ACTIVE)
-   *            AND (source_event_time < revoked_at OR revoked_at IS NULL)
-   */
-  private async isReferrerActiveAtTime(
-    tx: Queryable,
-    memberId: string,
-    effectiveTime: Date,
-  ): Promise<boolean> {
-    // Per Section 8.5 (D-06 frozen):
-    // eligible = (agent_status_at_source = ACTIVE)
-    //            AND (source_event_time < revoked_at OR revoked_at IS NULL)
-    const rows = await tx
-      .select({ id: agentActivations.id })
-      .from(agentActivations)
-      .where(
-        and(
-          eq(agentActivations.memberId, memberId),
-          eq(agentActivations.status, 'ACTIVE'),
-          lte(agentActivations.activatedAt, effectiveTime),
-          sql`(${agentActivations.revokedAt} IS NULL
-            OR ${agentActivations.revokedAt} > ${effectiveTime})`,
-        ),
-      )
-      .limit(1);
-
-    return rows.length > 0;
-  }
-
-  /**
-   * Check if a beneficiary has an ACTIVE activation in the specified market.
-   * Used for COMMISSION_MARKET_MISMATCH detection — a referrer who is ACTIVE
-   * globally but in a different market than the transaction.
-   */
-  private async isReferrerActiveInMarket(
-    db: Queryable,
-    memberId: string,
-    marketCode: string,
-    effectiveTime: Date,
-  ): Promise<boolean> {
-    // First, is the referrer ACTIVE at this time?
-    const isActive = await this.isReferrerActiveAtTime(
-      db,
-      memberId,
-      effectiveTime,
-    );
-    if (!isActive) return true; // Not active — eligibility check handles this, not market mismatch
-
-    // Check: does the referrer have an activation in THIS market?
-    const rows = await db
-      .select({ id: agentActivations.id })
-      .from(agentActivations)
-      .where(
-        and(
-          eq(agentActivations.memberId, memberId),
-          eq(agentActivations.status, 'ACTIVE'),
-          eq(agentActivations.market, marketCode),
-          lte(agentActivations.activatedAt, effectiveTime),
-        ),
-      )
-      .limit(1);
-
-    return rows.length > 0;
-  }
-
-  /**
-   * Get the agent status snapshot for a beneficiary at a given time.
-   * Returns the activation ID, status, and revocation/reactivation info.
-   */
-  private async getAgentStatusSnapshot(
-    tx: Queryable,
-    memberId: string,
-    effectiveTime: Date,
-  ): Promise<{
-    activationId: string | null;
-    status: string;
-    revokedAt: string | null;
-    reactivatedAt: string | null;
-  }> {
-    const rows = await tx
-      .select({
-        id: agentActivations.id,
-        status: agentActivations.status,
-        revokedAt: agentActivations.revokedAt,
-      })
-      .from(agentActivations)
-      .where(
-        and(
-          eq(agentActivations.memberId, memberId),
-          eq(agentActivations.status, 'ACTIVE'),
-          lte(agentActivations.activatedAt, effectiveTime),
-          sql`(${agentActivations.revokedAt} IS NULL OR ${agentActivations.revokedAt} > ${effectiveTime})`,
-        ),
-      )
-      .orderBy(agentActivations.activatedAt)
-      .limit(1);
-
-    if (rows.length === 0) {
-      return {
-        activationId: null,
-        status: 'NOT_ACTIVE',
-        revokedAt: null,
-        reactivatedAt: null,
-      };
-    }
-
-    const row = rows[0]!;
-    return {
-      activationId: row.id,
-      status: row.status,
-      revokedAt: row.revokedAt?.toISOString() ?? null,
-      reactivatedAt: null,
-    };
-  }
-
-  /**
    * Generate a public reference for a ledger entry.
    *
    * Format: COM-YYMMDD-XXXXX-GN where XXXXX is a random hex suffix.
@@ -1052,40 +782,6 @@ export class MemberConsumptionCommissionService {
       .padStart(5, '0');
     return `COM-${datePart}-${suffix}-G${generation}`;
   }
-
-  /**
-   * Subtract two decimal strings and return the result as a string.
-   * Used to compute residual = unrounded - posted at 10dp precision.
-   */
-  private subtractDecimalStrings(a: string, b: string): string {
-    const scale = CALCULATION_SCALE;
-    const aInt = BigInt(
-      a.includes('.')
-        ? a
-            .replace('.', '')
-            .padEnd(a.indexOf('.') + scale + 1, '0')
-            .slice(0, a.indexOf('.') + scale + 1)
-            .replace('.', '')
-        : a + '0'.repeat(scale),
-    );
-    const bInt = BigInt(
-      b.includes('.')
-        ? b
-            .replace('.', '')
-            .padEnd(b.indexOf('.') + scale + 1, '0')
-            .slice(0, b.indexOf('.') + scale + 1)
-            .replace('.', '')
-        : b + '0'.repeat(scale),
-    );
-    const resultInt = aInt - bInt;
-    const sign = resultInt < 0n ? '-' : '';
-    const absStr = (resultInt < 0n ? -resultInt : resultInt)
-      .toString()
-      .padStart(scale + 1, '0');
-    const intPart = absStr.slice(0, absStr.length - scale) || '0';
-    const fracPart = absStr.slice(absStr.length - scale);
-    return `${sign}${intPart}.${fracPart}`;
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1099,8 +795,7 @@ interface ProcessGenerationParams {
   currency: string;
   effectiveTime: Date;
   recognizedServiceFee: string;
-  rateVersion: { id: string; rateValue: string; rateType: string } | null;
-  commissionRate: string;
+  rateVersion: SourceRate | null;
   processingId: string;
   sourceReference: string;
   sourceType: string;

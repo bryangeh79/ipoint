@@ -28,7 +28,8 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { desc, eq, and, lte, sql } from 'drizzle-orm';
+import { findSourceRate } from '../commission/commission-rate.js';
+import { eq, and } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   DatabaseService,
@@ -37,7 +38,6 @@ import {
 import {
   agentActivations,
   agentActivationStatusLogs,
-  commissionRateVersions,
   markets,
   members,
 } from '@ipoint/database';
@@ -804,37 +804,20 @@ export class AgentActivationService {
       throw activationFeeNotConfiguredError(market);
     }
 
-    const rows = await db
-      .select({
-        id: commissionRateVersions.id,
-        rateValue: commissionRateVersions.rateValue,
-      })
-      .from(commissionRateVersions)
-      .where(
-        and(
-          eq(
-            commissionRateVersions.commissionType,
-            ACTIVATION_FEE_COMMISSION_TYPE,
-          ),
-          eq(commissionRateVersions.generation, ACTIVATION_FEE_GENERATION),
-          eq(commissionRateVersions.market, market),
-          lte(commissionRateVersions.effectiveFrom, at),
-          sql`(${commissionRateVersions.effectiveUntil} IS NULL OR ${commissionRateVersions.effectiveUntil} > ${at})`,
-        ),
-      )
-      // D-054 §9: logical half-open resolution — when a successor fee
-      // supersedes an open-ended predecessor, the LATEST effective start
-      // wins (derived [start, next_start) windows).
-      .orderBy(desc(commissionRateVersions.effectiveFrom))
-      .limit(1);
-
-    if (rows.length === 0) {
+    const version = await findSourceRate(
+      db,
+      ACTIVATION_FEE_COMMISSION_TYPE,
+      ACTIVATION_FEE_GENERATION,
+      market,
+      at,
+    );
+    if (!version) {
       throw activationFeeNotConfiguredError(market);
     }
 
     return {
-      rateVersionId: rows[0]!.id,
-      feeAmount: rows[0]!.rateValue,
+      rateVersionId: version.id,
+      feeAmount: version.rateValue,
       currency,
     };
   }
@@ -860,7 +843,10 @@ export class AgentActivationService {
     return rows[0]!;
   }
 
-  private async assertVerifiedMember(tx: DatabaseTransaction, memberId: string) {
+  private async assertVerifiedMember(
+    tx: DatabaseTransaction,
+    memberId: string,
+  ) {
     const [member] = await tx
       .select({ level: members.kycLevel })
       .from(members)

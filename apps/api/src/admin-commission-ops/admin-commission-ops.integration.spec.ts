@@ -331,7 +331,10 @@ describe.skipIf(!databaseUrl)(
           effectiveFrom: params.effectiveFrom,
           effectiveUntil: params.effectiveUntil ?? null,
           createdBy: params.createdBy,
-          reason: params.reason ?? null,
+          reason:
+            params.reason === undefined
+              ? 'Owner-style test version'
+              : params.reason,
         })
         .returning({ id: commissionRateVersions.id });
       return inserted[0]?.id ?? '';
@@ -468,6 +471,7 @@ describe.skipIf(!databaseUrl)(
       );
       expect(legacyMrG1).toBeTruthy();
       expect(legacyMrG1.history[0].rate_value).toBe('0.0050000000');
+      expect(legacyMrG1.history[0].display_rate).toBe('0.5');
       // Malaysia values are exact and untouched (88 / 38 / 0.01 / 0.005 / 388).
       const activationFeeG0 = response.body.definitions.find(
         (entry: { commission_type: string; generation: number }) =>
@@ -528,6 +532,16 @@ describe.skipIf(!databaseUrl)(
         .where(eq(markets.id, marketMi))
         .limit(1);
       const code = market[0]?.code ?? '';
+      const unknown = await seedRateVersion({
+        market: code,
+        commissionType: 'MEMBER_CONSUMPTION',
+        generation: 1,
+        rateType: 'PERCENTAGE',
+        rateValue: '2',
+        effectiveFrom: new Date(Date.now() - 90 * dayMs),
+        createdBy: admin.adminUserId,
+        reason: null,
+      });
       const v1 = await seedRateVersion({
         market: code,
         commissionType: 'MEMBER_CONSUMPTION',
@@ -563,6 +577,10 @@ describe.skipIf(!databaseUrl)(
           rate,
         ]),
       );
+      expect(byId.get(unknown)).toMatchObject({
+        rate_unit: 'UNVERIFIED',
+        rate_value: '2.0000000000',
+      });
       const rateV1 = byId.get(v1) as Record<string, unknown>;
       const rateV2 = byId.get(v2) as Record<string, unknown>;
       // v1's explicit window ended in the past → EXPIRED, full precision kept.
