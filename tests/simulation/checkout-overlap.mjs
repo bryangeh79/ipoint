@@ -14,10 +14,13 @@ export async function overlapScenario({
   q,
   flow,
   stats,
+  control,
 }) {
   assert.equal(
     (await one('select current_database() db')).db,
-    'ipoint_sixmonth_qa_a4_ten_load',
+    control
+      ? 'ipoint_sixmonth_qa_a4_six_load'
+      : 'ipoint_sixmonth_qa_a4_ten_load',
   );
   assert.equal(db.options.max, 10);
   const { JobService } =
@@ -110,6 +113,7 @@ export async function overlapScenario({
     }
   }
   async function settle() {
+    if (control) return;
     await sleep(60000);
     phase = 'during';
     settling = true;
@@ -215,6 +219,13 @@ export async function overlapScenario({
       return recovered;
     },
     async repeat() {
+      if (control) {
+        assert.equal(
+          (await one('select count(*)::int n from daily_job_runs')).n,
+          0,
+        );
+        return;
+      }
       const state = () =>
         one(
           'SELECT (select count(*) from member_wallet_entries) entries,(select count(*) from reward_daily_accruals) accruals',

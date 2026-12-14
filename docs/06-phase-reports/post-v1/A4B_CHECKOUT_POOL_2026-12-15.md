@@ -34,3 +34,47 @@ Each triple is p50 / p95 / p99. All 33,165 sales succeeded on first submission, 
 The CPU columns are cumulative processor seconds including initialization, not wall time. PG memory includes shared data, tmpfs and all three resident fixtures. The SQL column sums pg_stat_statements execution time for statements called at least 100 times, 38,190 calls per small stage and 381,900 per burst. Concurrent execution overlaps. No DB deadlocks were observed.
 
 **Decision: keep ten.** At 16, synchronized p99 improved by only 0.76 seconds (1.4%) with 1.7% more throughput and 8.4% more PG CPU time than ten. The p99 portion outside the queue increased from 186.9 to 233.6 ms. The gain is smaller than the variation across prior A4 runs. Six reduced throughput materially. The single Node process used about 65 CPU seconds across each burst. These data do not establish CPU as the only limit or justify a default change. All three still queued more than ten thousand acquisitions at peak. None resolves the multi-second synchronized tail.
+
+## Backlog, controls and overlap design
+
+In each arm the existing internal probe flagged 22,110 pending dispatches at threshold 100, then returned OK with zero pending. Ten local worker loops drained each arm separately after the paired samples. Elapsed seconds were 65.58 (10), 65.68 (6) and 66.84 (16). The pool override ends with the checkout process. Drain times use the ordinary worker harness and do not compare worker pool sizes. Each arm completed all events once on the first attempt. COM budget used 9,828 of 99,999,999 and remained OK. No notifications left the machine.
+
+Each arm matched the independent fixture calculation for 11,055 distinct orders, MYR 1,934,638.80 sales, 249,876.22 MCP debits, 765.814810 points reserved and 9,828 original commissions totaling MYR 2,123.51, with distinct public references and economic keys. Snapshot, audit, dispatch and account checks passed. These three copies reuse the same workload. Do not sum them as distinct customers.
+
+For the five-minute run, keep the ten-connection arm after its first drain. Use `overlap 18000 96 60 10` with the same runner. Advance the application clock in real time from synthetic MY noon on December 16. Start the real December 16 daily job 60 seconds into the run. Five commission loops share the checkout pool. A separate single read-only connection samples direct PostgreSQL blockers every 250 ms. Match the active confirmation's connection and its prior-day buyer while collecting the wait, then intersect with timed-out orders. The observer counts sampled queries separately from orders. Missed samples cannot exclude other blocking.
+
+One in every 100 arrivals intentionally buys again from a day-one wallet. The other orders use a rotating set of 1,500 buyers outside that cohort. The test is deterministic and the mix is a stress assumption. It gives no estimate of the live return rate. The daily job reads eligible plans and writes wallets inside a single transaction (`apps/api/src/daily-job/job.service.ts`, processDailyAccruals). Confirm uses a three-second lock timeout. The database retry set covers 40001 and 40P01, excluding 55P03. No change to locks, transaction boundaries, authorization, fees or retries.
+
+Use `checkout-peak-check.sql` and `checkout-overlap-check.sql` after the second drain and again after the isolated refund. For each, require matching row counts, zero exceptions, and no unmatched idempotency keys. The original and compensating entries stay separate.
+
+## Settlement contention found
+
+**First submission failed for 39 of 18,000 sales (0.217%).** Every one of those 39 was a purchase by a buyer with a prior-day plan. There were 180 such purchases over the entire five minutes, so 21.67% of that intentionally exposed subset timed out. All 17,820 other purchases succeeded immediately. This subset percentage is specific to the chosen arrival times and job order. It cannot be used as a forecast.
+
+| Real-time window | First receipts | First failures | Receipt p50 / p95 / p99 / max ms |
+| --- | ---: | ---: | --- |
+| Before job | 3,601 | 0 | 36.8 / 48.7 / 57.7 / 122.4 |
+| During job | 7,936 | 39 | 39.2 / 49.3 / 60.0 / 2,932.3 |
+| After job | 6,424 | 0 | 36.0 / 43.5 / 50.3 / 87.7 |
+
+Success buckets use checkout start time. Failures are grouped by time of exception. The job took 132.915 s and completed 11,055 of 11,055 plans for 10,050 buyers. Sampling found 41 wallet statements directly waiting on that job, matched to 41 previous-buyer confirmations, up to two at once. All 39 SQLSTATE 55P03 failures matched those wallet waits. Timeout p50 / p95 / p99 were 3,029.5 / 3,034.9 / 3,035.9 ms. Two observed waits succeeded without replay. The successful returning cohort alone had p99 1,266.1 ms, max 2,932.3 ms. A fast aggregate p99 obscures this problem.
+
+- All 18,000 arrivals were issued to 10,050 stores for 1,665 distinct buyers. There were 96 scheduling slots, at most nine active checkout flows and four sampled pool waiters. Over 300.024 seconds, first success was 17,961 (59.87/s). Preview p50 / p95 / p99 was 12.1 / 16.2 / 20.5 ms, successful confirmation 25.4 / 31.9 / 37.8 ms and successful receipt 37.7 / 47.4 / 56.7 ms. Successful checkout acquisition totals were 0.0 / 0.1 / 2.9 ms and other elapsed time 37.7 / 47.1 / 55.1 ms. Node peak RSS 504 MiB, CPU 236.83 s. PG CPU 661.60 s, ending container memory 5.92 GiB. No deadlock, other exception or resource stop.
+- In the harness, wait until all arrivals finish. For each timed-out sale verify no committed confirm record, reuse the exact branch, preview and confirm key, then send again and require the same transaction number. All 39 recovered, 39 additional duplicate responses matched, zero new charges. The run reached that point at 301.207 s. Elapsed time to recovered receipt from the original start was 145.63 s median, 226.71 s max, including deliberate delay and serial replay. This is a test-driven recovery within preview validity. The product did not automatically recover 55P03. No evidence of recovery after preview expiry.
+- Five shared-pool loops finished all 36,000 new dispatches. The sampled high was 13 unfinished, with two measured after replay and 0.058 s to observe completion. The one-second samples can miss a short peak. Repeating the job returned the same job ID with no work, unchanged 11,055 accruals and 51,165 wallet entries. All latency comparisons use a monotonic clock. The synthetic application wall clock advances in 50 ms steps, so simulated stored timestamp differences are unsuitable for latency.
+
+## Accounting and refund
+
+Across both days in the overlap database, 29,055 expected sales matched 29,055 distinct receipts, 29,055 confirm keys and 58,110 dispatches completed once. No unfinished previews, audit/timeline errors, key differences, snapshot errors, wallet sequence breaks or MCP balance discrepancies. MYR 5,084,518.80 gross, 656,754.97 MCP original debits and 33,342 original commissions for MYR 8,157.70. Original reward reservations totaled 2,012.652310 points. All 11,055 day-one releases and credits matched 765.814810 points. The next day's purchases still held 1,246.837500 points pending.
+
+The owner requested one full refund for an already settled sale with a returning buyer. A local assertion initially expected CONFIRMED after the request, but the correct intermediate state is REFUND_REQUESTED. A local query quoting error also interrupted the test before execution. Checked the one pending request and zero executions, then resumed that same request without creating a replacement. The first execution and same-key replay returned identical results with one execution. No direct balance writes.
+
+| Evidence | Before execution | After execution and replay |
+| --- | ---: | ---: |
+| Merchant available MCP | 99,937.96 | 99,958.79 |
+| Member available points | 0.207570 | 0.103410 |
+| Member reversed points | 0 | 0.104160 |
+| Member next-day pending points | 0.102660 | 0.102660 |
+| Total commission MYR | 8,157.70 | 8,157.49 |
+
+The original accrual, available credit and new pending entry IDs stayed unchanged. Exactly one correction-linked wallet compensation and one 20.83 MCP credit linked to the original debit. One linked MYR −0.21 commission matched its original beneficiary, amount and rate snapshot/version. All 33,343 ledger references and economic keys distinct. Final available 765.710650, reversed 0.104160 and pending 1,246.837500 points. Both SQL audits still showed zero exceptions. No mismatch in points or MCP, MYR 0.00 difference.

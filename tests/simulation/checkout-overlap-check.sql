@@ -67,4 +67,34 @@ SELECT count(*) AS orders, count(DISTINCT id) AS unique_sales,
        (SELECT sum(available_balance) FROM member_wallet_accounts) AS available,
        (SELECT sum(reversed_balance) FROM member_wallet_accounts) AS reversed
 FROM trace;
+
+-- Replays must use exactly the original confirm key, branch and preview.
+SELECT count(*) AS confirmed,
+       count(DISTINCT i.id) AS matched_keys,
+       (SELECT count(*) FROM transaction_idempotency_records WHERE operation='CONFIRM') AS all_keys,
+       (SELECT count(*) FROM transaction_idempotency_records WHERE status<>'COMPLETED') AS incomplete,
+       (SELECT count(*) FROM transaction_preview_sessions WHERE status<>'CONFIRMED') AS stranded,
+       (SELECT count(*) FROM transaction_commission_dispatch
+          WHERE status<>'COMPLETED' OR attempts<>1 OR last_error IS NOT NULL) AS dispatch_exceptions
+FROM qa.sales s JOIN transactions t USING(transaction_number)
+LEFT JOIN transaction_idempotency_records i ON i.operation='CONFIRM'
+  AND i.transaction_id=t.id AND i.merchant_branch_id=t.merchant_branch_id
+  AND i.preview_session_id=t.preview_session_id
+  AND i.key_hash=encode(sha256(convert_to('e3-sale-'||s.seq,'UTF8')),'hex');
+
+-- Expect no rows before correction, then one row with both exact offsets true.
+SELECT t.status, d.amount AS fee, t.daily_reward_amount AS reward,
+       (m.source_type='TRANSACTION_CORRECTION' AND m.source_id=r.id::text
+        AND m.mcp_account_id=d.mcp_account_id AND m.reversal_of_entry_id=d.mcp_ledger_entry_id
+        AND m.entry_type='REFUND' AND m.direction='CREDIT' AND m.amount=d.amount
+        AND m.balance_delta=d.amount AND m.available_delta=d.amount) AS mcp_exact,
+       (w.reference_type='TRANSACTION_CORRECTION' AND w.reference_id=r.id::text
+        AND w.entry_type='COMPENSATION' AND w.member_id=t.member_id
+        AND w.amount=t.daily_reward_amount AND w.balance_before-w.balance_after=w.amount) AS wallet_exact
+FROM correction_requests r
+LEFT JOIN transactions t ON t.id=r.transaction_id
+LEFT JOIN transaction_mcp_debits d ON d.transaction_id=t.id
+LEFT JOIN correction_executions x ON x.correction_request_id=r.id AND x.transaction_id=t.id
+LEFT JOIN mcp_ledger_entries m ON m.id=x.mcp_ledger_entry_id
+LEFT JOIN member_wallet_entries w ON w.id=x.wallet_ledger_entry_id;
 COMMIT;

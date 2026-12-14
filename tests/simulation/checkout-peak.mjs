@@ -48,9 +48,10 @@ if (poolSize) {
   assert.ok(['6', '10', '16'].includes(poolSize));
   db.options.max = Number(poolSize);
 }
-if (mode === 'overlap') assert.ok(perSec > 0 && n / perSec > 60);
+const nextDay = mode === 'overlap' || mode === 'control';
+if (nextDay) assert.ok(perSec > 0 && n / perSec > 60);
 assert.ok(
-  ['write', 'surge', 'read', 'mixed', 'overlap'].includes(mode) &&
+  (nextDay || ['write', 'surge', 'read', 'mixed'].includes(mode)) &&
     Number.isInteger(n) &&
     n > 0 &&
     n <= 20000 &&
@@ -162,12 +163,21 @@ async function sampleBacklog() {
     await sleep(1000);
   }
 }
-const overlap =
-  mode === 'overlap'
-    ? await (
-        await import('./checkout-overlap.mjs')
-      ).overlapScenario({ app, db, tx, marketId, one, q, flow, stats })
-    : null;
+const overlap = nextDay
+  ? await (
+      await import('./checkout-overlap.mjs')
+    ).overlapScenario({
+      app,
+      db,
+      tx,
+      marketId,
+      one,
+      q,
+      flow,
+      stats,
+      control: mode === 'control',
+    })
+  : null;
 const start = performance.now();
 const base = (await one('select coalesce(max(seq),0)::int n from qa.sales')).n;
 async function work() {
