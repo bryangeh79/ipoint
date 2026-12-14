@@ -14,3 +14,16 @@ Before real use, size references from peak entries including multi-line postings
 - Chromium 390 × 844 touch emulation used the actual mobile TransactionsPage, typed client and Nest HTTP service in a temporary shell with an isolated synthetic session. The first fixture's hash UUIDs failed HTTP validation. RFC-compatible synthetic IDs resolved the fixture issue without relaxing validation. A MYR 100 sale completed server-side, then the first confirm response was delayed 450 ms and dropped. In-page retry reused the key and returned the same number 1. Reopening history in a fresh page retrieved that receipt. One sale, one plan and one debit of 2.50 MCP, closing 99,997.50. No physical handset, service worker, login, camera or full offline restart of an unresolved attempt was tested.
 - A native logical backup at a quiet point was restored to a new disposable database. Row counts and ordered row digests matched across 141 public/QA tables and the sequence value matched. Two restored pending jobs were held by an isolated transaction lock. Calling stop while both were PROCESSING did not cancel either. Both finished on attempt one after release, with two earnings and no change on another poll. The existing stop is local, cannot drain all instances, and does not block manual polling or automatic start on restart. Require a coordinated pause, in-flight accounting and verified resume procedure before operations. This restore does not prove off-host disaster recovery or point-in-time restore.
 - No shared release label paired with verifiable build IDs was identified in the three app source searches. Track a shared release plus actual per-app build provenance as a backlog item only.
+
+## Gate 2 — six-store synthetic pilot
+
+One mobile checkout at each of six stores using packages A through F including the lost-response sale above. All six receipt numbers reopened from history. No real store device or live account participated. The CLI was unavailable offline, so the local Playwright browser library ran a temporary component harness. The browser exercised checkout and history. Refund execution and settlement used the service layer.
+
+| Synthetic event | Independent result |
+| --- | --- |
+| Six sales of MYR 100 on December 15 | MCP fees 2.50, 5, 10, 15, 20 and 25 posted once each, total 77.50. Eight earnings MYR 1.31 under the fixture successor rates. |
+| December 16 | Six credits 0.2375 points. Repeating the job added zero. |
+| Refund of sale 1 and repeat with the same execution key | One execution returned 2.50 MCP and removed 0.0125 points. Two opposite entries netted that sale to zero. Net commission MYR 1.25 and net fees 75 MCP. |
+| December 17 | Five credits 0.225 points. No credit to the refunded plan. Closing available 0.45 points and pending zero. Repeating the job added zero. |
+
+The transaction, fee, reward and commission oracle used the fixture tier, amount and referral identities. Ten public references and ten business keys were distinct, with zero posting differences. The isolated probes were allowed to proceed for diagnosis only. Gate 0 and the operational pause gap remain open.
