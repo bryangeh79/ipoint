@@ -1346,6 +1346,7 @@ export const expectedSchema = {
     'created_at',
     'completed_at',
     'completion_reason',
+    'recovery_at',
   ],
 
   // ─── Phase 6: Redemption Center (Canonical P6-S0) ────────────────────────

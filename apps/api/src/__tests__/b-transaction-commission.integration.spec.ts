@@ -7,6 +7,9 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { Test } from '@nestjs/testing';
+import type { Request } from 'express';
+import { AdminCommissionController } from '../controllers/admin-commission.controller.js';
+import { MemberConsumptionCommissionService } from '../domain/commission/member-consumption.service.js';
 import type { INestApplication } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { sql, eq, and } from 'drizzle-orm';
@@ -52,6 +55,8 @@ let outboxWorker: TransactionCommissionOutboxWorker;
 const uid = () => randomUUID().slice(0, 8);
 
 export interface BScenario {
+  adminAccountId: string;
+  adminUserId: string;
   suffix: string;
   marketId: string;
   marketCode: string;
@@ -453,6 +458,8 @@ async function seedBScenario(opts?: {
 
   return {
     suffix: s,
+    adminAccountId: aa.id,
+    adminUserId: au.id,
     marketId: mkt.id,
     marketCode: mc,
     staffAccountId: sa.id,
@@ -649,6 +656,578 @@ function expectExactMemberResult(
   expect(r.outcome).toBe(expectedOutcome);
   return r;
 }
+
+function manualRecovery(
+  sc: BScenario,
+  transactionId: string,
+  marketId = sc.marketId,
+  admin = true,
+) {
+  return app.get(AdminCommissionController).reprocess(
+    {
+      type: admin ? 'ADMIN_USER' : 'ACCOUNT',
+      accountId: sc.adminAccountId,
+      adminUserId: admin ? sc.adminUserId : undefined,
+      sessionId: randomUUID(),
+    },
+    {
+      adminMarketContext: { marketId, contextVersion: 1 },
+    } as unknown as Request,
+    { sourceType: 'MEMBER_CONSUMPTION', sourceReference: transactionId },
+  );
+}
+
+describe('A2: Transaction commission recovery', () => {
+  const events = async (id: string) =>
+    (
+      await app
+        .get(DatabaseService)
+        .pool.query(
+          'SELECT * FROM transaction_commission_dispatch WHERE transaction_id=$1 ORDER BY event_type',
+          [id],
+        )
+    ).rows;
+  const entries = async (id: string) =>
+    (
+      await app
+        .get(DatabaseService)
+        .pool.query(
+          'SELECT * FROM commission_ledger WHERE source_reference=$1 ORDER BY entry_type',
+          [id],
+        )
+    ).rows;
+  const history = async (id: string) =>
+    (
+      await app
+        .get(DatabaseService)
+        .pool.query(
+          "SELECT action,actor_id,reason FROM audit_logs WHERE entity_type='transaction_commission_dispatch' AND entity_id=$1 ORDER BY occurred_at",
+          [id],
+        )
+    ).rows;
+
+  it('waits for UTC after COM exhaustion, then races manual replay against two workers exactly once', async () => {
+    const sc = await seedBScenario({
+      merchantAttributionLevel: 'BRANCH',
+      memberHasG2: true,
+    });
+    const { transactionId: id } = await executeAndProcess(sc, {
+      processWorker: false,
+    });
+    const pool = app.get(DatabaseService).pool;
+    // Use an unused future counter pair. Do not overwrite existing allocations.
+    const {
+      rows: [day],
+    } =
+      await pool.query(`SELECT to_char(d,'YYYYMMDD') AS key,d::date::text AS date
+      FROM generate_series('2090-01-01'::date,'2099-12-30'::date,'2 days') d
+      WHERE NOT EXISTS(SELECT FROM commission_reference_counters WHERE prefix='COM'
+        AND utc_day IN (to_char(d,'YYYYMMDD'),to_char(d+interval '1 day','YYYYMMDD'))) LIMIT 1`);
+    await pool.query(
+      "INSERT INTO commission_reference_counters VALUES('COM',$1,99999999)",
+      [day.key],
+    );
+    const next = Date.parse(day.date + 'T23:59:59Z') + 1000;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(next - 1000);
+      await outboxWorker.processBatchOnce();
+      const waiting = await events(id);
+      for (const event of waiting) {
+        expect(event).toMatchObject({
+          status: 'PENDING',
+          attempts: 1,
+          max_attempts: 5,
+          last_error: 'COMMISSION_REFERENCE_EXHAUSTED: COM ' + day.key,
+        });
+        expect(event.recovery_at.getTime()).toBe(next);
+        expect(event.available_at.getTime()).toBe(next);
+      }
+      await outboxWorker.processBatchOnce();
+      expect(await events(id)).toEqual(waiting);
+      expect(await entries(id)).toHaveLength(0);
+      vi.setSystemTime(next);
+      // PostgreSQL's real clock stays untouched. Only advance this fixture's due time.
+      await pool.query(
+        'UPDATE transaction_commission_dispatch SET available_at=now() WHERE transaction_id=$1',
+        [id],
+      );
+      await Promise.all([
+        outboxWorker.processBatchOnce(),
+        manualRecovery(sc, id),
+        outboxWorker.processBatchOnce(),
+        manualRecovery(sc, id),
+      ]);
+      const ledger = await entries(id);
+      expect(ledger).toHaveLength(3);
+      const prefix =
+        'COM-' +
+        new Date(next).toISOString().slice(0, 10).replaceAll('-', '') +
+        '-';
+      expect(new Set(ledger.map((l) => l.public_reference))).toEqual(
+        new Set(['00001', '00002', '00003'].map((n) => prefix + n)),
+      );
+      for (const event of await events(id)) {
+        expect(event.status).toBe('COMPLETED');
+        expect((await history(event.id)).map((a) => a.action)).toEqual([
+          'COMMISSION_DISPATCH_DEFERRED',
+          expect.stringMatching(
+            /^COMMISSION_DISPATCH_(RECOVERED|MANUAL_RECOVERY)$/,
+          ),
+        ]);
+      }
+      await manualRecovery(sc, id);
+      expect(await entries(id)).toEqual(ledger);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('limits a final transient failure to one extra claim even if a worker dies', async () => {
+    const sc = await seedBScenario({
+      memberHasG2: true,
+      merchantAttributionLevel: 'BRANCH',
+    });
+    const { transactionId: id } = await executeAndProcess(sc, {
+      processWorker: false,
+    });
+    const pool = app.get(DatabaseService).pool;
+    await pool.query(
+      'UPDATE transaction_commission_dispatch SET attempts=max_attempts-1 WHERE transaction_id=$1',
+      [id],
+    );
+    const service = app.get(MemberConsumptionCommissionService);
+    const spy = vi
+      .spyOn(service, 'processWithinTransaction')
+      .mockRejectedValueOnce(
+        new Error('sensitive parameters', {
+          cause: Object.assign(new Error('deadlock'), { code: '40P01' }),
+        }),
+      );
+    try {
+      await outboxWorker.processBatchOnce();
+    } finally {
+      spy.mockRestore();
+    }
+    const [deferred] = await events(id);
+    expect(deferred).toMatchObject({
+      attempts: 5,
+      max_attempts: 6,
+      status: 'PENDING',
+      last_error: 'SQLSTATE_40P01',
+    });
+    expect(deferred.recovery_at.toISOString()).toMatch(/T00:00:00.000Z$/);
+    await pool.query(
+      "UPDATE transaction_commission_dispatch SET attempts=6,status='PROCESSING',locked_by='lost',locked_at=now()-interval '6 minutes' WHERE id=$1",
+      [deferred.id],
+    );
+    for (let i = 0; i < 3; i++) await outboxWorker.processBatchOnce();
+    expect((await events(id))[0]).toMatchObject({
+      status: 'FAILED',
+      attempts: 6,
+      max_attempts: 6,
+      last_error: 'DISPATCH_LEASE_EXPIRED',
+    });
+    expect(await entries(id)).toHaveLength(1);
+    await expect(
+      manualRecovery(sc, id, sc.marketId, false),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(manualRecovery(sc, id, '')).rejects.toMatchObject({
+      status: 403,
+    });
+    expect((await events(id))[0].status).toBe('FAILED');
+    await Promise.all([manualRecovery(sc, id), manualRecovery(sc, id)]);
+    expect((await events(id))[0]).toMatchObject({
+      status: 'COMPLETED',
+      attempts: 6,
+      last_error: 'DISPATCH_LEASE_EXPIRED',
+    });
+    expect(await entries(id)).toHaveLength(3);
+    expect(await history(deferred.id)).toEqual([
+      {
+        action: 'COMMISSION_DISPATCH_DEFERRED',
+        actor_id: null,
+        reason: 'SQLSTATE_40P01',
+      },
+      {
+        action: 'COMMISSION_DISPATCH_FAILED',
+        actor_id: null,
+        reason: 'DISPATCH_LEASE_EXPIRED',
+      },
+      {
+        action: 'COMMISSION_DISPATCH_MANUAL_RECOVERY',
+        actor_id: sc.adminUserId,
+        reason: 'CREATED',
+      },
+    ]);
+  });
+
+  it('honours the last stale claim and reconciles a prior posting without minting another one', async () => {
+    const sc = await seedBScenario({ memberHasG2: true });
+    const { transactionId: id } = await executeAndProcess(sc, {
+      processWorker: false,
+    });
+    const pool = app.get(DatabaseService).pool;
+    await app
+      .get(MemberConsumptionCommissionService)
+      .processMemberConsumption(id);
+    const ledger = await entries(id);
+    expect(ledger).toHaveLength(2);
+    await pool.query(
+      "UPDATE transaction_commission_dispatch SET attempts=max_attempts,status='PROCESSING',locked_by='lost',locked_at=now()-interval '6 minutes' WHERE transaction_id=$1 AND event_type='MEMBER_CONSUMPTION'",
+      [id],
+    );
+    await Promise.all([
+      outboxWorker.processBatchOnce(),
+      outboxWorker.processBatchOnce(),
+    ]);
+    const [event] = await events(id);
+    expect(event).toMatchObject({
+      status: 'COMPLETED',
+      attempts: 5,
+      max_attempts: 5,
+      last_error: 'DISPATCH_LEASE_EXPIRED',
+    });
+    await outboxWorker.processBatchOnce();
+    expect(await entries(id)).toEqual(ledger);
+  });
+
+  it.each([true, false])(
+    'preserves last ordinary and deferred claims when a refund wins (wait first %s)',
+    async (waitFirst) => {
+      const sc = await seedBScenario({
+        memberHasG2: true,
+        merchantAttributionLevel: 'BRANCH',
+      });
+      const { transactionId: id } = await executeAndProcess(sc, {
+        processWorker: !waitFirst,
+      });
+      const pool = app.get(DatabaseService).pool;
+      const [member, recruiter] = await events(id);
+      await pool.query(
+        `UPDATE transaction_commission_dispatch SET status='PROCESSING',completed_at=NULL,
+      attempts=5,max_attempts=5,locked_by='lost',locked_at=now()-interval '6 minutes' WHERE transaction_id=$1`,
+        [id],
+      );
+      await pool.query(
+        "UPDATE transaction_commission_dispatch SET recovery_at=now()-interval '10 minutes', attempts=6,max_attempts=6 WHERE id=$1",
+        [recruiter.id],
+      );
+      const correction = app.get(TransactionCorrectionService);
+      const number = (
+        await pool.query(
+          'SELECT transaction_number::text AS number FROM transactions WHERE id=$1',
+          [id],
+        )
+      ).rows[0].number;
+      await correction.requestCorrection(
+        sc.staffAccountId,
+        number,
+        'REFUND',
+        { reasonCode: 'TEST_RETURN' },
+        randomUUID(),
+      );
+      await expect(manualRecovery(sc, id)).rejects.toMatchObject({
+        status: 409,
+      });
+      if (waitFirst) {
+        await outboxWorker.processBatchOnce();
+        const waiting = await events(id);
+        expect(waiting[0]).toMatchObject({
+          id: member.id,
+          status: 'PENDING',
+          attempts: 4,
+          max_attempts: 5,
+          recovery_at: null,
+        });
+        expect(waiting[1]).toMatchObject({
+          id: recruiter.id,
+          status: 'PENDING',
+          attempts: 5,
+          max_attempts: 6,
+          recovery_at: expect.any(Date),
+        });
+      }
+      const req = (
+        await pool.query(
+          'SELECT id FROM correction_requests WHERE transaction_id=$1',
+          [id],
+        )
+      ).rows[0];
+      await correction.executeCorrection(req.id, randomUUID());
+      await Promise.all([
+        outboxWorker.processBatchOnce(),
+        outboxWorker.processBatchOnce(),
+      ]);
+      // Two scans can split a sale's leases. SKIP LOCKED leaves the busy
+      // sibling for the next tick, without consuming another claim.
+      await outboxWorker.processBatchOnce();
+      for (const event of await events(id)) {
+        expect(event).toMatchObject({
+          status: 'COMPLETED',
+          attempts: event.max_attempts,
+          last_error: 'DISPATCH_LEASE_EXPIRED',
+          completion_reason: waitFirst
+            ? 'SKIPPED_NO_ORIGINAL_COMMISSION'
+            : 'ORIGINAL_COMMISSION_COMPENSATED',
+        });
+      }
+      const ledger = await entries(id);
+      expect(ledger).toHaveLength(waitFirst ? 0 : 6);
+      expect(
+        ledger.reduce((sum, l) => sum + Math.round(Number(l.amount) * 100), 0),
+      ).toBe(0);
+    },
+  );
+
+  it('uses the sixth claim once for unposted work and stops if the next day is also full', async () => {
+    const sc = await seedBScenario({ merchantAttributionLevel: 'BRANCH' });
+    const { transactionId: id } = await executeAndProcess(sc, {
+      processWorker: false,
+    });
+    const pool = app.get(DatabaseService).pool;
+    await pool.query(
+      "UPDATE transaction_commission_dispatch SET attempts=max_attempts,status='PROCESSING',locked_by='lost',locked_at=now()-interval '6 minutes' WHERE transaction_id=$1",
+      [id],
+    );
+    await outboxWorker.processBatchOnce();
+    for (const e of await events(id))
+      expect(e).toMatchObject({
+        status: 'PENDING',
+        attempts: 5,
+        max_attempts: 6,
+        recovery_at: expect.any(Date),
+      });
+    await pool.query(
+      'UPDATE transaction_commission_dispatch SET available_at=now() WHERE transaction_id=$1',
+      [id],
+    );
+    const spy = vi
+      .spyOn(
+        app.get(MemberConsumptionCommissionService),
+        'processWithinTransaction',
+      )
+      .mockRejectedValueOnce(
+        Object.assign(
+          new Error('COMMISSION_REFERENCE_EXHAUSTED: COM 20990502'),
+          { code: 'P0001' },
+        ),
+      );
+    try {
+      await outboxWorker.processBatchOnce();
+    } finally {
+      spy.mockRestore();
+    }
+    await outboxWorker.processBatchOnce();
+    const [failed, success] = await events(id);
+    expect(failed).toMatchObject({
+      status: 'FAILED',
+      attempts: 6,
+      max_attempts: 6,
+      last_error: 'COMMISSION_REFERENCE_EXHAUSTED: COM 20990502',
+    });
+    expect(success).toMatchObject({
+      status: 'COMPLETED',
+      attempts: 6,
+      max_attempts: 6,
+    });
+    expect(await entries(id)).toHaveLength(1);
+  });
+  it.each([true, false])(
+    'returns the sixth claim after a real source lock timeout (refund queued %s)',
+    async (queued) => {
+      const sc = await seedBScenario();
+      const { transactionId: id } = await executeAndProcess(sc, {
+        processWorker: false,
+      });
+      const service = app.get(DatabaseService);
+      const pool = service.pool;
+      const { number } = (
+        await pool.query(
+          'SELECT transaction_number::text AS number FROM transactions WHERE id=$1',
+          [id],
+        )
+      ).rows[0];
+      await pool.query(
+        'UPDATE transaction_commission_dispatch SET attempts=5,max_attempts=6,recovery_at=now() WHERE transaction_id=$1',
+        [id],
+      );
+      const run = service.runTransaction.bind(service);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let holding = false;
+      const blocker = queued ? await pool.connect() : null;
+      const pid = blocker
+        ? (await blocker.query('SELECT pg_backend_pid() AS pid')).rows[0].pid
+        : null;
+      if (blocker) {
+        await blocker.query('BEGIN');
+        await blocker.query(
+          'SELECT id FROM transactions WHERE id=$1 FOR UPDATE',
+          [id],
+        );
+      }
+      // Hold the actual correction request open just before commit, then limit
+      // the first posting's lock wait. Keep the stale scan and recovery unchanged.
+      const spy = vi
+        .spyOn(service, 'runTransaction')
+        .mockImplementationOnce((cb) =>
+          run(async (tx) => {
+            const result = await cb(tx);
+            holding = true;
+            if (!queued) await gate;
+            return result;
+          }),
+        )
+        .mockImplementationOnce(run)
+        .mockImplementationOnce((cb) =>
+          run(cb, {
+            statementTimeoutMs: 2000,
+            lockTimeoutMs: 100,
+            maxRetries: 0,
+          }),
+        );
+      const correction = app.get(TransactionCorrectionService);
+      const request = correction.requestCorrection(
+        sc.staffAccountId,
+        number,
+        'REFUND',
+        { reasonCode: 'TEST_RETURN' },
+        randomUUID(),
+      );
+      let worker: Promise<unknown> | undefined;
+      try {
+        if (queued)
+          await vi.waitFor(async () =>
+            expect(
+              (
+                await pool.query(
+                  'SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))',
+                  [pid],
+                )
+              ).rowCount,
+            ).toBeGreaterThan(0),
+          );
+        else await vi.waitFor(() => expect(holding).toBe(true));
+        worker = outboxWorker.processBatchOnce();
+        await vi.waitFor(
+          async () =>
+            expect(
+              (await events(id)).some(
+                (e) =>
+                  e.last_error === 'SQLSTATE_55P03' &&
+                  e.status === 'PROCESSING',
+              ),
+            ).toBe(true),
+          { timeout: 3000 },
+        );
+      } finally {
+        release();
+        if (blocker) {
+          await blocker.query('COMMIT');
+          blocker.release();
+        }
+        spy.mockRestore();
+        await Promise.all([request, worker]);
+      }
+      await pool.query(
+        "UPDATE transaction_commission_dispatch SET locked_at=now()-interval '6 minutes' WHERE transaction_id=$1 AND status='PROCESSING'",
+        [id],
+      );
+      await outboxWorker.processBatchOnce();
+      const waiting = await events(id);
+      expect(waiting.map((e) => e.last_error)).toEqual(
+        expect.arrayContaining(['DISPATCH_LEASE_EXPIRED', null]),
+      );
+      const interrupted = waiting.find((e) => e.last_error);
+      expect((await history(interrupted.id)).map((e) => e.reason)).toEqual([
+        'SQLSTATE_55P03',
+        'DISPATCH_LEASE_EXPIRED',
+      ]);
+      for (const e of waiting)
+        expect(e).toMatchObject({
+          status: 'PENDING',
+          attempts: 5,
+          max_attempts: 6,
+          recovery_at: expect.any(Date),
+        });
+      const req = (
+        await pool.query(
+          'SELECT id FROM correction_requests WHERE transaction_id=$1',
+          [id],
+        )
+      ).rows[0];
+      await correction.executeCorrection(req.id, randomUUID());
+      await outboxWorker.processBatchOnce();
+      for (const e of await events(id))
+        expect(e).toMatchObject({
+          status: 'COMPLETED',
+          attempts: 6,
+          completion_reason: 'SKIPPED_NO_ORIGINAL_COMMISSION',
+        });
+      expect(await entries(id)).toHaveLength(0);
+    },
+  );
+  it('rejects a completed processing marker with missing earnings on both paths', async () => {
+    const sc = await seedBScenario();
+    const { transactionId: id } = await executeAndProcess(sc, {
+      processWorker: false,
+    });
+    const pool = app.get(DatabaseService).pool;
+    await pool.query(
+      `INSERT INTO commission_processing(canonical_processing_key,source_type,source_reference,request_hash,status,completion_outcome,completed_at)
+      VALUES($1,'MEMBER_CONSUMPTION',$2,repeat('0',64),'COMPLETED','CREATED',now())`,
+      [sc.marketCode + ':MEMBER_CONSUMPTION:' + id, id],
+    );
+    await pool.query(
+      'UPDATE transaction_commission_dispatch SET attempts=max_attempts-1 WHERE transaction_id=$1',
+      [id],
+    );
+    await outboxWorker.processBatchOnce();
+    await expect(manualRecovery(sc, id)).rejects.toMatchObject({ status: 409 });
+    expect((await events(id))[0]).toMatchObject({
+      status: 'FAILED',
+      attempts: 5,
+      max_attempts: 5,
+      last_error: 'COMMISSION_LEDGER_MISMATCH',
+      recovery_at: null,
+    });
+    const correction = app.get(TransactionCorrectionService);
+    const number = (
+      await pool.query(
+        'SELECT transaction_number::text AS number FROM transactions WHERE id=$1',
+        [id],
+      )
+    ).rows[0].number;
+    await correction.requestCorrection(
+      sc.staffAccountId,
+      number,
+      'REFUND',
+      { reasonCode: 'TEST_RETURN' },
+      randomUUID(),
+    );
+    const req = (
+      await pool.query(
+        'SELECT id FROM correction_requests WHERE transaction_id=$1',
+        [id],
+      )
+    ).rows[0];
+    await correction.executeCorrection(req.id, randomUUID());
+    await pool.query(
+      "UPDATE transaction_commission_dispatch SET status='PENDING',attempts=max_attempts-1,last_error=NULL WHERE transaction_id=$1 AND event_type='MEMBER_CONSUMPTION'",
+      [id],
+    );
+    await outboxWorker.processBatchOnce();
+    expect((await events(id))[0]).toMatchObject({
+      status: 'FAILED',
+      last_error: 'COMMISSION_LEDGER_MISMATCH',
+      completion_reason: null,
+    });
+    expect(await entries(id)).toHaveLength(0);
+  });
+});
 
 describe('B: Transaction to Commission Integration', () => {
   it('leaves an old administrator version with unknown units for investigation', async () => {

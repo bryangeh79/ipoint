@@ -4264,6 +4264,7 @@ export const transactionCommissionDispatch = pgTable(
     lockedBy: varchar('locked_by', { length: 64 }),
     lastError: text('last_error'),
     completionReason: text('completion_reason'),
+    recoveryAt: utcTimestamp('recovery_at'),
     createdAt: utcTimestamp('created_at').notNull().defaultNow(),
     completedAt: utcTimestamp('completed_at'),
   },
@@ -4408,6 +4409,7 @@ export const commissionProcessingResults = pgTable(
     createdAt: utcTimestamp('created_at').notNull().defaultNow(),
   },
   (table) => [
+    index('idx_commission_result_processing').on(table.processingId),
     check(
       'chk_processing_result_outcome',
       sql`${table.outcome} in ('CREATED', 'SKIPPED_INELIGIBLE', 'SKIPPED_NO_BENEFICIARY', 'SKIPPED_ZERO_AMOUNT')`,

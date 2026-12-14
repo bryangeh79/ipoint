@@ -47,7 +47,12 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import {
+  type DispatchRow,
+  completeDispatch,
+  verifyCommission,
+} from '../domain/commission/dispatch-recovery.js';
 import { agentActivations, markets, transactions } from '@ipoint/database';
 import { AuthGuard } from '../auth/auth.guard.js';
 import { CurrentActor } from '../auth/current-actor.decorator.js';
@@ -235,8 +240,13 @@ export class AdminCommissionController {
     status: 400,
     description: 'Invalid source type or missing reference',
   })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Transaction is under correction or commission evidence is inconsistent.',
+  })
   async reprocess(
-    @CurrentActor() _actor: RequestActor | undefined,
+    @CurrentActor() actor: RequestActor | undefined,
     @Req() request: Request,
     @Body()
     body: {
@@ -267,11 +277,60 @@ export class AdminCommissionController {
       case 'AGENT_ACTIVATION':
         return this.agentUpgrade.processAgentUpgrade(sourceReference);
       case 'MEMBER_CONSUMPTION':
-        return this.memberConsumption.processMemberConsumption(sourceReference);
-      case 'MERCHANT_TRANSACTION':
-        return this.merchantRecruitment.processMerchantRecruitment(
-          sourceReference,
-        );
+      case 'MERCHANT_TRANSACTION': {
+        if (actor?.type !== 'ADMIN_USER' || !actor.adminUserId) {
+          throw new ForbiddenException('An admin user is required.');
+        }
+        const adminId = actor.adminUserId;
+        const member = sourceType === 'MEMBER_CONSUMPTION';
+        const owner = member
+          ? this.memberConsumption
+          : this.merchantRecruitment;
+        return this.database.runTransaction(async (tx) => {
+          // Use the worker's lock order. A racing claim loses its lease only
+          // when the original posting and the recovery audit both commit.
+          const {
+            rows: [dispatch],
+          } = await tx.execute<DispatchRow>(sql`
+            SELECT * FROM transaction_commission_dispatch WHERE transaction_id=${sourceReference}
+              AND event_type=${member ? 'MEMBER_CONSUMPTION' : 'MERCHANT_RECRUITMENT'} FOR UPDATE
+          `);
+          const {
+            rows: [sale],
+          } = await tx.execute<{ id: string; status: string }>(sql`
+            SELECT t.id,t.status FROM transactions t JOIN markets m ON m.id=t.market_id
+            WHERE t.id=${sourceReference} AND m.code=${selectedMarket} FOR UPDATE OF t
+          `);
+          if (!sale)
+            throw new ForbiddenException('Source outside the selected market.');
+          if (sale.status !== 'CONFIRMED')
+            throw new ConflictException('Transaction is not confirmed.');
+          const result = await owner.processWithinTransaction(tx, sale.id);
+          if (dispatch) {
+            const outcome = await verifyCommission(
+              tx,
+              sale.id,
+              member,
+              result.processingId,
+            ).catch((error: unknown) => {
+              if (
+                error instanceof Error &&
+                [
+                  'COMMISSION_LEDGER_MISMATCH',
+                  'COMMISSION_PROCESSING_MISSING',
+                ].includes(error.message)
+              ) {
+                throw new ConflictException(
+                  'Commission evidence is inconsistent.',
+                );
+              }
+              throw error;
+            });
+            await completeDispatch(tx, dispatch, outcome, adminId);
+          }
+          return result;
+        });
+      }
       default:
         throw new BadRequestException({
           code: 'COMMISSION_UNKNOWN_SOURCE_TYPE',
