@@ -73,7 +73,7 @@ function createChain() {
     where: vi.fn().mockReturnThis(),
     limit: vi.fn().mockReturnThis(),
     orderBy: vi.fn().mockReturnThis(),
-    forUpdate: vi.fn().mockReturnThis(),
+    for: vi.fn().mockReturnThis(),
     innerJoin: vi.fn().mockReturnThis(),
 
     // Mutations
@@ -758,7 +758,7 @@ describe('CommissionConcurrency', () => {
         adjustmentId,
         status: 'APPROVED',
       });
-      expect(chainApprove.forUpdate).toHaveBeenCalled();
+      expect(chainApprove.for).toHaveBeenCalledWith('update');
     });
   });
 

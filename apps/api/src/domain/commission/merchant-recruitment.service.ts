@@ -27,6 +27,7 @@ import {
   calculateCommission,
   type SourceRate,
 } from './commission-rate.js';
+import { commissionReference } from './public-reference.js';
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
@@ -703,7 +704,6 @@ export class MerchantRecruitmentCommissionService {
     // Create the ledger entry
     // ---------------------------------------------------------------
     const ledgerId = randomUUID();
-    const publicReference = await this.generatePublicReference(tx);
 
     const notesAttribution =
       attributionType === 'BRANCH'
@@ -739,7 +739,7 @@ export class MerchantRecruitmentCommissionService {
 
     await tx.insert(commissionLedger).values({
       id: ledgerId,
-      publicReference,
+      publicReference: commissionReference('COM', now),
       beneficiaryId,
       sourceType: 'MERCHANT_TRANSACTION',
       sourceReference,
@@ -911,20 +911,6 @@ export class MerchantRecruitmentCommissionService {
         'SKIPPED_INELIGIBLE') as MerchantRecruitmentCommissionResult['completionOutcome'],
       generations,
     };
-  }
-
-  /**
-   * Generate a public reference for a ledger entry.
-   *
-   * Format: COM-YYMMDD-XXXXX-MR where MR indicates Merchant Recruitment.
-   */
-  private async generatePublicReference(_tx: Queryable): Promise<string> {
-    const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-    const suffix = Math.floor(Math.random() * 0xfffff)
-      .toString(16)
-      .toUpperCase()
-      .padStart(5, '0');
-    return `COM-${datePart}-${suffix}-MR`;
   }
 }
 

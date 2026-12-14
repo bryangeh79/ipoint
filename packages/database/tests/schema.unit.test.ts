@@ -431,6 +431,11 @@ describe('database foundation schema', () => {
       '0038_reconciliation.sql',
       '0039_risk_controls.sql',
       '0040_commission_dispatch_correction.sql',
+      '0041_storefront_and_bank_topup.sql',
+      '0042_merchant_first_listed_at.sql',
+      '0043_member_verified_identity_claims.sql',
+      '0044_purchase_reward_settlement.sql',
+      '0045_commission_reference_counters.sql',
     ]);
     const migration = await readFile(
       `${migrationsDirectory}/0000_database_foundation.sql`,

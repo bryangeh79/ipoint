@@ -8,6 +8,7 @@ import { PackageService } from '../../apps/api/dist/merchant/package.service.js'
 import { AdminCommissionOpsService } from '../../apps/api/dist/admin-commission-ops/admin-commission-ops.service.js';
 import { CommissionQueryService } from '../../apps/api/dist/domain/commission/query.service.js';
 import { AgentUpgradeCommissionService } from '../../apps/api/dist/domain/commission/agent-upgrade.service.js';
+import { AdjustmentService } from '../../apps/api/dist/domain/commission/adjustment.service.js';
 import { TransactionCorrectionService } from '../../apps/api/dist/transaction/transaction-correction.service.js';
 import { DatabaseService } from '../../apps/api/dist/database/database.service.js';
 import { findSourceRate } from '../../apps/api/dist/domain/commission/commission-rate.js';
@@ -344,5 +345,60 @@ export async function runProbes({
   assert.deepEqual(totals, { reversed: 3, exact: true });
   console.log(
     'fixed upgrade, replay after suspension and switched-rate refund passed',
+  );
+  const adjustments = app.get(AdjustmentService);
+  const requests = await Promise.all(
+    Array.from({ length: 20 }, () =>
+      adjustments.createAdjustment(
+        chain.admin,
+        chain.parent_id,
+        '0.01',
+        'MY',
+        'MYR',
+        'QA adjustment reference',
+      ),
+    ),
+  );
+  assert.equal(new Set(requests.map((r) => r.publicReference)).size, 20);
+  assert.ok(
+    requests.every((r) => /^ADJ-[0-9]{8}-[0-9]{5}$/.test(r.publicReference)),
+  );
+  await assert.rejects(
+    adjustments.approveAdjustment(chain.admin, requests[0].adjustmentId),
+    /same person/i,
+  );
+  const checker = randomUUID();
+  const rejected = await adjustments.createAdjustment(
+    chain.admin,
+    chain.parent_id,
+    '0.01',
+    'MY',
+    'MYR',
+    'QA rejection',
+  );
+  assert.equal(
+    (
+      await adjustments.rejectAdjustment(
+        checker,
+        rejected.adjustmentId,
+        'QA rejection',
+      )
+    ).status,
+    'REJECTED',
+  );
+  await Promise.all(
+    requests.map((r) => adjustments.approveAdjustment(checker, r.adjustmentId)),
+  );
+  const [refs] = (
+    await db.query(`SELECT count(*)::int lines,count(distinct public_reference)::int refs,
+    count(*) FILTER(WHERE entry_type='ADMIN_ADJUSTMENT')::int adjustments,
+    bool_and(public_reference ~ '^COM-[0-9]{8}-[0-9]{5}$') format_ok FROM commission_ledger`)
+  ).rows;
+  assert.equal(refs.lines, refs.refs);
+  assert.equal(refs.adjustments, 20);
+  assert.ok(refs.format_ok);
+  console.log(
+    'adjustment requests, checker separation and ledger references',
+    refs,
   );
 }

@@ -26,6 +26,7 @@
  * @packageDocumentation
  */
 
+import { commissionReference } from './public-reference.js';
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
@@ -689,10 +690,6 @@ export class CompensationService {
     //    - reversal_linkage = original_entry_id
     // ---------------------------------------------------------------
     const ledgerId = randomUUID();
-    const publicReference = await this.generateCompensationPublicReference(
-      tx,
-      entryType,
-    );
 
     const notesContext =
       compensationType === 'REVERSAL'
@@ -702,7 +699,7 @@ export class CompensationService {
     // 4a. Insert commission_ledger entry
     await tx.insert(commissionLedger).values({
       id: ledgerId,
-      publicReference,
+      publicReference: commissionReference('COM', now),
       beneficiaryId: original.beneficiaryId,
       sourceType: original.sourceType,
       sourceReference: transactionId,
@@ -949,27 +946,6 @@ export class CompensationService {
         | 'FAILED',
       entries,
     };
-  }
-
-  /**
-   * Generate a public reference for a compensation ledger entry.
-   *
-   * Format: COM-YYMMDD-XXXXX-RC for Reversal Compensation,
-   *         COM-YYMMDD-XXXXX-FC for Refund Compensation.
-   *
-   * RC = Reversal Compensation, FC = Refund Compensation.
-   */
-  private async generateCompensationPublicReference(
-    _tx: Queryable,
-    entryType: string,
-  ): Promise<string> {
-    const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-    const suffix = Math.floor(Math.random() * 0xfffff)
-      .toString(16)
-      .toUpperCase()
-      .padStart(5, '0');
-    const typeSuffix = entryType === 'REVERSAL_COMPENSATION' ? 'RC' : 'FC';
-    return `COM-${datePart}-${suffix}-${typeSuffix}`;
   }
 }
 

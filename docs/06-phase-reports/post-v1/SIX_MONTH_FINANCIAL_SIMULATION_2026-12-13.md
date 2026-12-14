@@ -4,6 +4,39 @@ Bryan requested a system scan and randomized six-month consumption simulation. A
 
 The purchase generator uses seed 20261213 and runs from August 1, 2026 through January 31, 2027 inclusive in Asia/Kuala_Lumpur, with 24–40 purchases per day. All six package-specific daily rates use Bryan's confirmed schedule; each purchase locks a cap equal to its original amount. Three synthetic commission successors take effect November 1 and double the MY baseline multipliers. These are test records only. Checkout calls the normal preview and confirmation owners; the normal commission outbox worker processes confirmations. An independent PostgreSQL calculation reconstructs each expected beneficiary, rounded posting, daily credit and closing balance from the generated inputs.
 
+## Commission reference remediation on December 14, 2026
+
+Bryan authorized the identifier fix and higher-concurrency verification after the 15 failed first attempts recorded below. Application baseline `696316a9`. All tests used local disposable PostgreSQL 17 databases, synthetic iPoint data and the actual backend services. No production access, historical rewrite, external payment, rule change or deployment.
+
+### Number allocation and financial controls
+
+Migration `0045_commission_reference_counters.sql` reads the largest existing matching number per prefix and UTC creation day across the ledger and adjustment requests. It leaves existing rows untouched. Each new INSERT allocates in the same transaction using a counter row shared by all markets for that prefix and day. Rollback also rolls back the allocation. P5-S0 EXT-017 uses `COM-YYYYMMDD-NNNNN` for consumption, recruitment, upgrade, compensation and approved adjustments. ADJ-021 uses `ADJ-YYYYMMDD-NNNNN` for adjustment requests. Approval and rejection now use Drizzle's supported row lock after the real adjustment probe reproduced a failure of the old mock-only method.
+
+The public reference is distinct from the canonical economic key. Existing transaction locks, dispatch leases, processing keys, entry keys, original-entry linkage and uniqueness constraints continue to enforce single posting. Member Team and Wallet display the reference as a string. Neither the merchant client nor the admin client parses the old suffix. No API field, actor, ledger amount, currency, rate, reward formula or posting date rule changed.
+
+Apply 0045 before enabling the new writers. The previous application can run with the additive migration present. Leave the counters intact on rollback. A later import of numbered history must coordinate high-water marks. Each prefix has 99,999 numbers per UTC day across all markets. The last number and the next rejected allocation were tested, including rollback, next-day reset and imported references. Exhaustion aborts the transaction. A dispatch that exhausts its bounded retries requires investigation and redelivery. The shared row serializes allocation until commit. The test does not measure full-day capacity or multi-host production throughput.
+
+### Financial verification
+
+| Run | Dispatches | First-pass reference conflicts | Retried events | Unique public refs / business keys | Gross commission | Difference |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous same-day replay | 11,672 | 15 | 15 | 7,347 / 7,347 | MYR 1,054.54 | MYR 0.00 after retries |
+| New single worker | 11,672 | 0 | 0 | 7,347 / 7,347 | MYR 1,054.54 | MYR 0.00 |
+| New 20 concurrent workers | 11,672 | 0 | 0 | 7,347 / 7,347 | MYR 1,054.54 | MYR 0.00 |
+
+One Node process ran 20 independent worker instances with a shared 20-connection pool. All claimed work. The parallel dispatch loop took 39.11 seconds locally. Both fresh ledger runs reconciled 5,836 previously confirmed purchases over 184 dates, 1,500 members, 298 agents and 150 merchants. Each had zero missing or duplicate earnings, calculation mismatches, invalid reference formats or residual errors. The independent economic comparison used source, beneficiary and earning type. Gross purchases totalled MYR 738,625.83, merchant deductions 95,201.65 MCP. Reconciliation covered 540,455 prior credits, 552,099 wallet movements and 1,482 buyer balances. All 184 completed dates were replayed on the parallel copy and added zero new credits. This reused the synthetic closing snapshot, without regenerating six months of purchases or daily credits.
+
+- **Same source and recovery.** Twenty concurrent callers each replayed both commission owners for the same sale. All 40 calls returned the same two processing identities. Two simulated stale dispatch leases recovered on attempt two. Original ledger IDs, reference strings, processing IDs and amounts stayed identical.
+- **One refund and daily job.** Twenty concurrent calls with one execution key returned the same result. Three opposite lines reversed MYR 0.45, leaving MYR 1,054.09. The original three plus their compensation netted to zero. The correction restored 22.87 MCP and reversed 8.36859 points. Twenty simultaneous February 1 job calls shared one job ID. One posted 5,835 credits, the others and an extra repeat posted none. The refunded plan received zero and wallet differences were zero.
+- **Different refunds.** A separate copy processed 20 different refunds concurrently and replayed all execution keys. Exactly 20 executions created 60 linked compensation lines, leaving 7,407 unique ledger references. The reversed MYR 5.36 matched the original amounts, beneficiaries, rates and snapshots. Net remaining commission was MYR 1,049.18. Wallet and MCP deltas matched. The refund calls used the application's normal connection pool.
+- **Additional coverage.** A separate probe covered registration, upgrade, source-time eligibility and switched-rate refunds. Twenty simultaneous adjustment requests had unique ADJ numbers, same-maker approval was denied, a separate request was rejected and 20 approvals posted once. All 42 ledger lines in that probe had distinct COM numbers. This was a service-level test, not an HTTP login or browser run.
+
+API and database builds, 46 migration checksums, drift verification, 17 schema unit tests, 23 database integration tests, 151 commission tests, 22 dispatch tests, 10 compensation integration tests, 24 member Team/Wallet tests and 101 API-client tests passed. The existing database package typecheck still fails on TS2345 in `p5-s1-schema.test.ts` and the untracked `p6-s1-schema.test.ts` (enum passed as a table). Neither file was edited.
+
+### Reference replay procedure
+
+Use only a new isolated loopback database. Restore the synthetic month-end archive as `ipoint_sixmonth_qa_fixed_refs` omitting TABLE DATA for commission_ledger, commission_processing, commission_processing_result, commission_status_event, transaction_commission_dispatch, member_referrals and referral_relationship. Apply migrations, seed the dated primary referral edges from six-month-fixture.sql and enqueue one PENDING event of each type per transaction. Clone to the same name plus `_parallel` before either run. Build the API. Run six-month-run.mjs in `sales` mode on the base (the complete qa.sales mapping skips checkout), and `reference-stress` on the parallel copy. Run six-month-check.sql with error-stop on both. Run `repeat-settlement` on the parallel copy. Make two independent copies of the completed parallel database, adding `_retry_refund` and `_batch` to its name. Use `reference-retry` and `reference-refunds` respectively. Use the ordinary empty fixture for `probe`. Keep all original archives and histories read-only.
+
 ## Commission remediation on December 14, 2026
 
 Bryan authorized the four calculation fixes after the original audit. This applies to unprocessed source events on the corrected software. It introduces no new commercial version, backfill, migration, payout or deployment. The original findings below describe the pre-fix baseline. The isolated QA successor on November 1 is synthetic.

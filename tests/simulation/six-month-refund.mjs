@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { TransactionCorrectionService } from '../../apps/api/dist/transaction/transaction-correction.service.js';
 
 // Run on a copy of the reconciled database so the original six-month result stays reproducible.
-export async function runRefund({ app, db, jobs, marketId }) {
+export async function runRefund({
+  app,
+  db,
+  jobs,
+  marketId,
+  parallel = async (fn) => [await fn()],
+}) {
   assert.match(
     (await db.query('select current_database() name')).rows[0].name,
     /_refund$/,
@@ -51,10 +57,11 @@ export async function runRefund({ app, db, jobs, marketId }) {
     [sale.id],
   );
   const executionKey = randomUUID();
-  const executed = await corrections.executeCorrection(
-    correction.id,
-    executionKey,
+  const executions = await parallel(() =>
+    corrections.executeCorrection(correction.id, executionKey),
   );
+  const [executed] = executions;
+  for (const result of executions) assert.deepEqual(result, executed);
   const after = await balances();
   const {
     rows: [checks],
@@ -142,7 +149,11 @@ export async function runRefund({ app, db, jobs, marketId }) {
     marketTimezone: 'Asia/Kuala_Lumpur',
     localBusinessDate: '2027-02-01',
   };
-  const followingDay = await jobs.processDailyAccruals(nextDay);
+  const dailyResults = await parallel(() => jobs.processDailyAccruals(nextDay));
+  assert.equal(new Set(dailyResults.map((r) => r.jobRunId)).size, 1);
+  assert.ok(dailyResults.every((r) => r.failedCount === 0));
+  assert.equal(dailyResults.filter((r) => r.processedCount !== 0).length, 1);
+  const followingDay = dailyResults.find((r) => r.processedCount !== 0);
   assert.equal(followingDay.failedCount, 0);
   assert.equal(followingDay.processedCount, 5835);
   const repeatedDay = await jobs.processDailyAccruals(nextDay);
@@ -181,6 +192,8 @@ export async function runRefund({ app, db, jobs, marketId }) {
     'Full refund and replay',
     JSON.stringify({
       number: sale.number,
+      concurrentExecutions: executions.length,
+      concurrentJobCalls: dailyResults.length,
       issued: sale.issued,
       fee: sale.fee,
       checks,

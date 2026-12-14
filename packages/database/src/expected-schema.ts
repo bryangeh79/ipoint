@@ -1239,6 +1239,7 @@ export const expectedSchema = {
     'created_at',
     'reason',
   ],
+  commission_reference_counters: ['prefix', 'utc_day', 'last_number'],
   commission_ledger: [
     'id',
     'public_reference',

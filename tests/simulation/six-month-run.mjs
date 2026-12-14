@@ -61,9 +61,17 @@ const owners = (
 const mode = process.argv[2];
 const runId = randomUUID();
 assert.ok(
-  ['sales', 'settle', 'repeat-settlement', 'probe', 'refund', 'cap'].includes(
-    mode,
-  ),
+  [
+    'sales',
+    'settle',
+    'repeat-settlement',
+    'probe',
+    'refund',
+    'cap',
+    'reference-stress',
+    'reference-retry',
+    'reference-refunds',
+  ].includes(mode),
 );
 const settlementMode = mode === 'settle' || mode === 'repeat-settlement';
 let settlementLock;
@@ -72,6 +80,16 @@ mock.timers.enable({
   now: mode === 'probe' ? Date.now() : start,
 });
 try {
+  if (mode === 'reference-refunds') {
+    const { runConcurrentRefunds } =
+      await import('./six-month-reference-retry.mjs');
+    await runConcurrentRefunds({ app, db });
+  }
+  if (mode === 'reference-stress' || mode === 'reference-retry') {
+    const { runReferenceStress } =
+      await import('./six-month-reference-stress.mjs');
+    await runReferenceStress({ app, db, mode, marketId });
+  }
   if (mode === 'cap') {
     const { runNaturalCaps } = await import('./six-month-cap.mjs');
     await runNaturalCaps({ db, tx, jobs, owners, marketId, start });

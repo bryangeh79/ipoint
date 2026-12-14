@@ -23,6 +23,7 @@
  * @packageDocumentation
  */
 
+import { commissionReference } from './public-reference.js';
 import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
@@ -281,32 +282,36 @@ export class AdjustmentService {
     // ---------------------------------------------------------------
     const db = this.database.db;
     const adjustmentId = randomUUID();
-    const publicReference = await this.generatePublicReference(db);
     const now = new Date();
 
-    await db.insert(commissionAdjustmentRequests).values({
-      id: adjustmentId,
-      publicReference,
-      beneficiaryId,
-      amount,
-      market,
-      currency,
-      reason,
-      auditReference: auditReference ?? null,
-      status: STATUS_PENDING_CHECKER,
-      makerId,
-      checkerId: null,
-      makerNotes: null,
-      checkerNotes: null,
-      ledgerEntryId: null,
-      decidedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    });
+    const [created] = await db
+      .insert(commissionAdjustmentRequests)
+      .values({
+        id: adjustmentId,
+        publicReference: commissionReference('ADJ', now),
+        beneficiaryId,
+        amount,
+        market,
+        currency,
+        reason,
+        auditReference: auditReference ?? null,
+        status: STATUS_PENDING_CHECKER,
+        makerId,
+        checkerId: null,
+        makerNotes: null,
+        checkerNotes: null,
+        ledgerEntryId: null,
+        decidedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning({
+        publicReference: commissionAdjustmentRequests.publicReference,
+      });
 
     return {
       adjustmentId,
-      publicReference,
+      publicReference: created!.publicReference,
       status: STATUS_PENDING_CHECKER,
     };
   }
@@ -389,7 +394,6 @@ export class AdjustmentService {
     //    If any step fails, entire transaction rolls back.
     // ---------------------------------------------------------------
     const ledgerId = randomUUID();
-    const publicReference = await this.generatePublicReference(db);
     const now = new Date();
 
     await db.transaction(async (tx: Queryable) => {
@@ -398,7 +402,7 @@ export class AdjustmentService {
         .select()
         .from(commissionAdjustmentRequests)
         .where(eq(commissionAdjustmentRequests.id, adjustmentId))
-        .forUpdate()
+        .for('update')
         .limit(1);
 
       if (currentRows.length === 0) {
@@ -420,7 +424,7 @@ export class AdjustmentService {
       // 4b. Insert commission_ledger entry
       await tx.insert(commissionLedger).values({
         id: ledgerId,
-        publicReference,
+        publicReference: commissionReference('COM', now),
         beneficiaryId: current.beneficiaryId,
         sourceType: ADMIN_ADJUSTMENT_SOURCE_TYPE,
         sourceReference: adjustmentId,
@@ -560,7 +564,7 @@ export class AdjustmentService {
         .select()
         .from(commissionAdjustmentRequests)
         .where(eq(commissionAdjustmentRequests.id, adjustmentId))
-        .forUpdate()
+        .for('update')
         .limit(1);
 
       if (currentRows.length === 0) {
@@ -668,20 +672,6 @@ export class AdjustmentService {
     const intPart = parts[0] ?? '0';
     const fracPart = (parts[1] ?? '').padEnd(10, '0').slice(0, 10);
     return BigInt(`${intPart}${fracPart}`);
-  }
-
-  /**
-   * Generate a unique public reference for an adjustment request.
-   *
-   * Format: ADJ-YYMMDD-XXXXX where XXXXX is a random hex suffix.
-   */
-  private async generatePublicReference(_db: Queryable): Promise<string> {
-    const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-    const suffix = Math.floor(Math.random() * 0xfffff)
-      .toString(16)
-      .toUpperCase()
-      .padStart(5, '0');
-    return `ADJ-${datePart}-${suffix}`;
   }
 
   /**

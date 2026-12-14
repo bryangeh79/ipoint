@@ -118,6 +118,11 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
       '0038_reconciliation.sql',
       '0039_risk_controls.sql',
       '0040_commission_dispatch_correction.sql',
+      '0041_storefront_and_bank_topup.sql',
+      '0042_merchant_first_listed_at.sql',
+      '0043_member_verified_identity_claims.sql',
+      '0044_purchase_reward_settlement.sql',
+      '0045_commission_reference_counters.sql',
     ]);
 
     const auditReferenceColumn = await connection.pool.query<{
@@ -305,6 +310,60 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
     expect(objects.rows[0]).toEqual({
       idempotency_table: 'member_kyc_idempotency_keys',
       submission_market_index: 'member_kyc_cases_submission_market_idx',
+    });
+  });
+
+  it('preserves imported references, serializes allocations and never wraps the daily counter', async () => {
+    await withDisposableDatabase(async (url) => {
+      const { pool } = createDatabase({ connectionString: url, max: 20 });
+      try {
+        await pool.query(`
+          CREATE TABLE commission_ledger(public_reference varchar(30) UNIQUE);
+          CREATE TABLE commission_adjustment_request(public_reference varchar(30) UNIQUE);
+          INSERT INTO commission_ledger VALUES ('COM-261215-AAA01-MR'),('COM-20261215-99998'),('ADJ-20261215-00005');
+          INSERT INTO commission_adjustment_request VALUES ('ADJ-20261215-00009');
+        `);
+        const history = async () =>
+          (
+            await pool.query(
+              'SELECT * FROM commission_ledger UNION ALL SELECT * FROM commission_adjustment_request ORDER BY 1',
+            )
+          ).rows;
+        const before = await history();
+        await pool.query(
+          await readFile(
+            `${migrationsDirectory}/0045_commission_reference_counters.sql`,
+            'utf8',
+          ),
+        );
+        const next = async (prefix: string, day: string) =>
+          (
+            await pool.query<{ ref: string }>(
+              'SELECT next_commission_reference($1,$2::date) ref',
+              [prefix, day],
+            )
+          ).rows[0]!.ref;
+        expect(await next('ADJ', '2026-12-15')).toBe('ADJ-20261215-00010');
+        expect(await next('COM', '2026-12-15')).toBe('COM-20261215-99999');
+        await expect(next('COM', '2026-12-15')).rejects.toThrow(
+          'COMMISSION_REFERENCE_EXHAUSTED',
+        );
+        await pool.query(
+          "BEGIN; SELECT next_commission_reference('COM','2026-12-16'); ROLLBACK;",
+        );
+        const refs = await Promise.all(
+          Array.from({ length: 100 }, () => next('COM', '2026-12-16')),
+        );
+        expect(refs.sort()).toEqual(
+          Array.from(
+            { length: 100 },
+            (_, i) => 'COM-20261216-' + String(i + 1).padStart(5, '0'),
+          ),
+        );
+        expect(await history()).toEqual(before);
+      } finally {
+        await pool.end();
+      }
     });
   });
 

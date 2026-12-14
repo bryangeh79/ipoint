@@ -4117,6 +4117,30 @@ export const commissionRateVersions = pgTable(
   ],
 );
 
+export const commissionReferenceCounters = pgTable(
+  'commission_reference_counters',
+  {
+    prefix: varchar('prefix', { length: 3 }).notNull(),
+    utcDay: varchar('utc_day', { length: 8 }).notNull(),
+    lastNumber: integer('last_number').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.prefix, table.utcDay] }),
+    check(
+      'commission_reference_counters_prefix_check',
+      sql`prefix IN ('COM','ADJ')`,
+    ),
+    check(
+      'commission_reference_counters_utc_day_check',
+      sql`utc_day ~ '^[0-9]{8}$'`,
+    ),
+    check(
+      'commission_reference_counters_last_number_check',
+      sql`last_number BETWEEN 1 AND 99999`,
+    ),
+  ],
+);
+
 export const commissionLedger = pgTable(
   'commission_ledger',
   {

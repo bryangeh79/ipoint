@@ -26,6 +26,7 @@ import {
   calculateCommission,
   type SourceRate,
 } from './commission-rate.js';
+import { commissionReference } from './public-reference.js';
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
@@ -572,7 +573,6 @@ export class MemberConsumptionCommissionService {
     // Create the ledger entry
     // ---------------------------------------------------------------
     const ledgerId = randomUUID();
-    const publicReference = await this.generatePublicReference(tx, generation);
 
     const rateSnapshot = {
       rateVersionId: rateVersion.id,
@@ -600,7 +600,7 @@ export class MemberConsumptionCommissionService {
 
     await tx.insert(commissionLedger).values({
       id: ledgerId,
-      publicReference,
+      publicReference: commissionReference('COM', now),
       beneficiaryId,
       sourceType: 'MEMBER_CONSUMPTION',
       sourceReference,
@@ -764,23 +764,6 @@ export class MemberConsumptionCommissionService {
         'SKIPPED_INELIGIBLE') as 'CREATED' | 'SKIPPED_INELIGIBLE' | 'FAILED',
       generations,
     };
-  }
-
-  /**
-   * Generate a public reference for a ledger entry.
-   *
-   * Format: COM-YYMMDD-XXXXX-GN where XXXXX is a random hex suffix.
-   */
-  private async generatePublicReference(
-    _tx: Queryable,
-    generation: number,
-  ): Promise<string> {
-    const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-    const suffix = Math.floor(Math.random() * 0xfffff)
-      .toString(16)
-      .toUpperCase()
-      .padStart(5, '0');
-    return `COM-${datePart}-${suffix}-G${generation}`;
   }
 }
 
