@@ -2179,3 +2179,7 @@ Bryan approved the proposed test implementation following the review at `b86cd11
 ## D-089 - A4 isolated checkout latency and stability (2026-12-15)
 
 Following A3 acceptance Bryan authorized A4 on the shared checkout at `e71b4c69`. Reproduce E3 with synthetic local data, apply reversible bottleneck reductions, verify existing alerts and preserve transaction, authorization and financial rules. No approval of a latency target, commercial change, external traffic or subsequent work. See [A4 measurements and remaining limitations](../06-phase-reports/post-v1/A4_CHECKOUT_PEAK_2026-12-15.md).
+
+## D-090 - A4b isolated checkout contention verification (2026-12-15)
+
+Bryan authorized a local follow-up to D-089 on the shared checkout at `b42ce4b0`. Keep the ten-connection baseline, compare bounded test-only pool sizes, exercise longer distributed traffic and settlement overlap, and reconcile retries and corrections. No approval to change defaults, transaction boundaries, operating rules or business terms. The synchronized tail remains unresolved, with separate evidence of wallet lock timeouts during settlement. See [A4b measurements](../06-phase-reports/post-v1/A4B_CHECKOUT_POOL_2026-12-15.md). No subsequent item authorized by this record.

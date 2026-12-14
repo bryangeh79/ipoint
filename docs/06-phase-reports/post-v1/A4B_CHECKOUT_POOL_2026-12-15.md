@@ -78,3 +78,30 @@ The owner requested one full refund for an already settled sale with a returning
 | Total commission MYR | 8,157.70 | 8,157.49 |
 
 The original accrual, available credit and new pending entry IDs stayed unchanged. Exactly one correction-linked wallet compensation and one 20.83 MCP credit linked to the original debit. One linked MYR −0.21 commission matched its original beneficiary, amount and rate snapshot/version. All 33,343 ledger references and economic keys distinct. Final available 765.710650, reversed 0.104160 and pending 1,246.837500 points. Both SQL audits still showed zero exceptions. No mismatch in points or MCP, MYR 0.00 difference.
+
+## Matched five-minute control and receipt recovery
+
+After the overlap run, use the separate, drained `ipoint_sixmonth_qa_a4_six_load` copy and run `control 18000 96 60 10`. The database name reflects only its earlier burst trial. Both five-minute runs explicitly used ten application connections. The control used the same next-day clock, buyers, shops, amounts, pacing and five worker loops with no settlement job. The observer does not poll when the job is absent. Paired comparison of all 29,055 rows by sequence, day, shop, buyer, cents, stored branch, member, purchase amount, cap, daily reward and debit found zero differences. Comparison of all 33,342 original commissions by sale, beneficiary, entry type, basis, rate and amount also found zero differences. Exclude the deliberate post-run reversal from this comparison.
+
+| Control measurement | Result |
+| --- | --- |
+| First completion | 18,000 / 18,000 in 300.017 s, 60.00/s, zero errors, including all 180 returning purchases |
+| Preview p50 / p95 / p99 | 11.7 / 14.6 / 18.2 ms |
+| Confirmation p50 / p95 / p99 | 23.7 / 28.6 / 35.1 ms |
+| Receipt p50 / p95 / p99 / max | 35.4 / 42.4 / 51.8 / 111.0 ms |
+| Returning receipt p99 | 61.2 ms |
+| Receipt acquisition p50 / p95 / p99 | 0 / 0.1 / 0.1 ms |
+| Other elapsed p50 / p95 / p99 | 35.4 / 42.4 / 51.8 ms |
+| Concurrency | Seven active sales at peak, zero sampled pool waiters |
+| Usage | Node 484 MiB RSS peak, 211.72 CPU s. PG 570.20 CPU s, 6.24 GiB container end |
+| Dispatch | 36,000 new, sampled peak 21 unfinished, five at completion, drained in 0.059 s |
+
+All 58,110 dispatches completed once in this copy. All 2,012.652310 points remained pending for 11,535 wallets, zero available or reversed, zero balance exceptions. No incomplete previews, mismatched audit trails, MCP differences, deadlocks or safety stops. Separate copies and sequential runs limit timing inference.
+
+On a third small synthetic fixture, Playwright Chromium used a 390 × 844 touch viewport, the merchant TransactionsPage in a local shell, authenticated test owner sessions and local Nest HTTP. The fixture applied RFC variant/version bits to generated UUIDs. For two MYR 100 purchases, cut the successful confirmation response after the server committed. In the first shop, a second click reused the original key and returned receipt 1. One sale, one plan, one 2.50 MCP debit. In the second, close the page offline, reconnect, open history and retrieve receipt 2 without resubmitting. One sale, one plan, one 5.00 MCP debit. Zero unexpected HTTP errors. These are post-commit connection losses, distinct from the pre-commit 55P03 failures. No physical handset, installed PWA or live wireless link was tested.
+
+## Disposition
+
+Keep the default pool and operating rules unchanged. Five minutes at 60 scheduled sales/s with commissions and no daily job is a demonstrated point on one host. It does not establish a safe ceiling, long-duration capacity, cross-host behavior, or a successful 10,050-store simultaneous launch. Under settlement the same rate was not error-free. There is no basis here for buying resources or raising connection limits. The wallet lock requires separate financial review of any proposed change to settlement transaction scope, restart and reversal invariants. More connections alone cannot release an existing row lock. Separate the peak queue problem from this contention in any follow-up.
+
+API build, simulation syntax, formatting and scoped Git checks passed. Independent read-only financial review informed the lock matching, recovery and refund checks. Product code, three app contracts, permissions, schemas, settlement boundaries and historical data unchanged. No new claim about unrelated type checks, broader regression suites, mobile hardware or external capacity. Work stops at A4b.
