@@ -21,6 +21,7 @@
  * @packageDocumentation
  */
 
+import { DispatchPaused } from './dispatch-control.js';
 import { activeAgentAt } from './commission-source.js';
 import {
   findSourceRate,
@@ -175,6 +176,8 @@ export class MerchantRecruitmentCommissionService {
         merchantBranchId: transactions.merchantBranchId,
         merchantAccountId: transactions.merchantAccountId,
         marketCode: markets.code,
+        marketId: transactions.marketId,
+        admitted: sql<boolean>`commission_dispatch_admit(${transactions.marketId},'MERCHANT_RECRUITMENT')`,
         currency: transactions.currency,
         status: transactions.status,
         confirmedAt: transactions.confirmedAt,
@@ -190,6 +193,8 @@ export class MerchantRecruitmentCommissionService {
     }
 
     const txn = txnRows[0]!;
+    if (txn.admitted === false)
+      throw new DispatchPaused(txn.marketId, 'MERCHANT_RECRUITMENT');
 
     if (txn.status !== 'CONFIRMED') {
       throw new Error(

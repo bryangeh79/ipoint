@@ -12,15 +12,21 @@ import { RateManagementService } from '../domain/commission/rate.service.js';
 import { AgentCommissionController } from '../controllers/agent-commission.controller.js';
 import { AdminCommissionController } from '../controllers/admin-commission.controller.js';
 import { AdminRateController } from '../controllers/admin-rate.controller.js';
+import {
+  CommissionDispatchController,
+  DispatchGuard,
+} from '../controllers/commission-dispatch.controller.js';
 
 @Module({
   imports: [DatabaseModule, AuthModule, PlatformAccessModule],
   controllers: [
+    CommissionDispatchController,
     AgentCommissionController,
     AdminCommissionController,
     AdminRateController,
   ],
   providers: [
+    DispatchGuard,
     AgentUpgradeCommissionService,
     MemberConsumptionCommissionService,
     MerchantRecruitmentCommissionService,

@@ -1005,6 +1005,7 @@ export const roleAssignments = pgTable(
 export const marketAccess = pgTable(
   'market_access',
   {
+    commissionDispatchControl: boolean('commission_dispatch_control').notNull().default(false),
     id: uuid('id').primaryKey().defaultRandom(),
     adminUserId: uuid('admin_user_id')
       .notNull()
@@ -1025,6 +1026,21 @@ export const marketAccess = pgTable(
       .where(sql`${table.revokedAt} is null`),
     index('market_access_admin_idx').on(table.adminUserId),
   ],
+);
+
+export const commissionDispatchControl = pgTable(
+  'commission_dispatch_control',
+  {
+    marketId: uuid('market_id').notNull().references(() => markets.id, { onDelete: 'restrict' }),
+    eventType: text('event_type').notNull(),
+    phase: text('phase').notNull(),
+    revision: integer('revision').notNull().default(0),
+    requestedBy: uuid('requested_by').references(() => adminUsers.id,{onDelete:'restrict'}),
+    reason: text('reason'),
+    reviewDigest: text('review_digest'),
+    updatedAt: utcTimestamp('updated_at').notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.marketId, table.eventType] })],
 );
 
 export const auditLogs = pgTable(
@@ -1059,6 +1075,8 @@ export const auditLogs = pgTable(
       table.occurredAt,
     ),
     index('audit_logs_market_time_idx').on(table.marketId, table.occurredAt),
+    uniqueIndex('commission_dispatch_command_once').on(table.marketId,table.requestId)
+      .where(sql`${table.entityType}='commission_dispatch_control' AND ${table.result}='SUCCESS' AND ${table.requestId} IS NOT NULL`),
   ],
 );
 
@@ -4265,6 +4283,7 @@ export const transactionCommissionDispatch = pgTable(
     lastError: text('last_error'),
     completionReason: text('completion_reason'),
     recoveryAt: utcTimestamp('recovery_at'),
+    claimUnstarted: boolean('claim_unstarted').notNull().default(false),
     createdAt: utcTimestamp('created_at').notNull().defaultNow(),
     completedAt: utcTimestamp('completed_at'),
   },

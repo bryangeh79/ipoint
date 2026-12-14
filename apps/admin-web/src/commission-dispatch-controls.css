@@ -1,0 +1,27 @@
+.commission-dispatch__scopes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+  gap: 1rem;
+  margin-block: 1rem;
+}
+
+.commission-dispatch__scopes > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.commission-dispatch__scopes h3 {
+  margin-block: 0 0.5rem;
+}
+
+.commission-dispatch__scopes [data-phase]:not([data-phase='RUNNING']) {
+  display: inline-block;
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.4rem;
+  background: var(--ip-color-warning-soft);
+  color: var(--ip-color-warning);
+}
+
+.commission-dispatch__scopes button {
+  margin-block-start: 0.75rem;
+}

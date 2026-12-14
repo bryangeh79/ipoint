@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { adminCommissionOpsApi } from './admin-api.js';
+import { DispatchControls } from './commission-dispatch-controls.js';
 import { useAdminSession } from './admin-session.js';
 import {
   canManageCommissionRates,
@@ -259,6 +260,17 @@ export function CommissionConfigPage() {
         description="Selected-market commission rates (frozen taxonomy). Rates are exact decimals (FIXED in the market currency, PERCENTAGE up to 100%, ≤10 technical decimals); the UI shows at most 6. Versions are immutable, activate at a future market-local 00:00, and never reprice historical commissions. Markets that are not ACTIVE stay blocked — no fallback."
       />
 
+      {marketId &&
+        configLoad.status === 'ready' &&
+        configLoad.config.market_id === marketId && (
+          <DispatchControls
+            key={marketId}
+            marketId={marketId}
+            canWrite={canWrite}
+            currency={currency}
+            marketCode={marketCode}
+          />
+        )}
       {message ? (
         <Alert
           tone={message.tone}

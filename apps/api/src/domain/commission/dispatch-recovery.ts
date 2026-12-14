@@ -101,7 +101,7 @@ export async function recordInterruption(
   waiting: boolean,
 ) {
   await tx.execute(sql`
-    UPDATE transaction_commission_dispatch SET last_error=${reason},
+    UPDATE transaction_commission_dispatch SET last_error=${reason},claim_unstarted=false,
       status=CASE WHEN ${waiting} THEN 'PENDING' ELSE status END,
       attempts=greatest(0,attempts-${waiting ? 1 : 0}),locked_at=NULL,locked_by=NULL
     WHERE id=${row.id}
@@ -134,7 +134,7 @@ export async function failDispatch(
       ? sql`now()`
       : sql`now()+interval '1 minute' * attempts`;
   await tx.execute(sql`
-    UPDATE transaction_commission_dispatch SET status=${terminal ? 'FAILED' : 'PENDING'},
+    UPDATE transaction_commission_dispatch SET status=${terminal ? 'FAILED' : 'PENDING'},claim_unstarted=false,
       available_at=${target}, recovery_at=${defer ? target : sql`recovery_at`},
       max_attempts=max_attempts+${defer && final ? 1 : 0},
       last_error=${failure.reason}, locked_at=NULL, locked_by=NULL
@@ -215,7 +215,7 @@ export async function completeDispatch(
     outcome === 'SKIPPED_NO_ORIGINAL_COMMISSION' ||
     outcome === 'ORIGINAL_COMMISSION_COMPENSATED';
   await tx.execute(sql`
-    UPDATE transaction_commission_dispatch SET status='COMPLETED',completed_at=now(),
+    UPDATE transaction_commission_dispatch SET status='COMPLETED',claim_unstarted=false,completed_at=now(),
       completion_reason=${corrected ? outcome : null},locked_at=NULL,locked_by=NULL
     WHERE id=${row.id}
   `);

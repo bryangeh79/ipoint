@@ -237,6 +237,17 @@ export const expectedSchema = {
     'granted_by_admin_user_id',
     'created_at',
     'revoked_at',
+    'commission_dispatch_control',
+  ],
+  commission_dispatch_control: [
+    'market_id',
+    'event_type',
+    'phase',
+    'revision',
+    'requested_by',
+    'reason',
+    'review_digest',
+    'updated_at',
   ],
   audit_logs: [
     'id',
@@ -1347,6 +1358,7 @@ export const expectedSchema = {
     'completed_at',
     'completion_reason',
     'recovery_at',
+    'claim_unstarted',
   ],
 
   // ─── Phase 6: Redemption Center (Canonical P6-S0) ────────────────────────

@@ -70,7 +70,7 @@ export const adminRedemptionOpsApi = new AdminRedemptionOpsApiClient(
 );
 /**
  * P7-S6D selected-market Admin Commission Rate Configuration client.
- * Self-contained addition; the market is validated server-side against the
+ * Shares the authenticated admin session with dispatch controls. Validate the
  * Current Admin Market on every request, and the SUPER_ADMIN-only rate
  * write carries a mandatory Idempotency-Key + reason. The create delegates
  * entirely to the secured Phase 5 owner command (D-054); the read exposes
@@ -78,7 +78,7 @@ export const adminRedemptionOpsApi = new AdminRedemptionOpsApiClient(
  * windows. Markets that are not ACTIVE stay blocked (no fallback).
  */
 export const adminCommissionOpsApi = new AdminCommissionOpsApiClient(
-  new ApiClient(apiBaseUrl),
+  operationsApi,
 );
 
 /**

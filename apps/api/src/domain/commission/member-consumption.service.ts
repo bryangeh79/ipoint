@@ -20,6 +20,7 @@
  * @packageDocumentation
  */
 
+import { DispatchPaused } from './dispatch-control.js';
 import { activeAgentAt, referralChainAt } from './commission-source.js';
 import {
   findSourceRate,
@@ -155,6 +156,8 @@ export class MemberConsumptionCommissionService {
         id: transactions.id,
         memberId: transactions.memberId,
         marketCode: markets.code,
+        marketId: transactions.marketId,
+        admitted: sql<boolean>`commission_dispatch_admit(${transactions.marketId},'MEMBER_CONSUMPTION')`,
         currency: transactions.currency,
         status: transactions.status,
         confirmedAt: transactions.confirmedAt,
@@ -170,6 +173,8 @@ export class MemberConsumptionCommissionService {
     }
 
     const txn = txnRows[0]!;
+    if (txn.admitted === false)
+      throw new DispatchPaused(txn.marketId, 'MEMBER_CONSUMPTION');
 
     if (txn.status !== 'CONFIRMED') {
       throw new Error(

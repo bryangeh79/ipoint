@@ -126,6 +126,7 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
       '0045_commission_reference_counters.sql',
       '0046_commission_reference_capacity.sql',
       '0047_commission_dispatch_recovery.sql',
+      '0048_commission_dispatch_control.sql',
     ]);
 
     const auditReferenceColumn = await connection.pool.query<{

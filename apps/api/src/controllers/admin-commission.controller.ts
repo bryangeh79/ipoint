@@ -49,6 +49,10 @@ import {
 import type { Request } from 'express';
 import { eq, sql } from 'drizzle-orm';
 import {
+  controlAudit,
+  DispatchPaused,
+} from '../domain/commission/dispatch-control.js';
+import {
   type DispatchRow,
   completeDispatch,
   verifyCommission,
@@ -286,50 +290,69 @@ export class AdminCommissionController {
         const owner = member
           ? this.memberConsumption
           : this.merchantRecruitment;
-        return this.database.runTransaction(async (tx) => {
-          // Use the worker's lock order. A racing claim loses its lease only
-          // when the original posting and the recovery audit both commit.
-          const {
-            rows: [dispatch],
-          } = await tx.execute<DispatchRow>(sql`
+        return this.database
+          .runTransaction(async (tx) => {
+            // Use the worker's lock order. A racing claim loses its lease only
+            // when the original posting and the recovery audit both commit.
+            const {
+              rows: [dispatch],
+            } = await tx.execute<DispatchRow>(sql`
             SELECT * FROM transaction_commission_dispatch WHERE transaction_id=${sourceReference}
               AND event_type=${member ? 'MEMBER_CONSUMPTION' : 'MERCHANT_RECRUITMENT'} FOR UPDATE
           `);
-          const {
-            rows: [sale],
-          } = await tx.execute<{ id: string; status: string }>(sql`
+            const {
+              rows: [sale],
+            } = await tx.execute<{ id: string; status: string }>(sql`
             SELECT t.id,t.status FROM transactions t JOIN markets m ON m.id=t.market_id
             WHERE t.id=${sourceReference} AND m.code=${selectedMarket} FOR UPDATE OF t
           `);
-          if (!sale)
-            throw new ForbiddenException('Source outside the selected market.');
-          if (sale.status !== 'CONFIRMED')
-            throw new ConflictException('Transaction is not confirmed.');
-          const result = await owner.processWithinTransaction(tx, sale.id);
-          if (dispatch) {
-            const outcome = await verifyCommission(
-              tx,
-              sale.id,
-              member,
-              result.processingId,
-            ).catch((error: unknown) => {
-              if (
-                error instanceof Error &&
-                [
-                  'COMMISSION_LEDGER_MISMATCH',
-                  'COMMISSION_PROCESSING_MISSING',
-                ].includes(error.message)
-              ) {
-                throw new ConflictException(
-                  'Commission evidence is inconsistent.',
-                );
-              }
-              throw error;
-            });
-            await completeDispatch(tx, dispatch, outcome, adminId);
-          }
-          return result;
-        });
+            if (!sale)
+              throw new ForbiddenException(
+                'Source outside the selected market.',
+              );
+            if (sale.status !== 'CONFIRMED')
+              throw new ConflictException('Transaction is not confirmed.');
+            const result = await owner.processWithinTransaction(tx, sale.id);
+            if (dispatch) {
+              const outcome = await verifyCommission(
+                tx,
+                sale.id,
+                member,
+                result.processingId,
+              ).catch((error: unknown) => {
+                if (
+                  error instanceof Error &&
+                  [
+                    'COMMISSION_LEDGER_MISMATCH',
+                    'COMMISSION_PROCESSING_MISSING',
+                  ].includes(error.message)
+                ) {
+                  throw new ConflictException(
+                    'Commission evidence is inconsistent.',
+                  );
+                }
+                throw error;
+              });
+              await completeDispatch(tx, dispatch, outcome, adminId);
+            }
+            return result;
+          })
+          .catch(async (error: unknown) => {
+            if (error instanceof DispatchPaused) {
+              await this.database.runTransaction((tx) =>
+                controlAudit(tx, {
+                  actor: adminId,
+                  marketId: error.marketId,
+                  family: error.family,
+                  action: 'REPROCESS',
+                  result: 'DENIED',
+                  reason: 'COMMISSION_DISPATCH_PAUSED',
+                  after: { sourceReference },
+                }),
+              );
+            }
+            throw error;
+          });
       }
       default:
         throw new BadRequestException({

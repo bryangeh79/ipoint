@@ -2965,6 +2965,35 @@ export interface AdminCommissionRateCreateResultDto {
   created_at: string;
 }
 
+export type DispatchFamily = 'MEMBER_CONSUMPTION' | 'MERCHANT_RECRUITMENT';
+export type DispatchAction = 'PAUSE' | 'REVIEW' | 'RESUME';
+export interface DispatchControlDto {
+  family: DispatchFamily;
+  phase: 'REQUESTED' | 'DRAINING' | 'PAUSED' | 'RUNNING';
+  revision: number;
+  requestedBy: string | null;
+  updatedAt: string | null;
+  reason: string | null;
+  pending: number;
+  claimed: number;
+  failed: number;
+  mine: boolean;
+  reviewed: boolean;
+  snapshot: null | {
+    digest: string;
+    pending: number;
+    posted: number;
+    failed: number;
+    claimed: number;
+    deferred: number;
+    earnings: string;
+    offsets: string;
+    gross: string;
+    net: string;
+    exceptions: number;
+  };
+}
+
 /**
  * P7-S6D Admin Commission Rate Configuration client.
  *
@@ -2982,6 +3011,41 @@ export interface AdminCommissionRateCreateResultDto {
  */
 export class AdminCommissionOpsApiClient {
   constructor(private readonly client: ApiClient) {}
+
+  async dispatchStatus(marketId: string) {
+    return (
+      await this.client.get<{
+        marketId: string;
+        controls: DispatchControlDto[];
+      }>(
+        `/admin/commission-ops/markets/${encodeURIComponent(marketId)}/dispatch`,
+      )
+    ).data;
+  }
+
+  async dispatchCommand(
+    marketId: string,
+    family: DispatchFamily,
+    input: {
+      action: DispatchAction;
+      revision: number;
+      reason: string;
+      digest?: string;
+    },
+    idempotencyKey: string,
+  ) {
+    return (
+      await this.client.post<
+        Pick<DispatchControlDto, 'family' | 'phase' | 'revision'> & {
+          marketId: string;
+        }
+      >(
+        `/admin/commission-ops/markets/${encodeURIComponent(marketId)}/dispatch/${family}`,
+        input,
+        { idempotencyKey },
+      )
+    ).data;
+  }
 
   /** Selected-market commission rate configuration + definitions. */
   async listRates(marketId: string): Promise<AdminCommissionRateListDto> {

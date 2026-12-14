@@ -21,6 +21,10 @@ import { ConfigService } from '../config/config.service.js';
 import { MemberConsumptionCommissionService } from '../domain/commission/member-consumption.service.js';
 import { MerchantRecruitmentCommissionService } from '../domain/commission/merchant-recruitment.service.js';
 import { sql } from 'drizzle-orm';
+import {
+  advancePauses,
+  DispatchPaused,
+} from '../domain/commission/dispatch-control.js';
 
 import {
   type DispatchRow,
@@ -110,10 +114,14 @@ export class TransactionCommissionOutboxWorker implements OnModuleInit {
     // Skip in-flight rows held by healthy workers. A stale lease consumes the
     // original claim and cannot mint a second UTC recovery window.
     await this.database.runTransaction(async (tx) => {
+      await advancePauses(tx);
       const stale = await tx.execute<DispatchRow>(sql`
-        SELECT * FROM transaction_commission_dispatch WHERE status='PROCESSING'
+        SELECT d.* FROM transaction_commission_dispatch d
+        JOIN transactions t ON t.id=d.transaction_id WHERE d.status='PROCESSING'
+          AND (NOT d.claim_unstarted OR NOT EXISTS (SELECT FROM commission_dispatch_control c WHERE c.market_id=t.market_id
+            AND c.event_type=d.event_type AND c.phase<>'RUNNING'))
           AND locked_at < now() - interval '${sql.raw(String(STALE_LOCK_MINUTES))} minutes'
-        ORDER BY locked_at,id LIMIT ${BATCH_SIZE} FOR UPDATE SKIP LOCKED
+        ORDER BY locked_at,d.id LIMIT ${BATCH_SIZE} FOR UPDATE OF d SKIP LOCKED
       `);
       for (const row of stale.rows)
         await this.recordFailure(tx, row, {
@@ -127,6 +135,7 @@ export class TransactionCommissionOutboxWorker implements OnModuleInit {
     const result = await db.execute<DispatchRow>(sql`
       UPDATE transaction_commission_dispatch
       SET status = 'PROCESSING',
+          claim_unstarted = true,
           locked_at = now(),
           locked_by = ${lease},
           attempts = attempts + 1
@@ -136,6 +145,7 @@ export class TransactionCommissionOutboxWorker implements OnModuleInit {
         WHERE d.status = 'PENDING' AND d.attempts < d.max_attempts
           AND t.status NOT IN ('REFUND_REQUESTED', 'REVERSAL_REQUESTED')
           AND d.available_at <= now()
+          AND commission_dispatch_admit(t.market_id,d.event_type)
         ORDER BY d.available_at, d.id
         LIMIT ${BATCH_SIZE}
         FOR UPDATE OF d SKIP LOCKED
@@ -166,6 +176,14 @@ export class TransactionCommissionOutboxWorker implements OnModuleInit {
     // Recheck under lock unless we already observed a terminal correction.
     let interruptedPosting = true;
     try {
+      // Durable boundary: only a lease which has never started can be returned
+      // by the drain. An interrupted attempt still follows A2 lease recovery.
+      const started = await this.database.db.execute(sql`
+        UPDATE transaction_commission_dispatch d SET claim_unstarted=false FROM transactions t
+        WHERE d.id=${row.id} AND d.status='PROCESSING' AND d.locked_by=${lease}
+          AND t.id=d.transaction_id AND commission_dispatch_admit(t.market_id,d.event_type)
+      `);
+      if (!started.rowCount) return false;
       return await this.database.runTransaction(async (tx) => {
         const owned = await tx.execute(sql`
           SELECT id FROM transaction_commission_dispatch
@@ -215,6 +233,13 @@ export class TransactionCommissionOutboxWorker implements OnModuleInit {
         return true;
       });
     } catch (error) {
+      if (error instanceof DispatchPaused) {
+        await this.database.db.execute(sql`
+          UPDATE transaction_commission_dispatch SET status='PENDING',attempts=attempts-1,
+            locked_at=NULL, locked_by=NULL WHERE id=${row.id} AND status='PROCESSING' AND locked_by=${lease}
+        `);
+        return false;
+      }
       const failure = dispatchFailure(error);
       this.logger.error(`Dispatch ${row.id} failed: ${failure.reason}`);
       await this.database.runTransaction(async (tx) => {
