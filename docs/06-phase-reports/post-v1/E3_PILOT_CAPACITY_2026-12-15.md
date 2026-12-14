@@ -27,3 +27,30 @@ One mobile checkout at each of six stores using packages A through F including t
 | December 17 | Five credits 0.225 points. No credit to the refunded plan. Closing available 0.45 points and pending zero. Repeating the job added zero. |
 
 The transaction, fee, reward and commission oracle used the fixture tier, amount and referral identities. Ten public references and ten business keys were distinct, with zero posting differences. The isolated probes were allowed to proceed for diagnosis only. Gate 0 and the operational pause gap remain open.
+
+## Gate 3 — staged capacity, same-host diagnostics
+
+One local Node process per stage, normal 10-connection application pool, one disposable PostgreSQL 17 instance capped at six CPUs and 12 GiB RAM, 9 GiB tmpfs storage. The hardware, cache, loopback and memory disk are unlike production. All stages ran sequentially. Direct backend calls exclude browser, HTTP, authentication and WAN costs. There were 1,000,000 member, profile and QR rows, 10,050 distinct merchant owners, stores, package assignments and MCP accounts. Most members were inactive in this run. The original 1,500 had the deep referral fixture. Added buyers had no upstream links. Most added stores shared one synthetic recruiter, with every ninth unassigned. The six test packages and synthetic successor commission rates came from the existing simulation. No paid business activity was involved.
+
+| Stage | Calls | Peak in flight | Completed/s | p95 / p99 ms | Unexpected errors |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Member lookup, 100k members | 500 | 20 | 3,017 | 7.4 / 22.4 | 0 |
+| Member lookup, 1m members | 500 | 20 | 2,927 | 7.8 / 22.4 | 0 |
+| Member lookup, 1m members | 10,050 | 250 | 3,552 | 76.4 / 79.4 | 0 |
+| One simultaneous lookup per store | 10,050 | 10,050 | 3,536 | 2,735.8 / 2,780.5 | 0 |
+| One sale per store per ten minutes, 20 s sample | 335 | 2 | 16.76 | 45.5 / 56.7 | 0 |
+| One sale per store per five minutes, 20 s sample | 670 | 4 | 33.49 | 41.0 / 65.5 | 0 |
+| Continuous checkout, 64 callers | 1,005 | 64 | 161.79 | 516.1 / 523.3 | 0 |
+| Synchronized checkout, one distinct buyer per store | 10,050 | 10,050 | 164.65 | 60,883 / 60,903.2 | 0 |
+
+The sale timers include preview, confirmation and a QA bookkeeping insert. In the synchronized burst the last step queued behind application calls. It is not a customer wait measurement. In the same burst the preview step measured 21,569.6 / 22,138.1 ms and the confirmation step 36,865.1 / 37,811.2 ms at p95 / p99. The stored interval from preview timestamp to confirmation timestamp was 58,392 / 59,904 ms, excluding final response delivery. Preview timestamps spanned 129 ms. The 10,050 logical calls were multiplexed through ten connections, with 10,040 queued. This does not represent 10,050 simultaneous database connections or physical phones. The burst took 61.04 seconds including bookkeeping. Peak sampled Node RSS was 765 MiB. PostgreSQL container samples during the burst reached 311% CPU (about 3.1 cores) and 2.58 GiB including memory-backed storage. These observations are not sustained capacity limits.
+
+Before refunds the 12,060 confirmed sales across 10,050 stores and 11,550 buyers grossed MYR 2,110,415.10. There were 12,060 distinct numbers, MCP ledger debits and reward plans. Net debits were 272,602.61 MCP with zero branch balance mismatches. Dispatch polling was intentionally held throughout write tests to measure backlog recovery separately. The short samples do not test sustained joint checkout, worker and settlement load.
+
+### Dispatch interruption and capacity implications
+
+Ten concurrent polling loops drained the 24,120-event backlog. An isolated test connection held a lock. Only the blocked statement in the disposable load database was cancelled after checking its exact blocking connection. Nine of the first ten events completed. One recorded an error and waited through normal backoff. At 59.04 s all other events were complete. At 60.27 s the retry succeeded, with zero pending, terminal or missing events. Batch p95 / p99 were 359 / 443 ms for the bulk drain, up to ten items per batch. This is an isolated queue drain with no new arrivals.
+
+The oracle independently joined beneficiaries, source IDs, economic types, bases and rounded amounts. All 11,561 expected earnings had unique public numbers and unique economic keys. G1 MYR 184.50, G2 MYR 96.89 and recruitment MYR 2,315.51 totalled MYR 2,596.90, difference MYR 0.00.
+
+For sizing only, the synthetic mix used 11,561 / 12,060 COM numbers per sale before refunds. If every store averaged one sale per ten minutes for ten hours, that mix would imply 603,000 sales and 578,050 original earnings, filling a fresh 99,999 counter in about 104 minutes. At one per five minutes this becomes 1,156,100 earnings and about 52 minutes. These projections exclude reversals, adjustments, other markets and changing referral mix. The 20-second paced samples cannot establish actual sustained capacity. The observed latency and shared number space both block a readiness claim.
