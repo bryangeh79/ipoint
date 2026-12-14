@@ -137,6 +137,10 @@ export class JobSchedulerService
          WHERE market_id = ${market.id} AND status IN ('SCHEDULED','ACTIVE')
            AND next_settlement_business_date <= ${datePart}::date
         UNION
+        SELECT local_business_date::text FROM daily_job_runs
+         WHERE market_id = ${market.id} AND job_type = ${JOB_TYPE_DAILY_REWARD_ACCRUAL}
+           AND status = 'RUNNING' AND local_business_date <= ${datePart}::date
+        UNION
         SELECT ${datePart}::date::text WHERE NOT EXISTS (SELECT 1 FROM daily_job_runs
           WHERE market_id = ${market.id} AND job_type = ${JOB_TYPE_DAILY_REWARD_ACCRUAL}
             AND local_business_date = ${datePart}::date AND status = 'COMPLETED')

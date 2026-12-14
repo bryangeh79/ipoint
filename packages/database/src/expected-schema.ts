@@ -1000,6 +1000,8 @@ export const expectedSchema = {
     'error_detail',
     'created_at',
     'updated_at',
+    'settlement_timezone',
+    'tracked_only',
   ],
 
   // ─── Phase 3: Reward Daily Accruals ─────────────────────────────────

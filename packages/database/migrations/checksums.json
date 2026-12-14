@@ -47,5 +47,6 @@
   "0045_commission_reference_counters.sql": "38e2adc331195078351e25d65422f1eb1af7990501ceb80dd54d1c0e5bad9c08",
   "0046_commission_reference_capacity.sql": "1340efc7b2d3cc916e6322feffb2319ab5bb609736d680c8f0182faf31df7dfd",
   "0047_commission_dispatch_recovery.sql": "cd6f1791a7b0ff8c94e1671f5a23293fe7219a8cc738b943fe66bae3d132cfba",
-  "0048_commission_dispatch_control.sql": "47f1a47c37fed2bfe0da81db7205444fd4f5150debcc3efeddc0454902d4f3d2"
+  "0048_commission_dispatch_control.sql": "47f1a47c37fed2bfe0da81db7205444fd4f5150debcc3efeddc0454902d4f3d2",
+  "0049_daily_settlement_checkpoint.sql": "076111a80813310451ea4ae6d611bad4124e08dc8927ca5ee3dc7a8478c10f88"
 }

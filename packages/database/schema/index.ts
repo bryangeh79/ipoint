@@ -3196,6 +3196,8 @@ export const dailyJobRuns = pgTable(
       .references(() => markets.id, { onDelete: 'restrict' }),
     localBusinessDate: date('local_business_date').notNull(),
     status: dailyJobStatus('status').notNull().default('PENDING'),
+    settlementTimezone: text('settlement_timezone'),
+    trackedOnly: boolean('tracked_only'),
     startedAt: utcTimestamp('started_at'),
     completedAt: utcTimestamp('completed_at'),
     totalEntitlements: integer('total_entitlements').notNull().default(0),

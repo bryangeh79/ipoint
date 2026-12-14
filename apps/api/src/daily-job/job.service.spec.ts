@@ -9,6 +9,14 @@ import {
 } from './job.errors.js';
 import { JOB_TYPE_DAILY_REWARD_ACCRUAL } from './job.types.js';
 
+vi.mock('./settlement-session.js', () => ({
+  withSettlementSession: (
+    transaction: DatabaseService['runTransaction'],
+    _params: unknown,
+    run: (tx: DatabaseService['runTransaction']) => Promise<unknown>,
+  ) => run(transaction),
+}));
+
 // ---------------------------------------------------------------------------
 // Test Fixtures
 // ---------------------------------------------------------------------------
@@ -191,6 +199,8 @@ function createMockDb() {
     get(_t, prop: string | symbol) {
       if (prop === 'then')
         return (resolve: (v: unknown) => void) => next().then(resolve);
+      if (prop === 'transaction')
+        return (cb: (tx: unknown) => unknown) => cb(chain);
       if (typeof prop !== 'string') return undefined;
       // All query builder methods return the chain
       return terminal(prop);
@@ -212,6 +222,7 @@ function makeServiceWithTx(
 ) {
   return new JobService({
     db: {} as any,
+    pool: txFn,
     runTransaction: txFn,
   } as unknown as DatabaseService);
 }
@@ -644,9 +655,7 @@ describe('JobService', () => {
       // update to COMPLETED
       tx.returning.mockResolvedValueOnce([{ ...newRun, status: 'COMPLETED' }]);
 
-      // Both the outer (retryFailedItems) and inner (processDailyAccruals)
-      // calls share the same tx mock, since the service uses a single
-      // runTransaction mock that calls back with tx.
+      // The eligibility read finishes before the settlement session begins.
       const svc = makeServiceWithTx((cb) => {
         // The transaction callback receives tx as the transaction object
         return cb(tx);

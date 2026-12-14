@@ -16,6 +16,7 @@ import {
 } from '@ipoint/database';
 import { DatabaseService } from '../database/database.service.js';
 import { resolveLocalMidnight } from '../admin-reward/admin-reward.service.js';
+import { withSettlementSession } from './settlement-session.js';
 import { settlePurchaseReward } from './purchase-reward-settlement.js';
 import {
   JOB_TYPE_DAILY_REWARD_ACCRUAL,
@@ -38,8 +39,13 @@ Decimal.set({ rounding: 3, precision: 50 });
 
 type DbTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
+const PLAN_BATCH_SIZE = 32;
+type PlanCursor = Pick<EligibleRewardPlan, 'memberId' | 'id'>;
+
 @Injectable()
 export class JobService {
+  private readonly marketRuns = new Map<string, Promise<void>>();
+
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,
   ) {}
@@ -218,165 +224,174 @@ export class JobService {
     failedCount: number;
     results: DailyAccrualResult[];
   }> {
-    return this.database.runTransaction(async (tx) => {
-      // 1. Create job run record
-      const jobRun = await this.createJobRunInTx(tx, params);
-      if (jobRun.status === 'COMPLETED') {
-        const [due] = await tx
-          .select({ id: rewardPlans.id })
-          .from(rewardPlans)
-          .where(
-            and(
-              eq(rewardPlans.marketId, params.marketId),
-              eq(
-                rewardPlans.nextSettlementBusinessDate,
-                params.localBusinessDate,
-              ),
-              sql`${rewardPlans.status} IN ('SCHEDULED','ACTIVE')`,
-            ),
-          )
-          .limit(1);
-        if (!due)
-          return {
-            jobRunId: jobRun.id,
-            processedCount: 0,
-            failedCount: 0,
-            results: [],
-          };
-      }
-
-      // Update to RUNNING
-      const [runningRun] = await tx
-        .update(dailyJobRuns)
-        .set({
-          status: 'RUNNING',
-          startedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(dailyJobRuns.id, jobRun.id))
-        .returning();
-
-      if (!runningRun) throw jobRunNotFoundError();
-
-      // 2. Fetch the market timezone for date calculations
-      const [market] = await tx
-        .select({ timezone: markets.timezone, id: markets.id })
-        .from(markets)
-        .where(eq(markets.id, params.marketId))
-        .limit(1)
-        .for('no key update');
-
-      if (!market) {
-        throw new Error(`Market ${params.marketId} not found`);
-      }
-
-      // 3. Scan eligible reward plans
-      const eligibility = { ...params, marketTimezone: market.timezone };
-      const eligiblePlans = await this.scanEligiblePlansInTx(
-        tx,
-        eligibility,
-        jobRun.status === 'COMPLETED',
-      );
-
-      if (eligiblePlans.length === 0) {
-        // No eligible plans — mark as completed with zero counts
-        await tx
-          .update(dailyJobRuns)
-          .set({
-            status: 'COMPLETED',
-            completedAt: new Date(),
-            totalEntitlements: jobRun.processedCount,
-            processedCount: jobRun.processedCount,
-            failedCount: 0,
-            updatedAt: new Date(),
-          })
-          .where(eq(dailyJobRuns.id, jobRun.id));
-
-        return {
-          jobRunId: jobRun.id,
-          processedCount: 0,
-          failedCount: 0,
-          results: [],
-        };
-      }
-
-      const totalEligible = eligiblePlans.length;
-      const midnight = eligiblePlans.some((plan) => plan.purchase)
-        ? resolveLocalMidnight(params.localBusinessDate, market.timezone)
-        : null;
-      let processedCount = 0;
-      let failedCount = 0;
-      const results: DailyAccrualResult[] = [];
-
-      // 4. Process each eligible plan
-      for (const plan of eligiblePlans) {
-        try {
-          if (plan.purchase) {
-            if (!midnight || midnight.getTime() > Date.now()) {
-              throw new Error(
-                'The reward business day has no eligible market-local midnight yet.',
-              );
-            }
-            const purchase = plan.purchase;
-            const accrual = await settlePurchaseReward(
-              tx,
-              plan,
-              purchase,
-              eligibility,
-              midnight,
-            );
-            results.push({
-              accrual: accrual ? this.mapAccrual(accrual) : null,
-            });
-            // Zero-rate and already-closed plans have no new monetary entry.
-            processedCount += 1;
-            continue;
-          }
-          const result = await this.processSinglePlanInTx(
-            tx,
-            plan,
-            params,
-            market.timezone,
-          );
-          results.push(result);
-          if (result.accrual) {
-            processedCount++;
-          } else {
-            failedCount++;
-          }
-        } catch (err) {
-          results.push({
-            accrual: null,
-            error: err instanceof Error ? err.message : String(err),
-          });
-          failedCount++;
-        }
-      }
-
-      // 5. Update job run as completed
-      await tx
-        .update(dailyJobRuns)
-        .set({
-          status: failedCount > 0 ? 'FAILED' : 'COMPLETED',
-          completedAt: new Date(),
-          totalEntitlements: jobRun.processedCount + totalEligible,
-          processedCount: jobRun.processedCount + processedCount,
-          failedCount,
-          errorDetail:
-            failedCount > 0
-              ? `Processed ${processedCount}/${totalEligible} plans. ${failedCount} failed.`
-              : null,
-          updatedAt: new Date(),
-        })
-        .where(eq(dailyJobRuns.id, jobRun.id));
-
-      return {
-        jobRunId: jobRun.id,
-        processedCount,
-        failedCount,
-        results,
-      };
+    // Queue same-market callers here before borrowing a pool slot. The
+    // database lock still coordinates independent application instances.
+    const key = params.marketId.toLowerCase();
+    const previous = this.marketRuns.get(key);
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    this.marketRuns.set(key, next);
+    try {
+      await previous;
+      return await this.settleMarket(params);
+    } finally {
+      release();
+      if (this.marketRuns.get(key) === next) this.marketRuns.delete(key);
+    }
+  }
+
+  private async settleMarket(params: ProcessDailyAccrualsParams) {
+    return withSettlementSession(
+      this.database.pool,
+      params,
+      async (transaction) => {
+        const results: DailyAccrualResult[] = [];
+        let processedCount = 0;
+        let failedCount = 0;
+        let cursor: PlanCursor | undefined;
+        let run: typeof dailyJobRuns.$inferSelect | undefined;
+        let timezone: string | undefined;
+        do {
+          await transaction(async (tx) => {
+            const jobRun = run ?? (await this.createJobRunInTx(tx, params));
+            if (!run) {
+              run = jobRun;
+              if (jobRun.status === 'COMPLETED') {
+                const [due] = await tx
+                  .select({ id: rewardPlans.id })
+                  .from(rewardPlans)
+                  .where(
+                    and(
+                      eq(rewardPlans.marketId, params.marketId),
+                      eq(
+                        rewardPlans.nextSettlementBusinessDate,
+                        params.localBusinessDate,
+                      ),
+                      sql`${rewardPlans.status} IN ('SCHEDULED','ACTIVE')`,
+                    ),
+                  )
+                  .limit(1);
+                if (!due) return;
+              }
+              const [runningRun] = await tx
+                .update(dailyJobRuns)
+                .set({
+                  status: 'RUNNING',
+                  startedAt:
+                    jobRun.status === 'RUNNING' ? jobRun.startedAt : new Date(),
+                  completedAt: null,
+                  updatedAt: new Date(),
+                })
+                .where(eq(dailyJobRuns.id, jobRun.id))
+                .returning();
+              if (!runningRun) throw jobRunNotFoundError();
+            }
+            const [market] = await tx
+              .select({ timezone: markets.timezone, id: markets.id })
+              .from(markets)
+              .where(eq(markets.id, params.marketId))
+              .limit(1)
+              .for('no key update');
+            if (!market) throw new Error(`Market ${params.marketId} not found`);
+            // Never change the effective midnight or widen a catch-up scan
+            // when the same run is resumed in another process.
+            timezone ??= jobRun.settlementTimezone ?? market.timezone;
+            const trackedOnly =
+              jobRun.status === 'COMPLETED' || jobRun.trackedOnly === true;
+            const eligibility = { ...params, marketTimezone: timezone };
+            const page = await this.scanEligiblePlansInTx(
+              tx,
+              eligibility,
+              trackedOnly,
+              cursor,
+            );
+            const eligiblePlans = page.plans;
+            const midnight = eligiblePlans.some((plan) => plan.purchase)
+              ? resolveLocalMidnight(
+                  params.localBusinessDate,
+                  eligibility.marketTimezone,
+                )
+              : null;
+
+            // 4. Process each eligible plan
+            for (const plan of eligiblePlans) {
+              try {
+                if (plan.purchase) {
+                  if (!midnight || midnight.getTime() > Date.now()) {
+                    throw new Error(
+                      'The reward business day has no eligible market-local midnight yet.',
+                    );
+                  }
+                  const purchase = plan.purchase;
+                  const accrual = await settlePurchaseReward(
+                    tx,
+                    plan,
+                    purchase,
+                    eligibility,
+                    midnight,
+                  );
+                  results.push({
+                    accrual: accrual ? this.mapAccrual(accrual) : null,
+                  });
+                  // Zero-rate and already-closed plans have no new monetary entry.
+                  processedCount += 1;
+                  continue;
+                }
+                const result = await tx.transaction(async (savepoint) => {
+                  const item = await this.processSinglePlanInTx(
+                    savepoint,
+                    plan,
+                    params,
+                    eligibility.marketTimezone,
+                  );
+                  // A logical wallet failure after an accrual insert must also roll it back.
+                  if (!item.accrual)
+                    throw new Error(item.error ?? 'Daily accrual failed.');
+                  return item;
+                });
+                results.push(result);
+                processedCount++;
+              } catch (err) {
+                results.push({
+                  accrual: null,
+                  error: err instanceof Error ? err.message : String(err),
+                });
+                failedCount++;
+              }
+            }
+
+            // Count only committed successes on restart. Failed items are selected
+            // again from plan checkpoints and accrual history on the next run.
+            cursor = page.next;
+            const posted = jobRun.processedCount + processedCount;
+            await tx
+              .update(dailyJobRuns)
+              .set({
+                status: cursor
+                  ? 'RUNNING'
+                  : failedCount
+                    ? 'FAILED'
+                    : 'COMPLETED',
+                completedAt: cursor ? null : new Date(),
+                settlementTimezone: eligibility.marketTimezone,
+                trackedOnly,
+                totalEntitlements: posted + failedCount,
+                processedCount: posted,
+                failedCount,
+                errorDetail: failedCount
+                  ? `Processed ${processedCount}/${results.length} plans. ${failedCount} failed.`
+                  : null,
+                updatedAt: new Date(),
+              })
+              .where(eq(dailyJobRuns.id, jobRun.id));
+          });
+        } while (cursor);
+        if (!run) throw jobRunNotFoundError();
+        return { jobRunId: run.id, processedCount, failedCount, results };
+      },
+    );
   }
 
   /**
@@ -416,6 +431,8 @@ export class JobService {
 
       if (existing[0]) {
         if (
+          // The market session lock fences a previous worker across all dates.
+          existing[0].status === 'RUNNING' ||
           existing[0].status === 'COMPLETED' ||
           existing[0].status === 'FAILED'
         )
@@ -439,7 +456,8 @@ export class JobService {
     tx: DbTransaction,
     params: ProcessDailyAccrualsParams,
     onlyTrackedDay: boolean,
-  ): Promise<EligibleRewardPlan[]> {
+    cursor?: PlanCursor,
+  ): Promise<{ plans: EligibleRewardPlan[]; next?: PlanCursor }> {
     const rows = await tx
       .select({
         id: rewardPlans.id,
@@ -481,6 +499,9 @@ export class JobService {
       .where(
         and(
           eq(rewardPlans.marketId, params.marketId),
+          cursor
+            ? sql`(${rewardPlans.memberId}, ${rewardPlans.id}) > (${cursor.memberId}::uuid, ${cursor.id}::uuid)`
+            : undefined,
           onlyTrackedDay
             ? eq(
                 rewardPlans.nextSettlementBusinessDate,
@@ -502,13 +523,14 @@ export class JobService {
         ),
       )
       .orderBy(rewardPlans.memberId, rewardPlans.id)
+      .limit(PLAN_BATCH_SIZE)
       .for('update', { of: rewardPlans });
 
     // Filter out plans that already have an accrual for this date
     // (idempotency — same-day duplicate prevention)
     const planIds = rows.map((r) => r.id);
 
-    if (planIds.length === 0) return [];
+    if (planIds.length === 0) return { plans: [] };
 
     const existingAccruals = await tx
       .select({ rewardPlanId: rewardDailyAccruals.rewardPlanId })
@@ -524,18 +546,25 @@ export class JobService {
       existingAccruals.map((a) => a.rewardPlanId),
     );
 
-    return rows
-      .filter((r) => !existingPlanIds.has(r.id))
-      .map((r) => ({
-        id: r.id,
-        memberId: r.memberId,
-        marketId: r.marketId,
-        ruleVersionId: r.ruleVersionId,
-        totalEarned: r.totalEarned,
-        capAmount: r.capAmount,
-        snapshot: r.snapshot as Record<string, unknown> | null,
-        purchase: r.purchase,
-      }));
+    // Advance past successes, failures and replayed rows alike.
+    const last = rows[rows.length - 1];
+    return {
+      ...(last && rows.length === PLAN_BATCH_SIZE
+        ? { next: { memberId: last.memberId, id: last.id } }
+        : {}),
+      plans: rows
+        .filter((r) => !existingPlanIds.has(r.id))
+        .map((r) => ({
+          id: r.id,
+          memberId: r.memberId,
+          marketId: r.marketId,
+          ruleVersionId: r.ruleVersionId,
+          totalEarned: r.totalEarned,
+          capAmount: r.capAmount,
+          snapshot: r.snapshot as Record<string, unknown> | null,
+          purchase: r.purchase,
+        })),
+    };
   }
 
   /**
@@ -835,7 +864,7 @@ export class JobService {
     succeeded: number;
     failed: number;
   }> {
-    return this.database.runTransaction(async (tx) => {
+    const params = await this.database.runTransaction(async (tx) => {
       const [jobRun] = await tx
         .select()
         .from(dailyJobRuns)
@@ -862,19 +891,19 @@ export class JobService {
         throw new Error(`Market ${jobRun.marketId} not found`);
       }
 
-      // Re-process with same params — idempotent accruals will be skipped
-      const result = await this.processDailyAccruals({
+      return {
         marketId: jobRun.marketId,
         localBusinessDate: jobRun.localBusinessDate,
         marketTimezone: marketRow.timezone,
-      });
-
-      return {
-        retried: result.processedCount + result.failedCount,
-        succeeded: result.processedCount,
-        failed: result.failedCount,
       };
     });
+    // Release the read transaction before acquiring the dedicated session.
+    const result = await this.processDailyAccruals(params);
+    return {
+      retried: result.processedCount + result.failedCount,
+      succeeded: result.processedCount,
+      failed: result.failedCount,
+    };
   }
 
   // ─── Mappers ────────────────────────────────────────────────────────
