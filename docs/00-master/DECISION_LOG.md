@@ -2175,3 +2175,7 @@ Bryan authorized the next mandatory item after A1. Recover known temporary trans
 ## D-088 - A3 emergency commission holds and dual release in isolated testing (2026-12-15)
 
 Bryan approved the proposed test implementation following the review at `b86cd112`. Scope the hold separately to member consumption and merchant recruitment per market. Only a SUPER_ADMIN explicitly granted the dedicated right in that market may request a hold. The requester reconciles the paused scope and a different equally authorized administrator approves release against current evidence. Default deny, shared durable draining, no manual bypass. Checkout, refunds, activation rewards and other scopes continue. This authority covers isolated A3 work only. No real assignments, financial policy changes, historical edits or subsequent item. See [A3 evidence](../06-phase-reports/post-v1/A3_COMMISSION_CONTROL_2026-12-15.md).
+
+## D-089 - A4 isolated checkout latency and stability (2026-12-15)
+
+Following A3 acceptance Bryan authorized A4 on the shared checkout at `e71b4c69`. Reproduce E3 with synthetic local data, apply reversible bottleneck reductions, verify existing alerts and preserve transaction, authorization and financial rules. No approval of a latency target, commercial change, external traffic or subsequent work. See [A4 measurements and remaining limitations](../06-phase-reports/post-v1/A4_CHECKOUT_PEAK_2026-12-15.md).
