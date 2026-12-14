@@ -2,9 +2,11 @@
 
 > **Purpose:** A single entry point for any new agent taking over this repository. Read this file FIRST (after AGENTS.md) to know exactly where the project stands, what is done, what is missing, and what is allowed next.
 > **Status:** `IPOINT_V1_ENGINEERING_COMPLETE` (D-083, 2026-08-12) - iPoint V1 engineering is COMPLETE and FROZEN.
-> **Last updated:** 2026-12-08 | **Maintained by:** OpenClaw (project GM). Update this file at every major state change; always reference decision IDs (D-xxx).
+> **Last updated:** 2026-12-15 | **Maintained by:** OpenClaw (project GM). Update this file at every major state change; always reference decision IDs (D-xxx).
 
 ---
+
+**A2 verified in isolation, December 15, 2026 (D-087).** Commit `23694e8f` adds migration 0047, one bounded UTC recovery window and evidence-based dispatch reconciliation on automatic and authorized manual recovery. A1 failures were reproduced and reconciled individually without rewriting earnings. A 100-sale race recovered all 200 dispatches once. Refunds matched 200 originals with zero commission, MCP and wallet differences. Older FAILED events still require explicit review. See [A2 tests, audit semantics and limits](../06-phase-reports/post-v1/A2_COMMISSION_RECOVERY_2026-12-15.md). No A3 work started.
 
 **A1 implemented and verified in isolation, December 15, 2026 (D-086).** Bryan authorized the compatible EXT-017 revision. Commit `63036860` adds migration 0046 and local capacity alerts. COM retains 00001–99999 then 00100000–99999999 per UTC day. ADJ stays five digits. Existing identifiers are unchanged. Direct tests allocated 100,500 consecutive numbers, and both 7,347-entry replays reconciled to MYR 1,054.54 with zero difference. Old-to-new refunds matched all 60 offsets. See [A1 verification, probe, compatibility and rollback limits](../06-phase-reports/post-v1/A1_COMMISSION_CAPACITY_2026-12-15.md). No deployment or scheduled notification. Other launch gates remain open.
 

@@ -2167,3 +2167,7 @@ Bryan agreed to sign off the software using the existing automated evidence and 
 ## D-086 - A1 compatible commission capacity and internal warning (2026-12-15)
 
 Bryan delegated the format decision and authorized the A1 proposal recorded at `4d56c621`. Amend only EXT-017. From migration 0046, COM positions 1–99,999 per UTC day keep five digits, followed by eight digits for 100,000–99,999,999. Preserve all existing references and ledger history. ADJ-021 stays at five digits. Use the existing internal monitoring probe for configurable warnings without outbound notifications. No deployment, repricing, historical rewrite, recovery workflow or other gate is authorized by this decision.
+
+## D-087 - A2 bounded UTC recovery for transaction commissions (2026-12-15)
+
+Bryan authorized the next mandatory item after A1. Recover known temporary transaction commission failures across UTC days, reconcile the original dispatch on verified automatic or authorized manual success, and retain failure and recovery history. Keep D-084 correction semantics and existing business terms. The engineering limit is one deferred claim per dispatch. No bulk historical repair, changes to rates or formulas, or authority for A3. See the [A2 record](../06-phase-reports/post-v1/A2_COMMISSION_RECOVERY_2026-12-15.md).
