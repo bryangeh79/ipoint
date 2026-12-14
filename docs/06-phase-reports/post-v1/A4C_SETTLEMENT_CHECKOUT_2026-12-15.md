@@ -38,3 +38,35 @@ Use the [A4b workload](A4B_CHECKOUT_POOL_2026-12-15.md) with the same 11,055 set
 First run the control without settlement and then the overlap. Repeat in reverse order to reduce ordering bias. The first control began before the additive migration on its separate copy, with no job run. Both first-round databases had the same original transactions and economic outcomes. Development checks on the same host during round one can affect latency. Round two uses the same migrated baseline on both copies.
 
 Round one completed all 18,000 confirmations on the first attempt in both arms. With settlement there were zero sampled direct wallet waits. A 250 ms observer cannot exclude shorter waits. The 11,055-plan job took 135.09 s, with 8,105 receipts during execution, p99 59.6 ms and max 94.5 ms during that window. The same-day job replay posted zero. Before refund, every one of 29,055 sales and 33,342 original commission rows matched across arms by economic attributes. Replaying all 180 returning orders with their original preview and confirmation keys produced the same receipts with no additional plans, sales, dispatches, commissions, wallet or MCP entries.
+
+## Results
+
+One row is one real five-minute run at 60 scheduled sales/s. Each A4c row achieved 60.00/s rounded, zero initial failures and all 180 returning purchases on their first submission. The same sequence of transactions was reused. The A4b row is historical and excludes the 39 timed-out attempts from receipt timing. Those failed attempts took about 3.03 s each.
+
+| Sample | First success | Preview p99 ms | Confirm p99 ms | Receipt p50 / p95 / p99 ms | Returning receipt p99 ms | Settlement s |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| A4b overlap | 17,961 | 20.5 | 37.8 | 37.7 / 47.4 / 56.7 | 1,266.1 | 132.92 |
+| A4c 1 control | 18,000 | 23.4 | 46.7 | 36.6 / 48.7 / 70.2 | 102.7 | — |
+| A4c 1 overlap | 18,000 | 20.1 | 40.0 | 37.1 / 48.1 / 58.8 | 103.8 | 135.09 |
+| A4c 2 overlap | 18,000 | 17.9 | 34.8 | 37.0 / 44.2 / 50.9 | 47.5 | 130.66 |
+| A4c 2 control | 18,000 | 16.8 | 32.6 | 35.6 / 41.6 / 47.0 | 46.2 | — |
+
+| A4c sample | Active checkouts max | Sampled pool waiters max | Pending dispatch peak | Drain s | Node RSS peak MiB | PG CPU seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 control | 12 | 7 | 37 | 0.060 | 484 | 595.93 |
+| 1 overlap | 9 | 3 | 23 | 0.059 | 485 | 625.42 |
+| 2 overlap | 8 | 1 | 10 | 0.055 | 481 | 619.17 |
+| 2 control | 8 | 0 | 10 | 0.057 | 478 | 570.00 |
+
+Per-sale p99 connection acquisition time totaled 0.1 ms in each A4c sample. No deadlocks or safety stops. Round two recorded 7,839 sales starting during the 130.66-second job, p99 51.1 ms and max 130.4 ms in that window. Both jobs completed 11,055 plans for 10,050 previous buyers with zero errors. Zero direct wallet waits sampled in either job. This does not mean checkout is lock-free. Both jobs still lock plans and wallets. The varying control times and small sample count do not establish a general latency improvement for all customers.
+
+In each copy the 29,055 sales (day-one setup plus new arrivals) totaled MYR 5,084,518.80. Original MCP debits matched 656,754.97. The fixture oracle matched 33,342 original commissions totaling MYR 8,157.70 with unique economic keys and references. 58,110 dispatch events completed exactly once. No snapshot, key, audit, balance or timeline differences. Control runs retained 2,012.652310 pending points. Each overlap run released and credited 765.814810 points and retained 1,246.837500 pending. Repeating the job retained 11,055 accruals and 51,165 wallet entries. Absolute point and MCP differences were zero and commission difference MYR 0.00.
+
+## Final checks and limits
+
+Before each overlap refund all original orders and commissions matched the corresponding control (29,055 and 33,342 rows, zero attribute differences). The second 180-key replay also reproduced every receipt without writing any additional financial records. One settled returning-buyer purchase was then refunded in each overlap copy, with an identical execution replay. Exactly one MCP credit of 20.83, one reward reversal of 0.104160 and one linked MYR −0.21 commission. The same buyer's new 0.102660 pending points and original entry IDs stayed unchanged. Aggregate available after correction 765.710650, pending 1,246.837500, reversed 0.104160 points. Net commission MYR 8,157.49 with 33,343 distinct economic keys and references. Both post-refund SQL audits returned zero exceptions. This is the same synthetic workload repeated, not independent merchant populations.
+
+- API typecheck, build, scoped ESLint, 50 migration checksums and 91 tests passed (14 job service, 17 schema, 24 database integration and 36 transaction correction acceptance). The correction suite used a local test-runner override to route its fixed Redis fixture port to this isolated instance. Coverage included eligible midnights, two rule versions, cap, atomic rollback, concurrent refund, role and merchant denials, and request/execution audit.
+- The A3 synthetic dispatch regression also passed on an independent local fixture. Verified market-scoped hold, draining, dual release, worker replacement, denial audit and refusal of incomplete evidence. Its 34 commission references and economic keys ended at zero net. A3 logic was unchanged.
+- Two existing database typecheck errors remain at `p5-s1-schema.test.ts:45` and untracked `p6-s1-schema.test.ts:58` (TS2345, also recorded in A2). Prettier flagged the existing shared schema file. Compared to baseline, the first formatting difference remains at line 1008 and the formatter adds the same 23 lines. The two new column declarations matched formatted output. No unrelated edits.
+- No mixed-version guarantee, real cross-host, installed device, sustained all-day traffic or production validation. Recovery tested process loss and a single socket loss, not a database cluster outage. Results bound only this same-host fixture. The unrelated synchronized burst remains slow. No change to default connections, real data, configuration, checkpoints of any prior environment or deployment. Stop at A4c.

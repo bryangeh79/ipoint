@@ -2183,3 +2183,7 @@ Following A3 acceptance Bryan authorized A4 on the shared checkout at `e71b4c69`
 ## D-090 - A4b isolated checkout contention verification (2026-12-15)
 
 Bryan authorized a local follow-up to D-089 on the shared checkout at `b42ce4b0`. Keep the ten-connection baseline, compare bounded test-only pool sizes, exercise longer distributed traffic and settlement overlap, and reconcile retries and corrections. No approval to change defaults, transaction boundaries, operating rules or business terms. The synchronized tail remains unresolved, with separate evidence of wallet lock timeouts during settlement. See [A4b measurements](../06-phase-reports/post-v1/A4B_CHECKOUT_POOL_2026-12-15.md). No subsequent item authorized by this record.
+
+## D-091 - A4c settlement lock scope and concurrent checkout (2026-12-15)
+
+Bryan authorized a bounded, reversible transaction boundary correction to the A4b wallet contention on shared baseline `8b0e6ce9`, following read-only financial review. Existing partial recovery and single-plan accounting contracts apply. Processing is serialized by market with committed batches visible during RUNNING. No change to midnight eligibility, financial rules, roles, checkout timeouts or pool defaults. Scope ends at A4c. See [isolation, recovery and reconciliation evidence](../06-phase-reports/post-v1/A4C_SETTLEMENT_CHECKOUT_2026-12-15.md).
