@@ -19,7 +19,7 @@ export async function runReferenceStress({ app, db, mode, marketId }) {
   ).rows;
   assert.match(
     source.name,
-    /^ipoint_sixmonth_qa_fixed_refs_parallel(?:_retry_refund)?$/,
+    /^ipoint_sixmonth_qa_fixed_refs_parallel(?:_wide)?(?:_retry_refund)?$/,
   );
   assert.equal(source.sales, 5836);
   assert.equal(source.days, 184);
@@ -59,6 +59,11 @@ export async function runReferenceStress({ app, db, mode, marketId }) {
       '0',
     );
     mock.timers.setTime(Date.parse('2027-02-01T04:00:00Z'));
+    if (source.name.endsWith('_wide')) {
+      await db.query(
+        "INSERT INTO commission_reference_counters VALUES ('COM','20270201',99995)",
+      );
+    }
     const started = performance.now();
     const counts = await parallel(async (i) => {
       let jobs = 0;
@@ -86,7 +91,8 @@ export async function runReferenceStress({ app, db, mode, marketId }) {
       await db.query(`SELECT count(*)::int n,count(distinct public_reference)::int refs,
       count(distinct canonical_entry_key)::int keys,
       count(distinct (source_reference,beneficiary_id,entry_type))::int economics,
-      count(*) FILTER(WHERE public_reference !~ '^COM-20270201-[0-9]{5}$')::int bad_format,
+      count(*) FILTER(WHERE public_reference !~ '^COM-20270201-(?!00000$)([0-9]{5}|(?!000)[0-9]{8})$')::int bad_format,
+      count(*) FILTER(WHERE length(public_reference)=21)::int wide,
       (SELECT count(*) FROM transaction_commission_dispatch WHERE attempts<>1 OR status<>'COMPLETED' OR last_error IS NOT NULL)::int failed,
       sum(amount)::numeric(20,2)::text total FROM commission_ledger`)
     ).rows;
@@ -97,6 +103,7 @@ export async function runReferenceStress({ app, db, mode, marketId }) {
       keys: 7347,
       economics: 7347,
       bad_format: 0,
+      wide: source.name.endsWith('_wide') ? 7343 : 0,
       failed: 0,
       total: '1054.54',
     });

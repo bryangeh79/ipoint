@@ -4136,7 +4136,7 @@ export const commissionReferenceCounters = pgTable(
     ),
     check(
       'commission_reference_counters_last_number_check',
-      sql`last_number BETWEEN 1 AND 99999`,
+      sql`last_number BETWEEN 1 AND commission_reference_limit(prefix)`,
     ),
   ],
 );

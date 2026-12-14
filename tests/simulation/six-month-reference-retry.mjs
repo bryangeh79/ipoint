@@ -97,9 +97,10 @@ export async function runRetries({
   workers,
   parallel,
 }) {
-  assert.equal(
-    (await db.query('select current_database() name')).rows[0].name,
-    'ipoint_sixmonth_qa_fixed_refs_parallel_retry_refund',
+  const name = (await db.query('select current_database() name')).rows[0].name;
+  assert.match(
+    name,
+    /^ipoint_sixmonth_qa_fixed_refs_parallel(?:_wide)?_retry_refund$/,
   );
   mock.timers.setTime(Date.parse('2027-02-01T04:00:00Z'));
   const [sale] = (
@@ -162,7 +163,8 @@ export async function runRetries({
   const [totals] = (
     await db.query(`SELECT count(*)::int n,count(distinct public_reference)::int refs,
     count(distinct canonical_entry_key)::int keys,count(distinct reversal_linkage)::int reversed,
-    count(*) FILTER(WHERE public_reference !~ '^COM-20270201-[0-9]{5}$')::int invalid,
+    count(*) FILTER(WHERE public_reference !~ '^COM-20270201-(?!00000$)([0-9]{5}|(?!000)[0-9]{8})$')::int invalid,
+    count(*) FILTER(WHERE length(public_reference)=21)::int wide,
     (sum(amount) FILTER (WHERE reversal_linkage IS NULL))::numeric(20,2)::text gross,
     sum(amount)::numeric(20,2)::text net FROM commission_ledger`)
   ).rows;
@@ -173,6 +175,7 @@ export async function runRetries({
     keys: 7350,
     reversed: 3,
     invalid: 0,
+    wide: name.endsWith('_wide_retry_refund') ? 7346 : 0,
     gross: '1054.54',
     net: '1054.09',
   });

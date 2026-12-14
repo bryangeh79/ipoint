@@ -2163,3 +2163,7 @@ Bryan approved sequential delivery of UI-1, UI-2 and UI-3 on the post-V1 branch.
 ## D-085 - Post-V1 software delivery accepted (2026-12-08)
 
 Bryan agreed to sign off the software using the existing automated evidence and reserve the shop-floor first sale for opening readiness. Accepted revision: `1a6651c6` on `codex/sellable-delivery`. Under the existing rubric the frozen V1 baseline of 18.75/20 gains 0.50 for reconciliation, 0.50 for risk review and 0.25 for merchant corrections, giving 20.00/20 (100%) for this post-V1 software delivery. The evidence and test exclusions are recorded in the [phase brief](../06-phase-reports/post-v1/SELLABLE_DELIVERY_PHASE_BRIEF.md). Device camera, live OTP delivery and store network checks remain pending. Main integration and production deployment require separate authorization.
+
+## D-086 - A1 compatible commission capacity and internal warning (2026-12-15)
+
+Bryan delegated the format decision and authorized the A1 proposal recorded at `4d56c621`. Amend only EXT-017. From migration 0046, COM positions 1–99,999 per UTC day keep five digits, followed by eight digits for 100,000–99,999,999. Preserve all existing references and ledger history. ADJ-021 stays at five digits. Use the existing internal monitoring probe for configurable warnings without outbound notifications. No deployment, repricing, historical rewrite, recovery workflow or other gate is authorized by this decision.

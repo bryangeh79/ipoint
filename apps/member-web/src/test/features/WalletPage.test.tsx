@@ -441,19 +441,32 @@ describe('WalletPage', () => {
     expect(await screen.findByText('Rewards page')).toBeInTheDocument();
   });
 
-  it('separates the point wallet, market-specific posted commission and ledger actions', async () => {
+  const references = [
+    'CP-MY-001',
+    'COM-20261215-99999',
+    'COM-20261215-00100000',
+  ];
+  it.each(references)('shows wallet commission %s', async (publicReference) => {
     const user = userEvent.setup();
     vi.spyOn(mockedTeamApi, 'commissionSummary').mockResolvedValue({
       ...EMPTY_COMMISSION,
       markets: [
         { market: 'MY', currency: 'MYR', entryCount: 1, totalEarned: '4.85' },
-        { market: 'SG', currency: 'SGD', entryCount: 1, totalEarned: '92.00' },
+        {
+          market: 'SG',
+          currency: 'SGD',
+          entryCount: 1,
+          totalEarned: '92.00',
+        },
       ],
       grandTotal: '96.85',
     });
     const ledger = vi
       .spyOn(mockedTeamApi, 'commissionLedger')
-      .mockResolvedValue(COMMISSION_PAGE);
+      .mockResolvedValue({
+        ...COMMISSION_PAGE,
+        entries: [{ ...COMMISSION_PAGE.entries[0]!, publicReference }],
+      });
     renderWalletPage();
     const points = await screen.findByTestId('wallet-balance-card');
     const commission = screen.getByTestId('commission-wallet-card');
@@ -478,9 +491,13 @@ describe('WalletPage', () => {
     ).toHaveFocus();
     expect(
       await screen.findByTestId('commission-ledger-entry'),
-    ).toHaveTextContent('CP-MY-001');
+    ).toHaveTextContent(publicReference);
     expect(screen.queryByTestId('wallet-ledger-entry')).not.toBeInTheDocument();
-    expect(ledger).toHaveBeenCalledWith({ market: 'MY', limit: 20, offset: 0 });
+    expect(ledger).toHaveBeenCalledWith({
+      market: 'MY',
+      limit: 20,
+      offset: 0,
+    });
     await user.click(
       within(points).getByRole('link', { name: 'Redeem iPoint' }),
     );

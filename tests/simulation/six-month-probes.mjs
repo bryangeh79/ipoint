@@ -392,7 +392,7 @@ export async function runProbes({
   const [refs] = (
     await db.query(`SELECT count(*)::int lines,count(distinct public_reference)::int refs,
     count(*) FILTER(WHERE entry_type='ADMIN_ADJUSTMENT')::int adjustments,
-    bool_and(public_reference ~ '^COM-[0-9]{8}-[0-9]{5}$') format_ok FROM commission_ledger`)
+    bool_and(public_reference ~ '^COM-[0-9]{8}-(?!00000$)([0-9]{5}|(?!000)[0-9]{8})$') format_ok FROM commission_ledger`)
   ).rows;
   assert.equal(refs.lines, refs.refs);
   assert.equal(refs.adjustments, 20);

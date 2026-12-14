@@ -9,6 +9,7 @@
 //   3. connection pool saturation %                -> pool exhaustion
 //   4. outbox PENDING backlog                      -> worker health
 //   5. deadlock / rollback counter deltas          -> DB health (S6 method)
+//   6. COM / ADJ global UTC daily number budgets   -> reference exhaustion
 //
 // Usage:
 //   $env:DATABASE_URL='postgresql://ipoint:ipoint-local-only@127.0.0.1:55432/<db>'
@@ -39,9 +40,85 @@ const THRESHOLDS = {
     process.env.P8S7_THRESHOLD_POOL_SATURATION_PERCENT ?? 80,
   ),
   outboxPendingMax: Number(process.env.P8S7_THRESHOLD_OUTBOX_PENDING ?? 100),
+  referenceWarning: Number(process.env.P8S7_REFERENCE_WARNING_PERCENT ?? 80),
+  referenceCritical: Number(process.env.P8S7_REFERENCE_CRITICAL_PERCENT ?? 95),
 };
 
 const pool = new Pool({ connectionString: databaseUrl, max: 2 });
+
+// Read the committed high-water mark, not a count of ledger rows. Imported
+// gaps are unavailable. Both prefixes reset at UTC midnight, even on idle days.
+async function referenceCapacity() {
+  const { referenceWarning, referenceCritical } = THRESHOLDS;
+  if (
+    !(
+      referenceWarning > 0 &&
+      referenceWarning < referenceCritical &&
+      referenceCritical <= 100
+    )
+  ) {
+    return { status: 'invalid_thresholds', fired: true };
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN READ ONLY');
+    // Serialize version detection with 0046 DDL, never with ordinary allocations.
+    await client.query("SET LOCAL lock_timeout = '2s'");
+    await client.query(
+      'LOCK TABLE public.commission_reference_counters IN ACCESS SHARE MODE',
+    );
+    const result = await readBudgets(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    return { status: 'unavailable', code: error.code, fired: true };
+  } finally {
+    client.release();
+  }
+}
+
+async function readBudgets(client) {
+  // Migration 0045 supported exactly 99,999 per prefix.
+  const {
+    rows: [schema],
+  } = await client.query(`
+    SELECT to_regprocedure('public.commission_reference_limit(text)') IS NOT NULL AS expanded`);
+  const limit = schema.expanded
+    ? 'public.commission_reference_limit(p.prefix)'
+    : '99999';
+  const { rows } = await client.query(`
+    WITH clock AS (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS today)
+    SELECT p.prefix, to_char(today, 'YYYYMMDD') AS "utcDay",
+      to_char(today + 1, 'YYYY-MM-DD') || 'T00:00:00Z' AS "nextResetUtc",
+      ${limit} AS capacity, coalesce(c.last_number, 0) AS used,
+      coalesce(prev.last_number, 0) AS "previousDayUsed"
+    FROM clock CROSS JOIN (VALUES ('COM'), ('ADJ')) AS p(prefix)
+    LEFT JOIN public.commission_reference_counters c
+      ON c.prefix = p.prefix AND c.utc_day = to_char(today, 'YYYYMMDD')
+    LEFT JOIN public.commission_reference_counters prev
+      ON prev.prefix = p.prefix AND prev.utc_day = to_char(today - 1, 'YYYYMMDD')
+    ORDER BY p.prefix`);
+  const budgets = rows.map((row) => {
+    const remaining = row.capacity - row.used;
+    const percent = (row.used * 100) / row.capacity;
+    let status = 'ok';
+    if (remaining <= 0) status = 'exhausted';
+    else if (
+      percent >= THRESHOLDS.referenceCritical ||
+      (row.prefix === 'COM' && remaining < 3)
+    )
+      status = 'critical';
+    else if (percent >= THRESHOLDS.referenceWarning) status = 'warning';
+    return { ...row, remaining, status };
+  });
+  return {
+    warningPercent: THRESHOLDS.referenceWarning,
+    criticalPercent: THRESHOLDS.referenceCritical,
+    budgets,
+    fired: budgets.some((b) => b.status !== 'ok'),
+  };
+}
 
 async function snapshot() {
   const outboxTable = await pool.query(
@@ -110,6 +187,7 @@ try {
   );
 
   const indicators = {
+    commission_reference_capacity: await referenceCapacity(),
     idle_in_transaction: {
       definition: 'OBS-04 class — sessions idle in transaction (age seconds)',
       value: s.idle?.max_idle_tx_age_seconds ?? 0,

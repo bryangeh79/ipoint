@@ -277,15 +277,22 @@ describe('TeamPage', () => {
     expect(summary.textContent).toContain('SGD 10');
   });
 
-  it('renders commission ledger entries with exact amounts', async () => {
-    renderTeamPage();
-    const rows = await screen.findAllByTestId('team-ledger-entry');
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.textContent).toContain('REF-1001');
-    expect(rows[0]!.textContent).toContain('EARNED');
-    expect(rows[0]!.textContent).toContain('MYR 50');
-    expect(rows[0]!.textContent).toContain('AGENT_UPGRADE');
-  });
+  it.each(['REF-1001', 'COM-20261215-99999', 'COM-20261215-00100000'])(
+    'renders commission %s with exact amounts',
+    async (publicReference) => {
+      vi.spyOn(mockedTeamApi, 'commissionLedger').mockResolvedValue({
+        ...MOCK_LEDGER,
+        entries: [{ ...MOCK_LEDGER.entries[0]!, publicReference }],
+      });
+      renderTeamPage();
+      const rows = await screen.findAllByTestId('team-ledger-entry');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.textContent).toContain(publicReference);
+      expect(rows[0]!.textContent).toContain('EARNED');
+      expect(rows[0]!.textContent).toContain('MYR 50');
+      expect(rows[0]!.textContent).toContain('AGENT_UPGRADE');
+    },
+  );
 
   it('keeps the referral code available when agent status fails', async () => {
     vi.mocked(mockedTeamApi.agentStatus).mockRejectedValue(

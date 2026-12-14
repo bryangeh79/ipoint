@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
@@ -8,7 +9,7 @@ import { verifyMigrationChecksums } from '../src/migration-checksums.js';
 import { assertNoSchemaDrift } from '../src/drift-check.js';
 import { accounts, auditLogs, entityTimelines } from '../schema/index.js';
 import { foundationPermissions, seedFoundation } from '../seeds/foundation.js';
-import { migrationsDirectory } from '../src/paths.js';
+import { migrationsDirectory, packageRoot } from '../src/paths.js';
 
 const databaseUrl = process.env['DATABASE_URL'];
 
@@ -123,6 +124,7 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
       '0043_member_verified_identity_claims.sql',
       '0044_purchase_reward_settlement.sql',
       '0045_commission_reference_counters.sql',
+      '0046_commission_reference_capacity.sql',
     ]);
 
     const auditReferenceColumn = await connection.pool.query<{
@@ -322,6 +324,10 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
           CREATE TABLE commission_adjustment_request(public_reference varchar(30) UNIQUE);
           INSERT INTO commission_ledger VALUES ('COM-261215-AAA01-MR'),('COM-20261215-99998'),('ADJ-20261215-00005');
           INSERT INTO commission_adjustment_request VALUES ('ADJ-20261215-00009');
+          INSERT INTO commission_ledger VALUES
+            ('COM-20261217-00100123'), ('COM-20261217-99998'),
+            ('COM-20261218-99999998'), ('ADJ-20261218-99998'),
+            ('COM-20261219-99998'), ('COM-20261220-00000010');
         `);
         const history = async () =>
           (
@@ -348,6 +354,42 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
         await expect(next('COM', '2026-12-15')).rejects.toThrow(
           'COMMISSION_REFERENCE_EXHAUSTED',
         );
+        // A1 upgrades a live 0045 counter without reusing its last allocation.
+        await pool.query(
+          await readFile(
+            `${migrationsDirectory}/0046_commission_reference_capacity.sql`,
+            'utf8',
+          ),
+        );
+        expect(await next('COM', '2026-12-15')).toBe('COM-20261215-00100000');
+        expect(await next('ADJ', '2026-12-15')).toBe('ADJ-20261215-00011');
+        expect(await next('COM', '2026-12-17')).toBe('COM-20261217-00100124');
+        expect(await next('COM', '2026-12-20')).toBe('COM-20261220-00001');
+        expect(await next('COM', '2026-12-18')).toBe('COM-20261218-99999999');
+        expect(await next('ADJ', '2026-12-18')).toBe('ADJ-20261218-99999');
+        for (const prefix of ['COM', 'ADJ']) {
+          await expect(next(prefix, '2026-12-18')).rejects.toThrow(
+            'COMMISSION_REFERENCE_EXHAUSTED',
+          );
+        }
+        await pool.query(`
+          BEGIN;
+          SELECT next_commission_reference('COM','2026-12-19');
+          SELECT next_commission_reference('COM','2026-12-19');
+          ROLLBACK;
+        `);
+        const boundary = await Promise.all(
+          Array.from({ length: 100 }, () => next('COM', '2026-12-19')),
+        );
+        expect(new Set(boundary)).toEqual(
+          new Set([
+            'COM-20261219-99999',
+            ...Array.from(
+              { length: 99 },
+              (_, i) => 'COM-20261219-00' + (100000 + i),
+            ),
+          ]),
+        );
         await pool.query(
           "BEGIN; SELECT next_commission_reference('COM','2026-12-16'); ROLLBACK;",
         );
@@ -366,6 +408,97 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
       }
     });
   });
+
+  it('reports committed UTC budgets without allocating a reference', async () => {
+    await withDisposableDatabase(async (url) => {
+      const { pool } = createDatabase(url);
+      const probe = () => {
+        const output = execFileSync(
+          process.execPath,
+          [`${packageRoot}/../../scripts/p8-s7/monitoring-probe.mjs`],
+          {
+            env: {
+              ...process.env,
+              DATABASE_URL: url,
+              P8S7_REFERENCE_WARNING_PERCENT: '80',
+              P8S7_REFERENCE_CRITICAL_PERCENT: '95',
+            },
+            encoding: 'utf8',
+            windowsHide: true,
+          },
+        );
+        return JSON.parse(output.split('PROBE_RESULT:')[0]!).indicators
+          .commission_reference_capacity;
+      };
+      try {
+        await migrate(pool);
+        const {
+          rows: [clock],
+        } = await pool.query(`
+          SELECT to_char(today,'YYYYMMDD') AS today,
+                 to_char(today-1,'YYYYMMDD') AS yesterday,
+                 to_char(today+1,'YYYY-MM-DD') || 'T00:00:00Z' AS reset
+          FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) d`);
+        await pool.query(
+          "INSERT INTO commission_reference_counters VALUES ('COM',$1,99999999)",
+          [clock.yesterday],
+        );
+        expect(probe()).toMatchObject({
+          fired: false,
+          budgets: [
+            { prefix: 'ADJ', capacity: 99999, used: 0 },
+            {
+              prefix: 'COM',
+              capacity: 99999999,
+              used: 0,
+              remaining: 99999999,
+              previousDayUsed: 99999999,
+              utcDay: clock.today,
+              nextResetUtc: clock.reset,
+            },
+          ],
+        });
+        await pool.query(
+          "INSERT INTO commission_reference_counters VALUES ('COM',$1,80000000), ('ADJ',$1,99999)",
+          [clock.today],
+        );
+        expect(probe()).toMatchObject({
+          fired: true,
+          budgets: [
+            { prefix: 'ADJ', remaining: 0, status: 'exhausted' },
+            { prefix: 'COM', remaining: 19999999, status: 'warning' },
+          ],
+        });
+        await pool.query(
+          "UPDATE commission_reference_counters SET last_number=99999998 WHERE prefix='COM' AND utc_day=$1",
+          [clock.today],
+        );
+        expect(probe().budgets[1]).toMatchObject({
+          remaining: 1,
+          status: 'critical',
+        });
+        await migrate(pool);
+        expect(probe().budgets[1]).toMatchObject({ used: 99999998 });
+        await pool.query(
+          "SELECT next_commission_reference('COM', to_date($1, 'YYYYMMDD'))",
+          [clock.today],
+        );
+        expect(probe().budgets[1]).toMatchObject({
+          remaining: 0,
+          status: 'exhausted',
+        });
+        expect(
+          (
+            await pool.query(
+              'SELECT count(*) FROM commission_reference_counters',
+            )
+          ).rows[0].count,
+        ).toBe('3');
+      } finally {
+        await pool.end();
+      }
+    });
+  }, 20000);
 
   it('applies Phase 1 migrations cleanly when upgrading an isolated database from 0001', async () => {
     await withDisposableDatabase(async (url) => {
