@@ -1,7 +1,7 @@
 // E3 service-level workload. Build API, migrate and seed a disposable local QA database first.
-// Build the workspace and apply six-month-fixture.sql to a fresh migrated QA DB first.
+// Apply six-month-fixture.sql and checkout-peak-scale.sql to a fresh migrated QA DB.
 import { createRequire } from 'node:module';
-
+import { setTimeout as sleep } from 'node:timers/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 
@@ -24,7 +24,6 @@ const { DatabaseService } =
   await import('../../apps/api/dist/database/database.service.js');
 const { TransactionService } =
   await import('../../apps/api/dist/transaction/transaction.service.js');
-import { setTimeout as sleep } from 'node:timers/promises';
 
 const app = await Test.createTestingModule({ imports: [AppModule] }).compile();
 const db = app.get(DatabaseService).pool,
@@ -41,7 +40,7 @@ const [mode, N, W, pace] = process.argv.slice(2),
   workers = Number(W),
   perSec = Number(pace || 0);
 assert.ok(
-  ['write', 'surge', 'read'].includes(mode) &&
+  ['write', 'surge', 'read', 'mixed'].includes(mode) &&
     Number.isInteger(n) &&
     n > 0 &&
     n <= 20000 &&
@@ -53,7 +52,7 @@ assert.ok(
 const warm = await q(
   "select n,id,qa.uid('owner',n) owner from qa.stores order by n",
 );
-let m = Number((await one('select count(*) from members')).count);
+const m = Number((await one('select count(*) from members')).count);
 assert.equal(warm.length, 10050);
 assert.equal(m, 1000000);
 const waits = [],
@@ -99,6 +98,36 @@ const log = setInterval(
   () => console.log('progress', done, active, db.waitingCount, Math.round(mem)),
   10000,
 );
+// Mixed traffic shares the application pool. Use the real bounded worker
+// batches, with a separate final drain after arrivals cease.
+const { TransactionCommissionOutboxWorker } =
+  await import('../../apps/api/dist/transaction/transaction-commission-outbox.worker.js');
+const worker = app.get(TransactionCommissionOutboxWorker);
+let stop = false,
+  completed = 0,
+  peakUnfinished = 0;
+const backlog = async () =>
+  Number(
+    (
+      await one(
+        "select count(*) from transaction_commission_dispatch where status<>'COMPLETED'",
+      )
+    ).count,
+  );
+async function runWorker() {
+  while (!stop) {
+    const batch = await worker.processBatchOnce();
+    assert.equal(batch.completed, batch.claimed);
+    completed += batch.completed;
+    if (!batch.claimed) await sleep(50);
+  }
+}
+async function sampleBacklog() {
+  while (!stop) {
+    peakUnfinished = Math.max(peakUnfinished, await backlog());
+    await sleep(1000);
+  }
+}
 const start = performance.now();
 const base = (await one('select coalesce(max(seq),0)::int n from qa.sales')).n;
 async function work() {
@@ -160,11 +189,9 @@ async function work() {
       }
       done++;
     } catch (e) {
-      let key =
+      const key =
         e.cause?.code || e.code || e.response?.code || e.status || e.name;
       errors[key] = (errors[key] || 0) + 1;
-      if (Object.keys(errors).length === 1 && errors[key] === 1)
-        console.log('first error', String(e.message).slice(0, 80));
     }
     active--;
     times.push(performance.now() - t);
@@ -172,9 +199,32 @@ async function work() {
   }
 }
 try {
+  const mixed = mode === 'mixed';
+  if (mixed) assert.equal(await backlog(), 0);
+  const background = mixed
+    ? Promise.allSettled([
+        sampleBacklog(),
+        ...Array.from({ length: 5 }, runWorker),
+      ])
+    : null;
   await Promise.all(Array.from({ length: workers }, () => work()));
   const seconds = (performance.now() - start) / 1000;
   sample();
+  if (background) {
+    const unfinished = await backlog();
+    const until = performance.now() + 120000;
+    while (completed < 2 * done && performance.now() < until) await sleep(50);
+    const drainSeconds = (performance.now() - start) / 1000 - seconds;
+    stop = true;
+    for (const job of await background)
+      if (job.status === 'rejected') throw job.reason;
+    console.log(
+      'mixed',
+      JSON.stringify({ unfinished, peakUnfinished, drainSeconds, completed }),
+    );
+    assert.equal(await backlog(), 0);
+    assert.equal(completed, 2 * done);
+  }
   console.log(
     JSON.stringify({
       mode,
@@ -215,6 +265,7 @@ try {
       ),
     );
 } finally {
+  stop = true;
   clearInterval(log);
   clearInterval(timer);
   await app.close();

@@ -125,7 +125,22 @@ export class AuditService {
     input: PrivilegedAuditInput,
   ): Promise<string> {
     const occurredAt = new Date();
+    const timeline = tx.insert(entityTimelines).values({
+      entityType: input.entity.type,
+      entityId: input.entity.id,
+      eventType: input.action,
+      actorType: input.actor.type,
+      actorId: input.actor.id,
+      marketId: input.marketId,
+      summary: input.summary,
+      metadata: {
+        result: input.result,
+        requestId: input.requestId,
+      },
+      occurredAt,
+    });
     const auditRows = await tx
+      .with(tx.$with('timeline').as(timeline))
       .insert(auditLogs)
       .values({
         actorType: input.actor.type,
@@ -147,20 +162,6 @@ export class AuditService {
     if (!auditLogId) {
       throw new Error('Audit log insert did not return an identifier.');
     }
-    await tx.insert(entityTimelines).values({
-      entityType: input.entity.type,
-      entityId: input.entity.id,
-      eventType: input.action,
-      actorType: input.actor.type,
-      actorId: input.actor.id,
-      marketId: input.marketId,
-      summary: input.summary,
-      metadata: {
-        result: input.result,
-        requestId: input.requestId,
-      },
-      occurredAt,
-    });
     return auditLogId;
   }
 }

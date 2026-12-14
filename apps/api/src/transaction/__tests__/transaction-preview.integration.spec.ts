@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
-import type { INestApplication } from '@nestjs/common';
+import { Logger, type INestApplication } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import {
   accounts,
@@ -44,6 +44,7 @@ import { AUTH_RATE_LIMITER } from '../../auth/auth.constants.js';
 import { AuthService } from '../../auth/auth.service.js';
 import type { InMemoryRateLimiter } from '../../auth/rate-limit.port.js';
 import { DatabaseService } from '../../database/database.service.js';
+import { TransactionService } from '../transaction.service.js';
 import type {
   TransactionConfirmResponse,
   TransactionPreviewResponse,
@@ -155,6 +156,56 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
       [fixture.branchId],
     );
     expect(state.rows[0]).toEqual({ previews: '0', transactions: '0' });
+  });
+
+  it('warns once for a sustained local pool queue without losing or duplicating a preview', async () => {
+    const service = app.get(TransactionService);
+    const pool = database.pool;
+    const limit = pool.options.max;
+    const key = randomUUID();
+    const held = await Promise.all(
+      Array.from({ length: limit }, () => pool.connect()),
+    );
+    const warn = vi.spyOn(Logger.prototype, 'warn');
+    const pending = Promise.all(
+      Array.from({ length: limit * 2 + 1 }, () =>
+        service.createPreview(
+          fixture.merchantAccountId,
+          {
+            branchId: fixture.branchId,
+            memberQrToken: fixture.qrToken,
+            amount: '100.00',
+          },
+          key,
+          fixture.marketId,
+        ),
+      ),
+    );
+    try {
+      await vi.waitFor(
+        () =>
+          expect(warn).toHaveBeenCalledWith({
+            event: 'CHECKOUT_POOL_BACKLOG',
+            limit,
+            connections: limit,
+            waiting: expect.any(Number),
+          }),
+        { timeout: 3000 },
+      );
+      const alerts = warn.mock.calls.filter(
+        ([value]) => value?.event === 'CHECKOUT_POOL_BACKLOG',
+      );
+      expect(alerts).toHaveLength(1);
+      // Scheduled worker polls may also be waiting on the shared pool.
+      expect(alerts[0]?.[0].waiting).toBeGreaterThanOrEqual(limit * 2 + 1);
+    } finally {
+      warn.mockRestore();
+      held.forEach((client) => client.release());
+      const responses = await pending;
+      expect(new Set(responses.map((row) => row.previewSessionId)).size).toBe(
+        1,
+      );
+    }
   });
 
   it('creates a valid Preview for a single-package merchant', async () => {
@@ -421,6 +472,23 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
       transactionNote: 'n'.repeat(201),
     }).expect(400);
     expectErrorCode(invalid.body, 'VALIDATION_ERROR');
+  });
+
+  it('distinguishes missing settings and missing MCP from zero available MCP', async () => {
+    fixture = await createFixture({ omitSettings: true });
+    const settings = await preview().expect(404);
+    expectErrorCode(settings.body, 'TRANSACTION_MARKET_SETTINGS_MISSING');
+
+    fixture = await createFixture({ omitMcp: true });
+    const missing = await preview().expect(404);
+    expectErrorCode(missing.body, 'TRANSACTION_MCP_ACCOUNT_MISSING');
+
+    fixture = await createFixture({ mcpBalance: '0' });
+    expect(previewBody(await preview().expect(201))).toMatchObject({
+      currentMcpBalance: '0.00',
+      confirmAllowed: false,
+      mcpShortfall: '10.00',
+    });
   });
 
   it('does not mutate the MCP balance', async () => {
@@ -797,6 +865,8 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
       'member_wallet_entries',
       'transaction_reward_links',
       'transaction_audit_references',
+      'entity_timelines',
+      'transaction_commission_dispatch',
     ] as const;
     await database.pool.query(`
       CREATE OR REPLACE FUNCTION p4_s3_test_fail_insert()
@@ -1188,9 +1258,13 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
   }
 
   async function createFixture(
-    options: { mcpBalance?: string } = {},
+    options: {
+      mcpBalance?: string;
+      omitMcp?: boolean;
+      omitSettings?: boolean;
+    } = {},
   ): Promise<Fixture> {
-    const market = await insertMarket();
+    const market = await insertMarket(options.omitSettings);
     const otherMarket = await insertMarket();
     const marketId = market.id;
     const otherMarketId = otherMarket.id;
@@ -1240,13 +1314,14 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
       })
       .returning({ id: merchantBranches.id });
     const branchId = branchRows[0]?.id ?? '';
-    await database.db.insert(mcpAccounts).values({
-      merchantBranchId: branchId,
-      marketId,
-      availableBalance: options.mcpBalance ?? '500',
-      totalBalance: options.mcpBalance ?? '500',
-      status: 'ACTIVE',
-    });
+    if (!options.omitMcp)
+      await database.db.insert(mcpAccounts).values({
+        merchantBranchId: branchId,
+        marketId,
+        availableBalance: options.mcpBalance ?? '500',
+        totalBalance: options.mcpBalance ?? '500',
+        status: 'ACTIVE',
+      });
     const assignmentId = await insertPackage(
       branchId,
       marketId,
@@ -1305,7 +1380,9 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
     };
   }
 
-  async function insertMarket(): Promise<{ id: string; code: string }> {
+  async function insertMarket(
+    omitSettings = false,
+  ): Promise<{ id: string; code: string }> {
     const code =
       `T${randomUUID().replaceAll('-', '').slice(0, 7)}`.toUpperCase();
     const rows = await database.db
@@ -1320,13 +1397,14 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
       })
       .returning({ id: markets.id });
     const marketId = rows[0]?.id ?? '';
-    await database.db.insert(marketTransactionSettings).values({
-      marketId,
-      currencyCode: 'MYR',
-      currencyScale: 2,
-      minimumTransactionAmount: '1',
-      maximumTransactionAmount: '10000',
-    });
+    if (!omitSettings)
+      await database.db.insert(marketTransactionSettings).values({
+        marketId,
+        currencyCode: 'MYR',
+        currencyScale: 2,
+        minimumTransactionAmount: '1',
+        maximumTransactionAmount: '10000',
+      });
     return { id: marketId, code };
   }
 

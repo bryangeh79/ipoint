@@ -6,6 +6,8 @@ import {
 } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
+  markets,
+  marketTransactionSettings,
   transactionAuditReferences,
   transactionIdempotencyRecords,
   transactionMcpDebits,
@@ -67,6 +69,7 @@ interface MarketSettings {
 }
 
 interface PackageRow {
+  availableBalance: string | null;
   [key: string]: unknown;
   assignmentId: string;
   assignmentVersion: number;
@@ -154,6 +157,7 @@ export interface TransactionRequestContext {
 @Injectable()
 export class TransactionService {
   private readonly logger = new Logger(TransactionService.name);
+  private nextQueueCheck = 0;
 
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,
@@ -166,6 +170,35 @@ export class TransactionService {
     @Inject(TransactionCommissionIntegrator)
     private readonly commissionIntegrator: TransactionCommissionIntegrator,
   ) {}
+
+  // The DB probe sees server sessions, not callers waiting in this process.
+  // Recheck after one second to ignore brief bursts. Never log request data.
+  private observeCheckoutQueue() {
+    if (performance.now() < this.nextQueueCheck) return;
+    this.nextQueueCheck = Infinity;
+    // Concurrent callers can all enter before Drizzle submits the first query.
+    // Sample once after this turn, when the pool can see their waiters.
+    setImmediate(() => this.checkCheckoutQueue(false)).unref();
+  }
+
+  private checkCheckoutQueue(recheck: boolean) {
+    const pool = this.database.pool;
+    if (pool.waitingCount < pool.options.max) {
+      this.nextQueueCheck = 0;
+      return;
+    }
+    if (!recheck) {
+      setTimeout(() => this.checkCheckoutQueue(true), 1_000).unref();
+      return;
+    }
+    this.nextQueueCheck = performance.now() + 60_000;
+    this.logger.warn({
+      event: 'CHECKOUT_POOL_BACKLOG',
+      waiting: pool.waitingCount,
+      connections: pool.totalCount,
+      limit: pool.options.max,
+    });
+  }
 
   async lookupMember(
     staffAccountId: string,
@@ -193,6 +226,7 @@ export class TransactionService {
     marketContext: string | undefined,
     requestContext: TransactionRequestContext = {},
   ): Promise<TransactionPreviewResponse> {
+    this.observeCheckoutQueue();
     const now = new Date();
     const keyHash = sha256(idempotencyKey);
     const requestHash = sha256(canonicalJson(input));
@@ -205,22 +239,37 @@ export class TransactionService {
     this.assertMerchantActive(merchant);
     this.assertMarketNotTampered(input.marketId, merchant.marketId);
 
-    const priorRecords = await this.database.db
+    // Anchor both optional reads on the authorized market. A replay must
+    // still work if transaction settings have subsequently been removed.
+    const [context] = await this.database.db
       .select({
-        requestHash: transactionIdempotencyRecords.requestHash,
-        status: transactionIdempotencyRecords.status,
-        response: transactionIdempotencyRecords.response,
+        prior: {
+          requestHash: transactionIdempotencyRecords.requestHash,
+          status: transactionIdempotencyRecords.status,
+          response: transactionIdempotencyRecords.response,
+        },
+        settings: {
+          currencyCode: marketTransactionSettings.currencyCode,
+          currencyScale: marketTransactionSettings.currencyScale,
+          minimumAmount: marketTransactionSettings.minimumTransactionAmount,
+          maximumAmount: marketTransactionSettings.maximumTransactionAmount,
+        },
       })
-      .from(transactionIdempotencyRecords)
-      .where(
+      .from(markets)
+      .leftJoin(
+        marketTransactionSettings,
+        eq(marketTransactionSettings.marketId, markets.id),
+      )
+      .leftJoin(
+        transactionIdempotencyRecords,
         and(
           eq(transactionIdempotencyRecords.merchantBranchId, merchant.branchId),
           eq(transactionIdempotencyRecords.operation, 'PREVIEW'),
           eq(transactionIdempotencyRecords.keyHash, keyHash),
         ),
       )
-      .limit(1);
-    const priorRecord = priorRecords[0];
+      .where(eq(markets.id, merchant.marketId));
+    const priorRecord = context?.prior;
     if (priorRecord) {
       this.assertIdempotencyMatch(priorRecord.requestHash, requestHash);
       if (priorRecord.status === 'COMPLETED' && priorRecord.response) {
@@ -232,7 +281,13 @@ export class TransactionService {
       );
     }
 
-    const settings = await this.resolveMarketSettings(merchant.marketId);
+    const settings = context?.settings;
+    if (!settings) {
+      transactionNotFound(
+        transactionErrorCodes.settingsMissing,
+        'Transaction settings are not configured for the merchant market.',
+      );
+    }
     if (settings.currencyCode !== merchant.currencyCode) {
       transactionConflict(
         transactionErrorCodes.settingsMissing,
@@ -247,10 +302,14 @@ export class TransactionService {
       input.packageId,
       now,
     );
-    const mcpBalance = await this.resolveMcpBalance(
-      merchant.branchId,
-      merchant.marketId,
-    );
+    // Estimate only. Confirmation still locks and checks the live account.
+    const mcpBalance = selectedPackage.availableBalance;
+    if (mcpBalance === null) {
+      transactionNotFound(
+        transactionErrorCodes.mcpAccountMissing,
+        'The merchant MCP account is not available.',
+      );
+    }
     const rules = await findPurchaseRewardRules(
       this.database.db,
       merchant.marketId,
@@ -461,7 +520,7 @@ export class TransactionService {
         ipAddress: requestContext.ipAddress,
         summary: 'Merchant transaction preview created.',
       });
-      await tx.insert(transactionAuditReferences).values({
+      const auditReference = tx.insert(transactionAuditReferences).values({
         eventType: 'PREVIEW_CREATED',
         auditLogId,
         previewSessionId,
@@ -483,7 +542,10 @@ export class TransactionService {
         createdAt,
       });
 
+      // Both writes reference already persisted rows. Keep them in one
+      // statement and roll the entire preview back if either write fails.
       await tx
+        .with(tx.$with('preview_audit').as(auditReference))
         .update(transactionIdempotencyRecords)
         .set({
           status: 'COMPLETED',
@@ -505,6 +567,7 @@ export class TransactionService {
     idempotencyKey: string,
     requestContext: TransactionRequestContext = {},
   ): Promise<TransactionConfirmResponse> {
+    this.observeCheckoutQueue();
     const keyHash = sha256(idempotencyKey);
     const requestHash = sha256(canonicalJson(input));
     const previewSessionId = this.decodePreviewReference(previewReference);
@@ -971,7 +1034,7 @@ export class TransactionService {
         ipAddress: requestContext.ipAddress,
         summary: `Merchant transaction ${transactionNumber} confirmed.`,
       });
-      await tx.insert(transactionAuditReferences).values({
+      const auditReference = tx.insert(transactionAuditReferences).values({
         eventType: 'CONFIRMED',
         auditLogId,
         previewSessionId: preview.id,
@@ -996,7 +1059,7 @@ export class TransactionService {
         createdAt: now,
       });
 
-      await tx
+      const closePreview = tx
         .update(transactionPreviewSessions)
         .set({
           status: 'CONFIRMED',
@@ -1073,7 +1136,12 @@ export class TransactionService {
         receiptData,
       };
 
+      // Independent final writes. Dispatch remains inside this transaction.
       await tx
+        .with(
+          tx.$with('confirmation_audit').as(auditReference),
+          tx.$with('close_preview').as(closePreview),
+        )
         .update(transactionIdempotencyRecords)
         .set({
           status: 'COMPLETED',
@@ -1277,29 +1345,6 @@ export class TransactionService {
     }
   }
 
-  private async resolveMarketSettings(
-    marketId: string,
-  ): Promise<MarketSettings> {
-    const result = await this.database.db.execute<MarketSettings>(sql`
-      SELECT
-        currency_code AS "currencyCode",
-        currency_scale AS "currencyScale",
-        minimum_transaction_amount AS "minimumAmount",
-        maximum_transaction_amount AS "maximumAmount"
-      FROM market_transaction_settings
-      WHERE market_id = ${marketId}
-      LIMIT 1
-    `);
-    const settings = result.rows[0];
-    if (!settings) {
-      transactionNotFound(
-        transactionErrorCodes.settingsMissing,
-        'Transaction settings are not configured for the merchant market.',
-      );
-    }
-    return settings;
-  }
-
   private validateAmount(rawAmount: string, settings: MarketSettings): Decimal {
     let amount: Decimal;
     try {
@@ -1403,6 +1448,7 @@ export class TransactionService {
   ): Promise<PackageRow> {
     const result = await this.database.db.execute<PackageRow>(sql`
       SELECT
+        balance.available_balance AS "availableBalance",
         assignment.id AS "assignmentId",
         assignment.version AS "assignmentVersion",
         assignment.service_fee_version_id AS "serviceFeeVersionId",
@@ -1412,6 +1458,9 @@ export class TransactionService {
         special.description AS "specialName",
         COALESCE(version.rate, special.rate) AS rate
       FROM merchant_package_assignments assignment
+      LEFT JOIN mcp_accounts balance
+        ON balance.merchant_branch_id = assignment.merchant_branch_id
+       AND balance.market_id = ${marketId}
       LEFT JOIN service_fee_versions version
         ON version.id = assignment.service_fee_version_id
       LEFT JOIN service_fee_profiles profile
@@ -1464,29 +1513,6 @@ export class TransactionService {
     return packages[0]!;
   }
 
-  private async resolveMcpBalance(
-    branchId: string,
-    marketId: string,
-  ): Promise<string> {
-    const result = await this.database.db.execute<{ availableBalance: string }>(
-      sql`
-        SELECT available_balance AS "availableBalance"
-        FROM mcp_accounts
-        WHERE merchant_branch_id = ${branchId}
-          AND market_id = ${marketId}
-        LIMIT 1
-      `,
-    );
-    const account = result.rows[0];
-    if (!account) {
-      transactionNotFound(
-        transactionErrorCodes.mcpAccountMissing,
-        'The merchant MCP account is not available.',
-      );
-    }
-    return account.availableBalance;
-  }
-
   private calculateRewardCap(
     amount: Decimal,
     rule: PurchaseRewardRule | undefined,
@@ -1514,14 +1540,23 @@ function maskMemberReference(publicMemberId: string): string {
   return `${publicMemberId.slice(0, 3)}***${publicMemberId.slice(-3)}`;
 }
 
+// Reuse the formatter only. Each call still evaluates its own instant
+// and market timezone, including across local midnight.
+let lastCalendar:
+  | { timezone: string; formatter: Intl.DateTimeFormat }
+  | undefined;
 function nextBusinessDate(at: Date, timezone: string): string {
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-  const parts = formatter.formatToParts(at);
+  if (lastCalendar?.timezone !== timezone)
+    lastCalendar = {
+      timezone,
+      formatter: new Intl.DateTimeFormat('en-CA', {
+        timeZone: timezone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }),
+    };
+  const parts = lastCalendar.formatter.formatToParts(at);
   const year = Number(parts.find((part) => part.type === 'year')?.value);
   const month = Number(parts.find((part) => part.type === 'month')?.value);
   const day = Number(parts.find((part) => part.type === 'day')?.value);
