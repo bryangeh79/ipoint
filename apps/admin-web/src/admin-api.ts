@@ -138,9 +138,7 @@ export const adminRedemptionFulfilmentOpsApi =
  * step-up token. The market is validated server-side against the Current
  * Admin Market on every request.
  */
-export const adminAuditOpsApi = new AdminAuditOpsApiClient(
-  new ApiClient(apiBaseUrl),
-);
+export const adminAuditOpsApi = new AdminAuditOpsApiClient(operationsApi);
 
 /**
  * P7-S9 selected-market Basic Reports client.

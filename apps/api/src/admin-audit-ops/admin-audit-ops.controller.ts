@@ -2,6 +2,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Header,
   Inject,
   NotFoundException,
   Param,
@@ -99,6 +100,35 @@ export class AdminAuditOpsController {
   ): Promise<AuditEntryView> {
     return this.handle(() =>
       this.audit.getEntry(this.actor(actor, request), marketId, entryId),
+    );
+  }
+
+  @Get('markets/:marketId/entries/:entryId/transaction')
+  @RequirePermission('audit.read', { marketScoped: true })
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary:
+      'One sale summary from its selected-market confirmation audit entry.',
+    description:
+      'Read-only exact-decimal or unavailable MCP and points values, and sales refund status. The confirmation audit entry supplies the transaction identity.',
+  })
+  @ApiResponse({ status: 200, description: 'Bounded sale summary.' })
+  @ApiResponse({
+    status: 404,
+    description: 'Confirmation entry not found in market.',
+  })
+  getTransactionSummary(
+    @Param('marketId', new ParseUUIDPipe()) marketId: string,
+    @Param('entryId', new ParseUUIDPipe()) entryId: string,
+    @CurrentActor() actor: RequestActor | undefined,
+    @Req() request: Request,
+  ) {
+    return this.handle(() =>
+      this.audit.getTransactionSummary(
+        this.actor(actor, request),
+        marketId,
+        entryId,
+      ),
     );
   }
 

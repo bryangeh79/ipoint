@@ -3,6 +3,7 @@ import type {
   AdminAuditEntryDto,
   AdminAuditListDto,
   AdminAuditRawEntryDto,
+  AdminAuditTransactionSummaryDto,
   AdminReportCatalogDto,
   AdminReportDetailDto,
 } from '@ipoint/api-client';
@@ -26,6 +27,7 @@ export interface P7S9OpsMockOptions {
   auditList?: AdminAuditListDto;
   auditEntry?: AdminAuditEntryDto;
   auditRaw?: AdminAuditRawEntryDto;
+  transactionSummary?: AdminAuditTransactionSummaryDto;
   reportCatalog?: AdminReportCatalogDto;
   reportDetail?: AdminReportDetailDto;
   rawStatus?: number;
@@ -315,6 +317,11 @@ export function mockP7S9OpsApi(options: P7S9OpsMockOptions = {}) {
               },
             } satisfies AdminAuditRawEntryDto),
         );
+      }
+      if (url.includes(auditBase) && url.endsWith('/transaction')) {
+        return options.transactionSummary
+          ? json(options.transactionSummary)
+          : json({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404);
       }
       if (url.includes(auditBase) && url.includes('/entries/')) {
         return json(options.auditEntry ?? maskedAuditEntryFixture());

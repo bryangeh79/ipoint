@@ -433,8 +433,13 @@ export class ApiClient {
     return this._request<T>('GET', path, undefined, options);
   }
 
-  async getBlob(path: string, options?: RequestOptions): Promise<ApiResponse<Blob>> {
-    return this._request('GET', path, undefined, options, (response) => response.blob());
+  async getBlob(
+    path: string,
+    options?: RequestOptions,
+  ): Promise<ApiResponse<Blob>> {
+    return this._request('GET', path, undefined, options, (response) =>
+      response.blob(),
+    );
   }
 
   async post<T>(
@@ -4007,6 +4012,20 @@ export interface AdminAuditListDto {
   offset: number;
 }
 
+export interface AdminAuditTransactionSummaryDto {
+  transactionNumber: string | null;
+  mcpDeducted: string | null;
+  credited: {
+    status: 'POSTED' | 'NOT_POSTED' | 'UNAVAILABLE';
+    amount: string | null;
+  };
+  recovered: {
+    status: 'RECOVERED' | 'NOT_RECOVERED' | 'UNAVAILABLE';
+    amount: string | null;
+  };
+  refundStatus: 'NONE' | 'REQUESTED' | 'REFUNDED' | 'REJECTED' | 'UNAVAILABLE';
+}
+
 export interface AdminAuditListQuery {
   actorType?: 'ACCOUNT' | 'ADMIN_USER' | 'SYSTEM';
   action?: string;
@@ -4065,6 +4084,19 @@ export class AdminAuditOpsApiClient {
     return (
       await this.client.get<AdminAuditEntryDto>(
         `/admin/audit-ops/markets/${encodeURIComponent(marketId)}/entries/${encodeURIComponent(entryId)}`,
+      )
+    ).data;
+  }
+
+  async getTransactionSummary(
+    marketId: string,
+    entryId: string,
+    signal?: AbortSignal,
+  ): Promise<AdminAuditTransactionSummaryDto> {
+    return (
+      await this.client.get<AdminAuditTransactionSummaryDto>(
+        `/admin/audit-ops/markets/${encodeURIComponent(marketId)}/entries/${encodeURIComponent(entryId)}/transaction`,
+        { signal },
       )
     ).data;
   }

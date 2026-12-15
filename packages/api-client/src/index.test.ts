@@ -3293,6 +3293,30 @@ describe('AdminAuditOpsApiClient (P7-S9 audit viewer)', () => {
     ).toBeUndefined();
   });
 
+  it('reads a D2 sale summary using only the market and confirmation audit entry', async () => {
+    const summary = {
+      transactionNumber: '12345678',
+      mcpDeducted: '6.2500000000',
+      credited: { status: 'NOT_POSTED', amount: null },
+      recovered: { status: 'NOT_RECOVERED', amount: null },
+      refundStatus: 'NONE',
+    };
+    const fetchSpy = mockFetch(200, summary);
+    const controller = new AbortController();
+    expect(
+      await auditClient().getTransactionSummary(
+        MARKET,
+        ENTRY,
+        controller.signal,
+      ),
+    ).toEqual(summary);
+    const [url, init] = fetchSpy.mock.calls[0] ?? [];
+    expect(String(url)).toBe(
+      `${BASE_URL}/admin/audit-ops/markets/${MARKET}/entries/${ENTRY}/transaction`,
+    );
+    expect(init).toMatchObject({ method: 'GET', signal: controller.signal });
+  });
+
   it('reads the raw evidence with the recorded reason + step-up token headers', async () => {
     const client = auditClient();
     const fetchSpy = mockFetch(200, {

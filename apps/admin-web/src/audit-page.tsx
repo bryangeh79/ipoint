@@ -32,6 +32,7 @@ import {
   AuditRowExpanded,
   AuditSkeleton,
 } from './audit-states.js';
+import { AuditTransactionSummary } from './audit-transaction-summary.js';
 
 /**
  * P7-S9 Audit viewer page (Command Center 2026-08-07 §7.1).
@@ -136,6 +137,9 @@ export function AuditPage() {
 
   const retry = useCallback(() => setRetryKey((value) => value + 1), []);
   const items = load.status === 'ready' ? load.data.items : [];
+  const selectedEntry = items.find(
+    (entry) => entry.id === expanded && entry.marketId === marketId,
+  );
 
   async function requestRaw(stepUpToken?: string) {
     if (!marketId || !raw) return;
@@ -355,7 +359,24 @@ export function AuditPage() {
                       </>
                     ) : null}
                   </td>
-                  <td>{entry.action}</td>
+                  <td>
+                    {isSaleConfirmation(entry) ? (
+                      <Button
+                        variant="secondary"
+                        aria-expanded={entry.id === expanded}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setExpanded((current) =>
+                            current === entry.id ? null : entry.id,
+                          );
+                        }}
+                      >
+                        {entry.action}
+                      </Button>
+                    ) : (
+                      entry.action
+                    )}
+                  </td>
                   <td>
                     {entry.entityType}
                     <br />
@@ -368,11 +389,18 @@ export function AuditPage() {
               ))}
             </tbody>
           </Table>
-          {expanded ? (
+          {selectedEntry ? (
             <>
-              <AuditRowExpanded entry={entryById(items, expanded)} />
+              {marketId && isSaleConfirmation(selectedEntry) ? (
+                <AuditTransactionSummary
+                  key={`${marketId}/${selectedEntry.id}`}
+                  marketId={marketId}
+                  entryId={selectedEntry.id}
+                />
+              ) : null}
+              <AuditRowExpanded entry={selectedEntry} />
               <RawEvidenceSection
-                entry={entryById(items, expanded)}
+                entry={selectedEntry}
                 raw={raw}
                 permitted={rawPermitted}
                 onOpen={openRaw}
@@ -393,11 +421,12 @@ export function AuditPage() {
   );
 }
 
-function entryById(
-  items: AdminAuditEntryDto[],
-  entryId: string,
-): AdminAuditEntryDto {
-  return items.find((entry) => entry.id === entryId) ?? items[0]!;
+function isSaleConfirmation(entry: AdminAuditEntryDto): boolean {
+  return (
+    entry.action === 'TRANSACTION_CONFIRMED' &&
+    entry.entityType === 'transaction' &&
+    entry.result === 'SUCCESS'
+  );
 }
 
 function RawEvidenceSection({

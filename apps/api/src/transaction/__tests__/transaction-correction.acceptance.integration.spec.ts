@@ -4,6 +4,8 @@ import { Test } from '@nestjs/testing';
 import {
   accounts,
   adminUsers,
+  auditLogs,
+  marketAccess,
   marketTransactionSettings,
   markets,
   mcpAccounts,
@@ -16,8 +18,12 @@ import {
   merchantPackageAssignments,
   migrate,
   rewardRuleVersions,
+  roleAssignments,
+  roles,
   serviceFeeProfiles,
   serviceFeeVersions,
+  sessions,
+  transactionAuditReferences,
 } from '@ipoint/database';
 import { seedFoundation } from '@ipoint/database/seeds/foundation';
 import { eq } from 'drizzle-orm';
@@ -33,6 +39,7 @@ import {
   vi,
 } from 'vitest';
 import { AppModule } from '../../app.module.js';
+import type { AuditTransactionSummary } from '../../admin-audit-ops/audit-transaction-summary.js';
 import { configureApplication } from '../../app.setup.js';
 import { AUTH_RATE_LIMITER } from '../../auth/auth.constants.js';
 import { AuthService } from '../../auth/auth.service.js';
@@ -70,7 +77,10 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
 
   beforeAll(async () => {
     vi.stubEnv('DATABASE_URL', databaseUrl ?? '');
-    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:56379');
+    vi.stubEnv(
+      'REDIS_URL',
+      process.env['REDIS_URL'] ?? 'redis://127.0.0.1:56379',
+    );
     vi.stubEnv(
       'AUTH_OTP_PEPPER',
       'transaction-correction-test-pepper-32-characters',
@@ -329,6 +339,15 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
       purchaseAt: new Date(midnight(0).getTime() + 3_600_000),
       capValue: '0.06',
     });
+    const readSummary = await supportSaleSummary();
+    const awaiting = await readSummary();
+    expect(awaiting).toMatchObject({
+      transactionNumber: fixture.transactionNumber,
+      mcpDeducted: '10.0000000000',
+      credited: { status: 'NOT_POSTED', amount: null },
+      recovered: { status: 'NOT_RECOVERED', amount: null },
+      refundStatus: 'NONE',
+    });
     const [marketRule] = await database.db
       .select()
       .from(rewardRuleVersions)
@@ -419,6 +438,11 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
     });
 
     await request('REFUND', fixture.ownerToken).expect(201);
+    expect(await readSummary()).toMatchObject({
+      credited: { status: 'POSTED', amount: '0.0600000000' },
+      recovered: { status: 'NOT_RECOVERED', amount: null },
+      refundStatus: 'REQUESTED',
+    });
     const id = await correctionId();
     const key = randomUUID();
     await corrections.executeCorrection(id, key);
@@ -432,8 +456,131 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
       rewardPlanStatus: 'REVERSED',
       walletCompensations: '1',
     });
+    const refunded = await readSummary();
+    expect(refunded).toEqual({
+      transactionNumber: fixture.transactionNumber,
+      mcpDeducted: awaiting.mcpDeducted,
+      credited: { status: 'POSTED', amount: '0.0600000000' },
+      recovered: { status: 'RECOVERED', amount: '0.0600000000' },
+      refundStatus: 'REFUNDED',
+    });
     expect(await run(4)).toMatchObject({ processedCount: 0, failedCount: 0 });
   });
+
+  it('D2 distinguishes refund before settlement and a confirmation with missing evidence', async () => {
+    const readSummary = await supportSaleSummary();
+    await request('REFUND', fixture.ownerToken).expect(201);
+    await corrections.executeCorrection(await correctionId(), randomUUID());
+    expect(await readSummary()).toMatchObject({
+      credited: { status: 'NOT_POSTED', amount: null },
+      recovered: { status: 'RECOVERED', amount: '0' },
+      refundStatus: 'REFUNDED',
+    });
+
+    const [legacy] = await database.db
+      .insert(auditLogs)
+      .values({
+        marketId: fixture.marketId,
+        actorType: 'SYSTEM',
+        entityType: 'transaction',
+        entityId: fixture.transactionId,
+        action: 'TRANSACTION_CONFIRMED',
+        after: { transactionNumber: fixture.transactionNumber },
+        result: 'SUCCESS',
+      })
+      .returning({ id: auditLogs.id });
+    expect(await readSummary(legacy!.id)).toEqual({
+      transactionNumber: null,
+      mcpDeducted: null,
+      credited: { status: 'UNAVAILABLE', amount: null },
+      recovered: { status: 'UNAVAILABLE', amount: null },
+      refundStatus: 'UNAVAILABLE',
+    });
+  });
+
+  it('D2 reports a completed zero-credit settlement as zero without a refund', async () => {
+    const localDate = (offset: number) =>
+      new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    const settlementDay = localDate(-2);
+    fixture = await createFixture({
+      purchaseAt: new Date(`${localDate(-3)}T01:00:00+08:00`),
+    });
+    const [base] = await database.db
+      .select()
+      .from(rewardRuleVersions)
+      .where(eq(rewardRuleVersions.marketId, fixture.marketId));
+    await database.db.insert(rewardRuleVersions).values({
+      name: 'Synthetic zero-day branch reward',
+      marketId: fixture.marketId,
+      merchantBranchId: fixture.branchId,
+      createdBy: base!.createdBy,
+      effectiveFrom: new Date(`${settlementDay}T00:00:00+08:00`),
+      rewardRate: '0',
+    });
+    await app.get(JobService).processDailyAccruals({
+      marketId: fixture.marketId,
+      localBusinessDate: settlementDay,
+      marketTimezone: 'Asia/Kuala_Lumpur',
+    });
+    const readSummary = await supportSaleSummary();
+    expect(await readSummary()).toMatchObject({
+      credited: { status: 'POSTED', amount: '0' },
+      refundStatus: 'NONE',
+    });
+  });
+
+  async function supportSaleSummary() {
+    const accountId = await insertAccount();
+    const [support] = await database.db
+      .insert(adminUsers)
+      .values({
+        accountId,
+        displayName: 'Synthetic Support',
+        status: 'ACTIVE',
+      })
+      .returning({ id: adminUsers.id });
+    const [role] = await database.db
+      .select({ id: roles.id })
+      .from(roles)
+      .where(eq(roles.code, 'SUPPORT_READONLY_AUDITOR'));
+    await database.db
+      .insert(roleAssignments)
+      .values({ adminUserId: support!.id, roleId: role!.id });
+    await database.db
+      .insert(marketAccess)
+      .values({ adminUserId: support!.id, marketId: fixture.marketId });
+    const session = await auth.createAdminSession(accountId, support!.id, {
+      ipAddress: '127.0.0.1',
+      userAgent: 'vitest',
+    });
+    await database.db
+      .update(sessions)
+      .set({
+        currentAdminMarketId: fixture.marketId,
+        currentAdminMarketSelectedAt: new Date(),
+        marketContextVersion: 1,
+      })
+      .where(eq(sessions.accountId, accountId));
+    const [confirmation] = await database.db
+      .select({ id: transactionAuditReferences.auditLogId })
+      .from(transactionAuditReferences)
+      .where(
+        eq(transactionAuditReferences.transactionId, fixture.transactionId),
+      );
+    const baseUrl = `/api/v1/admin/audit-ops/markets/${fixture.marketId}/entries`;
+    await supertest(server)
+      .get(`${baseUrl}/${confirmation!.id}`)
+      .set('authorization', `Bearer ${session.accessToken}`)
+      .expect(200);
+    return async (entryId = confirmation!.id) => {
+      const response = await supertest(server)
+        .get(`${baseUrl}/${entryId}/transaction`)
+        .set('authorization', `Bearer ${session.accessToken}`)
+        .expect('cache-control', 'private, no-store')
+        .expect(200);
+      return response.body as AuditTransactionSummary;
+    };
+  }
 
   it('28. leaves transaction, package, fee and reward snapshots unchanged', async () => {
     const before = await immutableSnapshot();

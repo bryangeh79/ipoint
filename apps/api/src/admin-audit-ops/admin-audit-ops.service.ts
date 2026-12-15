@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
 import type { AuditListQueryDto } from './admin-audit-ops.dto.js';
 import { auditEntryNotFoundError } from './admin-audit-ops.errors.js';
+import { readAuditTransactionSummary } from './audit-transaction-summary.js';
 import {
   maskAuditValue,
   type AuditEntryRawView,
@@ -100,6 +101,22 @@ export class AdminAuditOpsService {
     const row = await this.entryInMarket(marketId, entryId);
     if (!row) throw auditEntryNotFoundError(entryId);
     return this.toMaskedView(row);
+  }
+
+  async getTransactionSummary(
+    actor: AuditViewerActor,
+    marketId: string,
+    entryId: string,
+  ) {
+    const entry = await this.getEntry(actor, marketId, entryId);
+    if (
+      entry.action !== 'TRANSACTION_CONFIRMED' ||
+      entry.entityType !== 'transaction' ||
+      entry.result !== 'SUCCESS'
+    ) {
+      throw auditEntryNotFoundError(entryId);
+    }
+    return readAuditTransactionSummary(this.database.pool, marketId, entry.id);
   }
 
   /**
