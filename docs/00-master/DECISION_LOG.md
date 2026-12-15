@@ -2191,3 +2191,7 @@ Bryan authorized a bounded, reversible transaction boundary correction to the A4
 ## D-092 - A4d isolated checkout queue diagnosis (2026-12-15)
 
 Bryan authorized a bounded same-host comparison on shared baseline `216b4b02`, including a small reversible change only where measured and financially reviewed. Reuse the existing transaction connection when concurrent confirmation keys converge on one receipt. No authorization to change accounting, permissions, timeout or pool defaults. No acceptance of synchronized store capacity, service-level target or subsequent scope. See [A4d queue evidence](../06-phase-reports/post-v1/A4D_CHECKOUT_QUEUE_2026-12-15.md).
+
+## D-093 - Shared prerelease identity for three clients and API (2026-12-15)
+
+Bryan authorized B on `6ad6dea6` and retained the A4d synchronized store burst as a mandatory gate before broad access. Reserve 1.0.0 for the first stable release. Use 1.0.0-beta.1 for this prerelease with artifact-local build IDs, a paired API comparison map and no forced reload. [B verification](../06-phase-reports/post-v1/B_RELEASE_IDENTITY_2026-12-15.md) covers the isolated checks. Scope stops at B.
