@@ -6,6 +6,8 @@
 
 ---
 
+**D2 transaction lookup authorization hold, December 15, 2026.** On `ef4af6d0`, existing selected-market confirmation audit evidence supplies an iPoint transaction number and original MCP debit. Actual posted/recovered iPoint, authoritative sales refund state and merchant-entered receipt visibility require an explicit data-scope decision for Support. See [D2 authorization findings](../06-phase-reports/post-v1/D2_TRANSACTION_LOOKUP_AUTHORIZATION_2026-12-15.md). Product behavior and the pending three-app simulation are unchanged.
+
 **D Admin operator acceptance, December 15, 2026.** On the shared `22476963` baseline, Admin got permission-aware work queues, an original redemption order link, refund progress in plain language, verification guidance and an exception-first reconciliation entry. Four role scenarios exercised these paths in Chromium with synthetic HTTP responses. The existing Admin sales projections do not tie the original receipt, merchant MCP, awarded member iPoint and sales refund together. See [D browser steps, exclusions and baseline findings](../06-phase-reports/post-v1/D_ADMIN_OPERATOR_ACCEPTANCE_2026-12-15.md). The isolated simulation remains pending.
 
 **E4 member wallet, December 15, 2026.** Available iPoint leads on mobile, followed by a next-credit estimate only when the existing response supports it. Longer-term estimates stay on purchase rows. The commission wallet is shown only for a verified active agent in the selected market. Compiled member Settings retained 1.0.0-beta.1. All 349 member tests passed, with four Chromium scenarios using synthetic HTTP responses. See [E4 verification and screenshot locations](../06-phase-reports/post-v1/E4_MEMBER_WALLET_2026-12-15.md). The admin and simulation work items are pending.
