@@ -15,6 +15,7 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import type { INestApplication } from '@nestjs/common';
 import { AppModule } from '../app.module.js';
 import { configureApplication } from '../app.setup.js';
+import release from '../config/release.json' with { type: 'json' };
 
 // ---- 1. Bootstrap ----
 process.env['DATABASE_URL'] =
@@ -43,7 +44,7 @@ async function main(): Promise<void> {
   // ---- 2. Generate OpenAPI document ----
   const config = new DocumentBuilder()
     .setTitle('iPoint API')
-    .setVersion('0.0.0')
+    .setVersion(release.version)
     .build();
 
   let document: Record<string, unknown>;

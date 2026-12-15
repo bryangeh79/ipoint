@@ -13,6 +13,15 @@ import { describe, it, expect } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import en from '../../i18n/locales/en/translation.json';
 import zh from '../../i18n/locales/zh/translation.json';
+import { loadedBuild } from '@ipoint/ui/loaded-build';
+
+it('uses the loaded member version and build in both languages', () => {
+  expect(loadedBuild.buildId).toBe('member-dev');
+  for (const locale of [en, zh]) {
+    expect(locale.settings.version).toContain('{{version}}');
+    expect(locale.settings.version).toContain('{{buildId}}');
+  }
+});
 
 /**
  * Flatten a nested translation JSON object into dot-separated keys.

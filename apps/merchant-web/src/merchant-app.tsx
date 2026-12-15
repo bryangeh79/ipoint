@@ -1,4 +1,5 @@
 import { createIdempotencyKey, describeApiError } from '@ipoint/api-client';
+import { loadedBuild } from '@ipoint/ui/loaded-build';
 import {
   merchantActivityFields,
   type MerchantApplicationActivity,
@@ -191,6 +192,11 @@ export function MerchantApp() {
             setPage('transactions');
           }}
         />
+      )}
+      {!forcedState && (page === 'more' || (!mobile && page === 'access')) && (
+        <small className="merchant-muted">
+          Version {loadedBuild.version} · Build {loadedBuild.buildId}
+        </small>
       )}
     </AppShell>
   );

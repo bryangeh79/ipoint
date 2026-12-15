@@ -14,7 +14,7 @@
   },
   "scripts": {
     "postinstall": "pnpm --filter @ipoint/orm-comparison prisma:generate",
-    "build": "pnpm -r --if-present build",
+    "build": "pnpm -r --if-present build && node scripts/stamp-api.mjs --link-web",
     "dev": "pnpm --parallel -r --filter './apps/*' dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

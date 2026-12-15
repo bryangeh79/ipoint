@@ -13,6 +13,7 @@
  */
 
 import 'reflect-metadata';
+import release from '../apps/api/dist/config/release.json' with { type: 'json' };
 import { Test } from '@nestjs/testing';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 
@@ -46,7 +47,7 @@ await app.init();
 // ---- 2. Generate the full OpenAPI document ----
 const config = new DocumentBuilder()
   .setTitle('iPoint API')
-  .setVersion('0.0.0')
+  .setVersion(release.version)
   .build();
 
 let document;

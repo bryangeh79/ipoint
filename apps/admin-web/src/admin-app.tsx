@@ -1,3 +1,4 @@
+import { loadedBuild } from '@ipoint/ui/loaded-build';
 import {
   Alert,
   AppShell,
@@ -329,6 +330,9 @@ function AdminNavigation({
           </section>
         );
       })}
+      <small className="admin-build">
+        Version {loadedBuild.version} · Build {loadedBuild.buildId}
+      </small>
     </nav>
   );
 }

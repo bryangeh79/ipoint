@@ -1,3 +1,4 @@
+import release from '../config/release.json' with { type: 'json' };
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
@@ -57,7 +58,7 @@ describe('HealthController', () => {
       expect(result).toHaveProperty('status', 'ok');
       expect(result).toHaveProperty('service', 'ipoint-api');
       expect(result).toHaveProperty('timestamp');
-      expect(result).toHaveProperty('version', '0.0.0');
+      expect(result).toMatchObject(release);
       expect(typeof result.timestamp).toBe('string');
     });
   });
@@ -69,7 +70,7 @@ describe('HealthController', () => {
       expect(result).toHaveProperty('status', 'ok');
       expect(result).toHaveProperty('service', 'ipoint-api');
       expect(result).toHaveProperty('timestamp');
-      expect(result).toHaveProperty('version', '0.0.0');
+      expect(result).toMatchObject(release);
       expect(result.checks).toEqual({
         config: 'ok',
         database: 'ok',

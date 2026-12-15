@@ -448,7 +448,7 @@
     "changeMarket": "更改",
     "logout": "退出登录",
     "appVersion": "应用版本",
-    "version": "1.0.0"
+    "version": "{{version}} · 构建 {{buildId}}"
   },
   "country": {
     "title": "更改账户国家",

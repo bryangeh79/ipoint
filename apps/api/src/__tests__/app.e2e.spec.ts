@@ -1,3 +1,4 @@
+import release from '../config/release.json' with { type: 'json' };
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 
 const hasDatabase = !!process.env.DATABASE_URL;
@@ -50,7 +51,7 @@ e2eDescribe('App (e2e)', () => {
       expect(body).toHaveProperty('status', 'ok');
       expect(body).toHaveProperty('service', 'ipoint-api');
       expect(body).toHaveProperty('timestamp');
-      expect(body).toHaveProperty('version', '0.0.0');
+      expect(body).toMatchObject(release);
     });
   });
 
@@ -61,7 +62,7 @@ e2eDescribe('App (e2e)', () => {
       const body = res.body as Record<string, unknown>;
       expect(body).toHaveProperty('service', 'ipoint-api');
       expect(body).toHaveProperty('timestamp');
-      expect(body).toHaveProperty('version', '0.0.0');
+      expect(body).toMatchObject(release);
       expect(body).toHaveProperty('checks');
       const checks = body['checks'] as Record<string, string>;
       // Config is always reported; the DB under test is deliberately

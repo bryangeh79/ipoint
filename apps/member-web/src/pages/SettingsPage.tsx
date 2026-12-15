@@ -6,6 +6,7 @@ import { Globe, MapPin, LogOut, Info, ChevronRight } from 'lucide-react';
 import { useAuth } from '../auth/useAuth';
 import { apiClient } from '../api/client';
 import { useAbortController } from '../hooks/useAbortController';
+import { loadedBuild } from '@ipoint/ui/loaded-build';
 
 interface MemberInfo {
   countryCode?: string;
@@ -173,7 +174,7 @@ export function SettingsPage() {
         <h3 className="ip-section-title">{t('settings.appVersion')}</h3>
         <div className="ip-settings-row">
           <Info size={18} aria-hidden="true" />
-          <span>{t('settings.version')}</span>
+          <span>{t('settings.version', loadedBuild)}</span>
         </div>
       </Card>
     </>

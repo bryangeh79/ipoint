@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitest/config';
+import { webBuild } from '../../scripts/web-build';
 
 export default defineConfig({
+  plugins: [webBuild('merchant')],
   test: {
     environment: 'jsdom',
     environmentOptions: { jsdom: { url: 'http://localhost/' } },

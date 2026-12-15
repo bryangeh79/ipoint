@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminApp, createAdminMemoryRouter } from './admin-app.js';
 import { adminApi } from './admin-api.js';
+import { loadedBuild } from '@ipoint/ui/loaded-build';
 import {
   dashboardCatalogFixture,
   dashboardDrillDownFixture,
@@ -52,6 +53,12 @@ describe('Admin routed shell components', () => {
       await screen.findByRole('heading', { name: 'Dashboard' }),
     ).toBeVisible();
     expect(router.state.location.pathname).toBe(`/admin/${marketA}/dashboard`);
+    expect(loadedBuild.buildId).toBe('admin-dev');
+    expect(
+      screen.getByRole('navigation', { name: 'Admin navigation' }),
+    ).toHaveTextContent(
+      `Version ${loadedBuild.version} · Build ${loadedBuild.buildId}`,
+    );
   });
 
   it('enrolls MFA and renders recovery codes only after confirmation', async () => {

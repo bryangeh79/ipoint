@@ -29,13 +29,17 @@ export class HealthController {
   ) {}
 
   @Get('live')
-  @ApiOperation({ summary: 'Liveness probe' })
+  @ApiOperation({
+    summary: 'Liveness probe with API build and paired web build IDs',
+  })
   checkLiveness() {
     return {
       status: 'ok',
       service: 'ipoint-api',
       timestamp: new Date().toISOString(),
       version: this.configService.appVersion,
+      buildId: this.configService.buildId,
+      webBuilds: this.configService.webBuilds,
     };
   }
 
@@ -56,6 +60,8 @@ export class HealthController {
       service: 'ipoint-api',
       timestamp: new Date().toISOString(),
       version: this.configService.appVersion,
+      buildId: this.configService.buildId,
+      webBuilds: this.configService.webBuilds,
       checks,
     };
   }

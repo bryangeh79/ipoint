@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ConfigService } from './config.service.js';
+import release from './release.json' with { type: 'json' };
 
 describe('ConfigService', () => {
   const originalEnv = process.env;
@@ -22,10 +23,18 @@ describe('ConfigService', () => {
     expect(service.port).toBe(3000);
     expect(service.host).toBe('0.0.0.0');
     expect(service.logLevel).toBe('info');
-    expect(service.appVersion).toBe('0.0.0');
+    expect(service.appVersion).toBe(release.version);
     expect(service.databaseUrl).toBe('postgresql://localhost:5432/test');
     expect(service.redisUrl).toBe('redis://localhost:6379');
     expect(service.authAccessTtlSeconds).toBe(900);
+  });
+
+  it('uses the loaded artifact even if a legacy environment label is supplied', () => {
+    process.env.APP_VERSION = 'stale-label';
+    const service = new ConfigService();
+    expect(service.appVersion).toBe(release.version);
+    expect(service.buildId).toBe(release.buildId);
+    expect(service.webBuilds).toEqual({});
   });
 
   it('should reflect NODE_ENV state', () => {

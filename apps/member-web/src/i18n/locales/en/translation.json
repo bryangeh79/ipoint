@@ -448,7 +448,7 @@
     "changeMarket": "Change",
     "logout": "Log Out",
     "appVersion": "App Version",
-    "version": "1.0.0"
+    "version": "{{version}} · Build {{buildId}}"
   },
   "country": {
     "title": "Change Account Country",

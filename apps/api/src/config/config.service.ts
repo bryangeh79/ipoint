@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { parseServerEnvironment, type ServerEnvironment } from '@ipoint/config';
+import release from './release.json' with { type: 'json' };
 
 @Injectable()
 export class ConfigService {
@@ -144,7 +145,17 @@ export class ConfigService {
   }
 
   get appVersion(): string {
-    return this.config.APP_VERSION;
+    return release.version;
+  }
+
+  get buildId(): string {
+    return release.buildId;
+  }
+
+  get webBuilds(): Readonly<
+    Partial<Record<'member' | 'merchant' | 'admin', string>>
+  > {
+    return release.webBuilds;
   }
 
   get isDevelopment(): boolean {

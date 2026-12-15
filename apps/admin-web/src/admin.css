@@ -57,6 +57,14 @@
   background: var(--ip-color-surface);
 }
 
+.admin-build {
+  display: block;
+  margin: var(--ip-space-3) var(--ip-space-2);
+  color: var(--ip-color-text-muted);
+  font-size: var(--ip-font-size-caption);
+  overflow-wrap: anywhere;
+}
+
 .admin-navigation section + section {
   margin-top: var(--ip-space-2);
 }

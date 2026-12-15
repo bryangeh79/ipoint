@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MerchantApp } from './merchant-app';
+import { loadedBuild } from '@ipoint/ui/loaded-build';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -105,6 +106,19 @@ describe('MerchantApp navigation', () => {
         .getAllByRole('link', { hidden: true })
         .map((tab) => tab.textContent),
     ).toEqual(['Home', 'Transaction', 'Wallet', 'Ads', 'More']);
+  });
+
+  it('labels Access with the loaded merchant artifact', async () => {
+    const user = userEvent.setup();
+    render(<MerchantApp />);
+    const nav = screen.getByRole('navigation', { name: 'Merchant navigation' });
+    await user.click(within(nav).getByText('Access'));
+    expect(loadedBuild.buildId).toBe('merchant-dev');
+    expect(
+      screen.getByText(
+        `Version ${loadedBuild.version} · Build ${loadedBuild.buildId}`,
+      ),
+    ).toBeVisible();
   });
 
   it('navigates to the Transactions page and loads history', async () => {
