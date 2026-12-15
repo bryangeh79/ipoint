@@ -73,7 +73,13 @@ export function WalletPurchaseRewards({
                 </div>
                 {typeof item.remainingToCap === 'string' && (
                   <div>
-                    <dt>{t('wallet.rewardRemainingToCap')}</dt>
+                    <dt>
+                      {t(
+                        item.includedInRemainingEstimate
+                          ? 'wallet.rewardEstimatedRemaining'
+                          : 'wallet.rewardRemainingToCap',
+                      )}
+                    </dt>
                     <dd>{formatGroupedAmount(item.remainingToCap)} iPoint</dd>
                   </div>
                 )}
@@ -84,6 +90,10 @@ export function WalletPurchaseRewards({
                   </div>
                 )}
               </dl>
+              {item.includedInRemainingEstimate &&
+                typeof item.remainingToCap === 'string' && (
+                  <p>{t('wallet.rewardRemainingBasis')}</p>
+                )}
               {item.nextCredit && (
                 <p>
                   {t('wallet.rewardPurchaseNext', {

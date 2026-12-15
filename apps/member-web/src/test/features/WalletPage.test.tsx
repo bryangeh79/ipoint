@@ -141,6 +141,23 @@ const SG_MARKET = {
   isEnabled: true,
 };
 
+const ACTIVE_AGENT = {
+  activationId: 'synthetic-activation',
+  status: 'ACTIVE',
+  market: 'MY',
+  activatedAt: '2026-12-12T00:00:00.000Z',
+  currency: 'MYR',
+  feeRateVersionId: null,
+  activationFee: null,
+  activationFeeCurrency: 'MYR',
+  paymentReference: null,
+  courseReference: null,
+  rejectionReason: null,
+  revocationReason: null,
+  createdAt: '2026-12-12T00:00:00.000Z',
+  updatedAt: '2026-12-12T00:00:00.000Z',
+};
+
 const EMPTY_COMMISSION = {
   memberId: 'member-1',
   markets: [],
@@ -231,6 +248,7 @@ function renderWalletPage() {
 describe('WalletPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(mockedTeamApi.agentStatus).mockResolvedValue(null);
     vi.mocked(mockedRewardApi.purchases).mockResolvedValue({
       items: [],
       total: 0,
@@ -262,55 +280,70 @@ describe('WalletPage', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps the next reward estimate separate from balances and shows purchase details', async () => {
-    vi.mocked(mockedRewardApi.purchases).mockResolvedValue({
-      page: 1,
-      pageSize: 5,
-      total: 1,
-      totalPages: 1,
-      awaitingEstimate: true,
-      nextCredit: { businessDate: '2026-12-14', amount: '0.5000000000' },
-      estimatedRemaining: '999.5000000000',
-      items: [
-        {
-          id: 'reward-47',
-          transactionNumber: '47',
-          merchantName: 'Demo Market',
-          purchaseDate: '2026-12-13',
-          purchaseAmount: '1000.0000000000',
-          currency: 'MYR',
-          status: 'SCHEDULED',
-          totalEarned: '0.0000000000',
-          capAmount: '1000.0000000000',
-          remainingToCap: '999.5000000000',
-          includedInRemainingEstimate: true,
-          scheduledBusinessDate: '2026-12-14',
-          awaitingEstimate: false,
-          nextCredit: {
-            businessDate: '2026-12-14',
-            amount: '0.5000000000',
-            dailyRate: '0.0500000000',
+  it.each([false, true])(
+    'keeps long-term projections on purchase rows (uncertain next credit: %s)',
+    async (awaitingEstimate) => {
+      vi.mocked(mockedRewardApi.purchases).mockResolvedValue({
+        page: 1,
+        pageSize: 5,
+        total: 1,
+        totalPages: 1,
+        awaitingEstimate,
+        nextCredit: { businessDate: '2026-12-14', amount: '0.5000000000' },
+        estimatedRemaining: '999.5000000000',
+        items: [
+          {
+            id: 'reward-47',
+            transactionNumber: '47',
+            merchantName: 'Demo Market',
+            purchaseDate: '2026-12-13',
+            purchaseAmount: '1000.0000000000',
+            currency: 'MYR',
+            status: 'SCHEDULED',
+            totalEarned: '0.0000000000',
+            capAmount: '1000.0000000000',
+            remainingToCap: '999.5000000000',
+            includedInRemainingEstimate: true,
+            scheduledBusinessDate: '2026-12-14',
+            awaitingEstimate: false,
+            nextCredit: {
+              businessDate: '2026-12-14',
+              amount: '0.5000000000',
+              dailyRate: '0.0500000000',
+            },
           },
-        },
-      ],
-    });
-    renderWalletPage();
-    const row = await screen.findByTestId('wallet-purchase-reward');
-    expect(within(row).getByText('Demo Market')).toBeVisible();
-    expect(within(row).getByText('MYR 1000')).toBeVisible();
-    expect(within(row).getByText('0.05%')).toBeVisible();
-    expect(within(row).getByText('999.5 iPoint')).toBeVisible();
-    const estimate = screen.getByTestId('wallet-reward-estimate');
-    expect(within(estimate).getByText('0.5 iPoint')).toBeVisible();
-    expect(within(estimate).getByText('999.5 iPoint')).toBeVisible();
-    expect(
-      within(estimate).getByText('wallet.rewardEstimatePartial'),
-    ).toBeVisible();
-    expect(mockedRewardApi.purchases).toHaveBeenCalledWith(
-      { marketId: 'market-my', page: 1, pageSize: 5 },
-      expect.any(AbortSignal),
-    );
-  });
+        ],
+      });
+      renderWalletPage();
+      const row = await screen.findByTestId('wallet-purchase-reward');
+      expect(within(row).getByText('Demo Market')).toBeVisible();
+      expect(within(row).getByText('MYR 1000')).toBeVisible();
+      expect(within(row).getByText('0.05%')).toBeVisible();
+      expect(within(row).getByText('999.5 iPoint')).toBeVisible();
+      const estimate = screen.getByTestId('wallet-reward-estimate');
+      expect(
+        within(estimate).queryByText('999.5 iPoint'),
+      ).not.toBeInTheDocument();
+      if (awaitingEstimate) {
+        expect(
+          within(estimate).queryByText('0.5 iPoint'),
+        ).not.toBeInTheDocument();
+        expect(
+          within(estimate).queryByText('2026-12-14'),
+        ).not.toBeInTheDocument();
+        expect(
+          within(estimate).getByText('wallet.rewardEstimateUnavailable'),
+        ).toBeVisible();
+      } else {
+        expect(within(estimate).getByText('0.5 iPoint')).toBeVisible();
+        expect(within(estimate).getByText('2026-12-14')).toBeVisible();
+      }
+      expect(mockedRewardApi.purchases).toHaveBeenCalledWith(
+        { marketId: 'market-my', page: 1, pageSize: 5 },
+        expect.any(AbortSignal),
+      );
+    },
+  );
 
   it('shows a transaction refund clawback as a deduction and preserves ordinary compensation', async () => {
     const common = MOCK_ENTRIES.entries[0]!;
@@ -448,6 +481,7 @@ describe('WalletPage', () => {
   ];
   it.each(references)('shows wallet commission %s', async (publicReference) => {
     const user = userEvent.setup();
+    vi.mocked(mockedTeamApi.agentStatus).mockResolvedValue(ACTIVE_AGENT);
     vi.spyOn(mockedTeamApi, 'commissionSummary').mockResolvedValue({
       ...EMPTY_COMMISSION,
       markets: [
@@ -469,7 +503,7 @@ describe('WalletPage', () => {
       });
     renderWalletPage();
     const points = await screen.findByTestId('wallet-balance-card');
-    const commission = screen.getByTestId('commission-wallet-card');
+    const commission = await screen.findByTestId('commission-wallet-card');
     expect(await within(commission).findByText('4.85')).toHaveTextContent(
       'MYR 4.85',
     );
@@ -506,6 +540,9 @@ describe('WalletPage', () => {
 
   it('keeps another market scoped and discards commission results from the previous market', async () => {
     const user = userEvent.setup();
+    vi.mocked(mockedTeamApi.agentStatus).mockImplementation(async (market) =>
+      market === 'MY' ? ACTIVE_AGENT : null,
+    );
     vi.spyOn(mockedApiClient, 'get').mockResolvedValue({
       data: {
         currentMarket: MOCK_MARKETS[0],
@@ -530,7 +567,15 @@ describe('WalletPage', () => {
       screen.getByRole('combobox', { name: 'View market' }),
       'market-sg',
     );
-    expect(await screen.findByText('No commission entries yet')).toBeVisible();
+    await waitFor(() =>
+      expect(mockedTeamApi.agentStatus).toHaveBeenCalledWith('SG'),
+    );
+    expect(
+      screen.queryByTestId('commission-wallet-card'),
+    ).not.toBeInTheDocument();
+    expect(mockedTeamApi.commissionLedger).not.toHaveBeenCalledWith(
+      expect.objectContaining({ market: 'SG' }),
+    );
     expect(
       screen.getByRole('link', { name: 'Switch market to redeem' }),
     ).toHaveAttribute('href', '/market');
@@ -545,6 +590,7 @@ describe('WalletPage', () => {
   });
 
   it('preserves iPoint balances and records when the commission summary fails', async () => {
+    vi.mocked(mockedTeamApi.agentStatus).mockResolvedValue(ACTIVE_AGENT);
     vi.spyOn(mockedTeamApi, 'commissionSummary').mockRejectedValue(
       new ApiError(500, { message: 'Unavailable' }),
     );
@@ -559,4 +605,27 @@ describe('WalletPage', () => {
       '187 iPoint',
     );
   });
+
+  it.each([
+    null,
+    { ...ACTIVE_AGENT, status: 'SUSPENDED' },
+    { ...ACTIVE_AGENT, market: 'SG' },
+  ])(
+    'does not request or render commissions for an ineligible wallet (%j)',
+    async (agent) => {
+      vi.mocked(mockedTeamApi.agentStatus).mockResolvedValue(agent);
+      renderWalletPage();
+      const estimate = await screen.findByText('wallet.noUpcomingReward');
+      expect(estimate).toBeVisible();
+      expect(mockedTeamApi.agentStatus).toHaveBeenCalledWith('MY');
+      expect(
+        screen.queryByTestId('commission-wallet-card'),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Commission ledger' }),
+      ).not.toBeInTheDocument();
+      expect(mockedTeamApi.commissionSummary).not.toHaveBeenCalled();
+      expect(mockedTeamApi.commissionLedger).not.toHaveBeenCalled();
+    },
+  );
 });

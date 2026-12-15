@@ -108,9 +108,8 @@ export function WalletPage() {
   const { t, i18n } = useTranslation();
   const marketRead = useWalletRead(loadMarkets);
   const pointRead = useWalletRead(loadPointWallets);
-  const commissionRead = useWalletRead(loadCommissionSummary);
   const [viewMarketId, setViewMarketId] = useState('');
-  const [ledgerKind, setLedgerKind] = useState<LedgerKind>('ipoint');
+  const [selectedLedgerKind, setLedgerKind] = useState<LedgerKind>('ipoint');
   const [offset, setOffset] = useState(0);
   const [rewardPage, setRewardPage] = useState(1);
   const historyHeading = useRef<HTMLHeadingElement>(null);
@@ -126,6 +125,20 @@ export function WalletPage() {
     markets.find((entry) => entry.id === viewMarketId) ?? currentMarket;
   const marketCode = market?.code;
   const marketId = market?.id;
+  const loadAgentStatus = useCallback(
+    () =>
+      marketCode
+        ? memberTeamApi.agentStatus(marketCode)
+        : Promise.resolve(null),
+    [marketCode],
+  );
+  const agentRead = useWalletRead(loadAgentStatus, Boolean(marketCode));
+  const showCommission =
+    agentRead.state.status === 'success' &&
+    agentRead.state.data?.status === 'ACTIVE' &&
+    agentRead.state.data.market === marketCode;
+  const commissionRead = useWalletRead(loadCommissionSummary, showCommission);
+  const ledgerKind = showCommission ? selectedLedgerKind : 'ipoint';
   const loadPurchaseRewards = useCallback(
     (signal: AbortSignal) => {
       if (!marketId)
@@ -140,6 +153,16 @@ export function WalletPage() {
   const purchaseRead = useWalletRead(loadPurchaseRewards, Boolean(marketId));
   const purchaseRewards =
     purchaseRead.state.status === 'success' ? purchaseRead.state.data : null;
+  const nextCredit = purchaseRewards?.nextCredit;
+  const trustedNextCredit =
+    purchaseRewards?.awaitingEstimate === false &&
+    nextCredit &&
+    typeof nextCredit.amount === 'string' &&
+    /^\d+(?:\.\d+)?$/u.test(nextCredit.amount) &&
+    trimAmount(nextCredit.amount) !== '0' &&
+    /^\d{4}-\d{2}-\d{2}$/u.test(nextCredit.businessDate)
+      ? nextCredit
+      : null;
   const pointWallet =
     market && pointRead.state.status === 'success'
       ? pointRead.state.data.find((wallet) => wallet.marketId === market.id)
@@ -240,6 +263,7 @@ export function WalletPage() {
                   value={market.id}
                   onChange={(event) => {
                     setViewMarketId(event.target.value);
+                    setLedgerKind('ipoint');
                     setOffset(0);
                     setRewardPage(1);
                   }}
@@ -261,7 +285,13 @@ export function WalletPage() {
             )}
           </div>
 
-          <div className="ip-member-wallet__cards">
+          <div
+            className={
+              showCommission
+                ? 'ip-member-wallet__cards ip-member-wallet__cards--with-commission'
+                : 'ip-member-wallet__cards'
+            }
+          >
             <Card
               className="ip-member-wallet-card ip-member-wallet-card--points"
               data-testid="wallet-balance-card"
@@ -279,7 +309,7 @@ export function WalletPage() {
                 {pointRead.state.status === 'success' &&
                   (pointWallet ? (
                     <div className="ip-member-wallet-card__balance">
-                      <span>{t('wallet.availableBalance')}</span>
+                      <span>{t('wallet.availablePoints')}</span>
                       <strong>
                         {trimAmount(pointWallet.availableBalance)}{' '}
                         <small>iPoint</small>
@@ -310,71 +340,47 @@ export function WalletPage() {
                   data-testid="wallet-reward-estimate"
                 >
                   {purchaseRead.state.status === 'loading' && (
-                    <div role="status" aria-label={t('wallet.rewardEstimateLoading')}>
+                    <div
+                      role="status"
+                      aria-label={t('wallet.rewardEstimateLoading')}
+                    >
                       <Skeleton width="65%" height="24px" />
                     </div>
-                  )}
-                  {purchaseRead.state.status === 'error' && (
-                    <p>{t('wallet.rewardEstimateUnavailable')}</p>
                   )}
                   {purchaseRewards && (
                     <dl>
                       <div className="ip-wallet-reward-estimate__row">
                         <dt>{t('wallet.nextReward')}</dt>
-                        {purchaseRewards.nextCredit ? (
+                        {trustedNextCredit ? (
                           <dd>
-                            <time
-                              dateTime={purchaseRewards.nextCredit.businessDate}
-                            >
-                              {purchaseRewards.nextCredit.businessDate}
+                            <time dateTime={trustedNextCredit.businessDate}>
+                              {trustedNextCredit.businessDate}
                             </time>
                             <strong>
-                              {formatGroupedAmount(
-                                purchaseRewards.nextCredit.amount,
-                              )}{' '}
+                              {formatGroupedAmount(trustedNextCredit.amount)}{' '}
                               iPoint
                             </strong>
                           </dd>
                         ) : (
                           <dd>
                             {t(
-                              purchaseRewards.awaitingEstimate
-                                ? 'wallet.rewardEstimateUnavailable'
-                                : 'wallet.noUpcomingReward',
+                              purchaseRewards.awaitingEstimate === false &&
+                                nextCredit === null
+                                ? 'wallet.noUpcomingReward'
+                                : 'wallet.rewardEstimateUnavailable',
                             )}
                           </dd>
                         )}
                       </div>
-                      {typeof purchaseRewards.estimatedRemaining ===
-                        'string' && (
-                        <div className="ip-wallet-reward-estimate__row">
-                          <dt>{t('wallet.rewardEstimatedRemaining')}</dt>
-                          <dd>
-                            <strong>
-                              {formatGroupedAmount(
-                                purchaseRewards.estimatedRemaining,
-                              )}{' '}
-                              iPoint
-                            </strong>
-                          </dd>
-                        </div>
-                      )}
                     </dl>
                   )}
-                  {purchaseRewards?.awaitingEstimate && (
-                    <p>
-                      {t(
-                        purchaseRewards.nextCredit
-                          ? 'wallet.rewardEstimatePartial'
-                          : 'wallet.rewardAwaiting',
-                      )}
-                    </p>
+                  {purchaseRead.state.status === 'error' && (
+                    <dl className="ip-wallet-reward-estimate__row">
+                      <dt>{t('wallet.nextReward')}</dt>
+                      <dd>{t('wallet.rewardEstimateUnavailable')}</dd>
+                    </dl>
                   )}
                   <div className="ip-wallet-reward-estimate__footer">
-                    {typeof purchaseRewards?.estimatedRemaining ===
-                      'string' && (
-                      <span>{t('wallet.rewardRemainingBasis')}</span>
-                    )}
                     <a href="#wallet-purchase-rewards">
                       {t('wallet.viewPurchaseRewards')}
                     </a>
@@ -411,61 +417,66 @@ export function WalletPage() {
               </div>
             </Card>
 
-            <Card
-              className="ip-member-wallet-card ip-member-wallet-card--commission"
-              data-testid="commission-wallet-card"
-            >
-              <div className="ip-member-wallet-card__hero">
-                <h2>
-                  <Coins size={19} aria-hidden="true" />
-                  {t('wallet.commissionWallet')}
-                </h2>
-                {commissionRead.state.status === 'loading' && (
-                  <div role="status" aria-label={t('common.loading')}>
-                    <Skeleton width="55%" height="48px" />
-                  </div>
-                )}
-                {commissionRead.state.status === 'error' && (
-                  <p role="alert">{t('team.summaryUnavailable')}</p>
-                )}
-                {commissionRead.state.status === 'success' && (
-                  <div className="ip-member-wallet-card__balance">
-                    <span>{t('wallet.commissionEarned')}</span>
-                    {earnedByCurrency.length ? (
-                      earnedByCurrency.map((entry) => (
-                        <strong key={entry.currency}>
-                          <small>{entry.currency}</small> {entry.totalEarned}
-                        </strong>
-                      ))
-                    ) : (
-                      <p>{t('wallet.noEarnedCommission')}</p>
-                    )}
-                  </div>
-                )}
-              </div>
-              <div className="ip-member-wallet-card__body">
-                <dl className="ip-member-wallet-card__metrics">
-                  <div>
-                    <dt>{t('wallet.pendingBalance')}</dt>
-                    <dd>{t('wallet.commissionPendingUnavailable')}</dd>
-                  </div>
-                </dl>
-                <div className="ip-member-wallet-card__actions">
-                  <Button
-                    variant="secondary"
-                    onClick={() => showLedger('commission', true)}
-                  >
-                    <Receipt size={16} aria-hidden="true" />
-                    {t('wallet.viewCommissionRecords')}
-                  </Button>
+            {showCommission && (
+              <Card
+                className="ip-member-wallet-card ip-member-wallet-card--commission"
+                data-testid="commission-wallet-card"
+              >
+                <div className="ip-member-wallet-card__hero">
+                  <h2>
+                    <Coins size={19} aria-hidden="true" />
+                    {t('wallet.commissionWallet')}
+                  </h2>
+                  {commissionRead.state.status === 'loading' && (
+                    <div role="status" aria-label={t('common.loading')}>
+                      <Skeleton width="55%" height="48px" />
+                    </div>
+                  )}
                   {commissionRead.state.status === 'error' && (
-                    <Button variant="secondary" onClick={commissionRead.retry}>
-                      {t('common.retry')}
-                    </Button>
+                    <p role="alert">{t('team.summaryUnavailable')}</p>
+                  )}
+                  {commissionRead.state.status === 'success' && (
+                    <div className="ip-member-wallet-card__balance">
+                      <span>{t('wallet.commissionEarned')}</span>
+                      {earnedByCurrency.length ? (
+                        earnedByCurrency.map((entry) => (
+                          <strong key={entry.currency}>
+                            <small>{entry.currency}</small> {entry.totalEarned}
+                          </strong>
+                        ))
+                      ) : (
+                        <p>{t('wallet.noEarnedCommission')}</p>
+                      )}
+                    </div>
                   )}
                 </div>
-              </div>
-            </Card>
+                <div className="ip-member-wallet-card__body">
+                  <dl className="ip-member-wallet-card__metrics">
+                    <div>
+                      <dt>{t('wallet.pendingBalance')}</dt>
+                      <dd>{t('wallet.commissionPendingUnavailable')}</dd>
+                    </div>
+                  </dl>
+                  <div className="ip-member-wallet-card__actions">
+                    <Button
+                      variant="secondary"
+                      onClick={() => showLedger('commission', true)}
+                    >
+                      <Receipt size={16} aria-hidden="true" />
+                      {t('wallet.viewCommissionRecords')}
+                    </Button>
+                    {commissionRead.state.status === 'error' && (
+                      <Button
+                        variant="secondary"
+                        onClick={commissionRead.retry}
+                      >
+                        {t('common.retry')}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </Card>
+            )}
           </div>
 
           <WalletPurchaseRewards
@@ -481,26 +492,28 @@ export function WalletPage() {
             <h2 ref={historyHeading} id="wallet-history-title" tabIndex={-1}>
               {t('wallet.ledgerTitle')}
             </h2>
-            <div
-              className="ip-member-wallet-history__switch"
-              role="group"
-              aria-label={t('wallet.ledgerTitle')}
-            >
-              <Button
-                variant="ghost"
-                aria-pressed={ledgerKind === 'ipoint'}
-                onClick={() => showLedger('ipoint')}
+            {showCommission && (
+              <div
+                className="ip-member-wallet-history__switch"
+                role="group"
+                aria-label={t('wallet.ledgerTitle')}
               >
-                {t('wallet.pointLedger')}
-              </Button>
-              <Button
-                variant="ghost"
-                aria-pressed={ledgerKind === 'commission'}
-                onClick={() => showLedger('commission')}
-              >
-                {t('team.commissionLedger')}
-              </Button>
-            </div>
+                <Button
+                  variant="ghost"
+                  aria-pressed={ledgerKind === 'ipoint'}
+                  onClick={() => showLedger('ipoint')}
+                >
+                  {t('wallet.pointLedger')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  aria-pressed={ledgerKind === 'commission'}
+                  onClick={() => showLedger('commission')}
+                >
+                  {t('team.commissionLedger')}
+                </Button>
+              </div>
+            )}
 
             {!canReadLedger && pointRead.state.status === 'success' && (
               <p>{t('wallet.noEntries')}</p>

@@ -2162,7 +2162,7 @@
 }
 
 @media (min-width: 52rem) {
-  .ip-member-wallet__cards {
+  .ip-member-wallet__cards--with-commission {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
   }
