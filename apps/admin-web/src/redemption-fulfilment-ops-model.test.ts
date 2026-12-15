@@ -24,9 +24,11 @@ describe('P7-S8 redemption ops model', () => {
   });
 
   it('labels the refund request statuses', () => {
-    expect(refundStatusLabel('PENDING_CHECKER')).toBe('Pending checker');
-    expect(refundStatusLabel('COMPLETED')).toBe('Completed');
-    expect(refundStatusLabel('FAILED')).toBe('Failed');
+    expect(refundStatusLabel('PENDING_CHECKER')).toBe(
+      'Waiting for finance approval',
+    );
+    expect(refundStatusLabel('COMPLETED')).toBe('Points returned');
+    expect(refundStatusLabel('FAILED')).toBe('Could not return points');
   });
 
   it('maps read errors to design-system state copy', () => {

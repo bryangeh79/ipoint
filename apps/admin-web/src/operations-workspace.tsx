@@ -195,16 +195,20 @@ export function Workspace({
   title,
   base,
   tabs,
+  initialTab,
   detail,
   create,
 }: {
   title: string;
   base: string;
   tabs: OperationTab[];
+  initialTab?: string;
   detail: (tab: string, props: DetailProps) => ReactNode;
   create?: (refresh: () => void) => ReactNode;
 }) {
-  const [tab, setTab] = useState(tabs[0]!);
+  const [tab, setTab] = useState(
+    () => tabs.find(({ path }) => path === initialTab) ?? tabs[0]!,
+  );
   const [offset, setOffset] = useState(0);
   const [id, select] = useState('');
   const [revision, setRevision] = useState(0);

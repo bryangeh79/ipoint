@@ -1,8 +1,9 @@
 import type { AdminRefundDetailDto } from '@ipoint/api-client';
 import { Button, Card, PageHeader, Table } from '@ipoint/ui';
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { adminRedemptionFulfilmentOpsApi } from './admin-api.js';
+import { useAdminSession } from './admin-session.js';
 import {
   describeRedemptionReadError,
   formatRedemptionUtc,
@@ -13,6 +14,18 @@ import {
   RedemptionOpsSkeleton,
   RefundStatusBadge,
 } from './redemption-fulfilment-ops-states.js';
+import { routePath } from './route-manifest.js';
+
+const refundNextStep: Readonly<Record<string, string>> = {
+  PENDING_CHECKER: 'Waiting for approval from a separate finance approver.',
+  APPROVED: 'Finance approved the request. The points return is pending.',
+  EXECUTING: 'The points return is in progress. Check back for the result.',
+  COMPLETED: 'The points were returned to the member’s wallet in this market.',
+  REJECTED:
+    'The approver declined the request. Check the reason in the status history.',
+  FAILED:
+    'The points return failed. Ask Finance to check the recorded reason before taking further action.',
+};
 
 /**
  * P7-S8 Refund detail page (Command Center 2026-08-07 §6.2 refund views).
@@ -34,11 +47,30 @@ export function RedemptionRefundDetailPage() {
     marketId: string;
     refundId: string;
   }>();
+  if (!marketId || !refundId) return null;
+  return (
+    <RefundDetail
+      key={`${marketId}/${refundId}`}
+      marketId={marketId}
+      refundId={refundId}
+    />
+  );
+}
+
+function RefundDetail({
+  marketId,
+  refundId,
+}: {
+  marketId: string;
+  refundId: string;
+}) {
+  const bootstrap = useAdminSession().bootstrap;
+  const market = bootstrap?.currentMarket;
+  const permissions = bootstrap?.effectivePermissions ?? [];
   const [load, setLoad] = useState<RefundLoad>({ status: 'loading' });
   const [retryKey, setRetryKey] = useState(0);
 
   const loadRefund = useCallback(async () => {
-    if (!marketId || !refundId) return;
     setLoad({ status: 'loading' });
     try {
       const data = await adminRedemptionFulfilmentOpsApi.refundDetail(
@@ -62,7 +94,7 @@ export function RedemptionRefundDetailPage() {
     <div className="admin-page">
       <PageHeader
         title="Refund detail"
-        description="Selected-market refund request with the immutable REFUND_* owner audit history. This is a read face over the frozen SEC-02 owner: refund creation, approval and execution stay exclusively on the frozen Phase 6 routes (Maker/Checker, step-up)."
+        description="View refund progress and the original redemption order. Finance requests the refund, and a different approver must verify their identity before approving it."
       />
 
       {load.status === 'loading' ? <RedemptionOpsSkeleton rows={6} /> : null}
@@ -76,13 +108,35 @@ export function RedemptionRefundDetailPage() {
       {load.status === 'ready' && data ? (
         <>
           <Card>
+            <p>
+              {refundNextStep[data.status] ??
+                'Check the status history for the latest update.'}
+            </p>
             <dl className="admin-detail-grid">
               <div>
-                <dt>Order</dt>
+                <dt>Original redemption order</dt>
                 <dd data-testid="refund-order-reference">
-                  {data.order_reference}
+                  {data.order_id ? (
+                    <Link
+                      className="admin-link"
+                      to={routePath('redemption-order-detail', {
+                        marketId,
+                        orderId: data.order_id,
+                      })}
+                    >
+                      {data.order_reference}
+                    </Link>
+                  ) : (
+                    data.order_reference
+                  )}
                 </dd>
               </div>
+              {market && market.id === marketId && (
+                <div>
+                  <dt>Market</dt>
+                  <dd>{market.name}</dd>
+                </div>
+              )}
               <div>
                 <dt>Status</dt>
                 <dd>
@@ -90,7 +144,7 @@ export function RedemptionRefundDetailPage() {
                 </dd>
               </div>
               <div>
-                <dt>Amount</dt>
+                <dt>Refund (iPoint)</dt>
                 <dd data-testid="refund-amount">{data.refund_amount}</dd>
               </div>
               <div>
@@ -98,11 +152,11 @@ export function RedemptionRefundDetailPage() {
                 <dd>{data.reason}</dd>
               </div>
               <div>
-                <dt>Maker</dt>
+                <dt>Requested by</dt>
                 <dd>{data.maker_id.slice(0, 8)}…</dd>
               </div>
               <div>
-                <dt>Checker</dt>
+                <dt>Reviewed by</dt>
                 <dd>
                   {data.checker_id ? `${data.checker_id.slice(0, 8)}…` : '—'}
                 </dd>
@@ -119,6 +173,20 @@ export function RedemptionRefundDetailPage() {
                 </dd>
               </div>
             </dl>
+            {data.status === 'PENDING_CHECKER' &&
+            permissions.includes('redemption.refund.approve') ? (
+              <p>
+                Finance approvers must verify their identity and review a
+                request submitted by someone else in the approval workflow.
+              </p>
+            ) : null}
+            {data.status === 'PENDING_CHECKER' &&
+            permissions.includes('redemption.refund.create') ? (
+              <p>
+                As a finance requester, follow the decision here. A separate
+                finance approver reviews the request.
+              </p>
+            ) : null}
             {data.failure_reason ? (
               <p className="admin-state__body" role="alert">
                 Failure reason: {data.failure_reason}
@@ -129,7 +197,7 @@ export function RedemptionRefundDetailPage() {
           <Card>
             <h3 className="admin-reward-section">Status history</h3>
             {data.status_history.length === 0 ? (
-              <RedemptionOpsEmptyState description="No REFUND_* events recorded for this request." />
+              <RedemptionOpsEmptyState description="No status changes have been recorded for this request." />
             ) : (
               <Table>
                 <thead>

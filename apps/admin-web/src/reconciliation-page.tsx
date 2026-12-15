@@ -1,4 +1,5 @@
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { useAdminSession } from './admin-session.js';
 import {
   ActionForm,
   display,
@@ -25,15 +26,19 @@ const tabs = [
 
 export function ReconciliationPage() {
   const { marketId = '' } = useParams();
+  const [search] = useSearchParams();
+  const initialTab = search.get('tab') === 'exceptions' ? 'exceptions' : 'runs';
+  const marketName = useAdminSession().bootstrap?.currentMarket?.name;
   const base = '/admin/reconciliation/markets/' + encodeURIComponent(marketId);
   const run = useWritePermission('reconciliation.run');
   const manage = useWritePermission('reconciliation.exception.manage');
   return (
     <Workspace
-      key={marketId}
+      key={marketId + '/' + initialTab}
       title="Reconciliation"
       base={base}
       tabs={tabs}
+      initialTab={initialTab}
       create={(refresh) =>
         run && (
           <details>
@@ -57,6 +62,11 @@ export function ReconciliationPage() {
                 };
               }}
             >
+              <p>
+                Market: {marketName}. The selected type determines the unit. The
+                local start and end times define which records the run checks. A
+                run compares records and reports differences.
+              </p>
               <label>
                 Reconciliation type
                 <select name="kind">
@@ -82,9 +92,9 @@ export function ReconciliationPage() {
       }
       detail={(tab, p) =>
         tab === 'runs' ? (
-          <Run {...p} canRun={run} />
+          <Run {...p} canRun={run} marketName={marketName} />
         ) : (
-          <Exception {...p} canManage={manage} />
+          <Exception {...p} canManage={manage} marketName={marketName} />
         )
       }
     />
@@ -95,12 +105,16 @@ function Run({
   path,
   refresh,
   canRun,
-}: DetailProps & { canRun: boolean }) {
+  marketName,
+}: DetailProps & { canRun: boolean; marketName: string | undefined }) {
   return (
     <>
+      <h3>Run summary</h3>
       <Fields
         entries={[
+          ['Market', marketName],
           ['Type', row.kind],
+          ['Unit', reconciliationUnit(row.kind)],
           ['Start', row.window_start_at],
           ['End', row.window_end_at],
           ['Expected total', row.expected_total],
@@ -117,7 +131,12 @@ function Run({
           path={path + '/execute'}
           body={() => ({})}
           onSaved={refresh}
-        />
+        >
+          <p>
+            This checks the displayed period for differences. It leaves balances
+            and payouts as they are.
+          </p>
+        </ActionForm>
       )}
       {canRun && ['PENDING', 'RUNNING'].includes(row.status) && (
         <details>
@@ -136,21 +155,24 @@ function Run({
         </details>
       )}
       <h3>Evidence ({row.items?.length ?? 0})</h3>
-      {row.items?.map((item) => (
-        <details key={item.id}>
-          <summary>
-            {item.reference_type} · {item.status} · {item.reference_id}
-          </summary>
-          <Fields
-            entries={[
-              ['Expected', item.expected_amount],
-              ['Actual', item.actual_amount],
-              ['Difference', item.difference_amount],
-              ...Object.entries(item.evidence ?? {}),
-            ]}
-          />
-        </details>
-      ))}
+      <details>
+        <summary>Show technical evidence</summary>
+        {row.items?.map((item) => (
+          <details key={item.id}>
+            <summary>
+              {item.reference_type} · {item.status} · {item.reference_id}
+            </summary>
+            <Fields
+              entries={[
+                ['Expected', item.expected_amount],
+                ['Actual', item.actual_amount],
+                ['Difference', item.difference_amount],
+                ...Object.entries(item.evidence ?? {}),
+              ]}
+            />
+          </details>
+        ))}
+      </details>
     </>
   );
 }
@@ -159,7 +181,8 @@ function Exception({
   path,
   refresh,
   canManage,
-}: DetailProps & { canManage: boolean }) {
+  marketName,
+}: DetailProps & { canManage: boolean; marketName: string | undefined }) {
   const actions: Record<string, string> = {
     OPEN: 'acknowledge',
     ACKNOWLEDGED: 'resolve',
@@ -172,16 +195,40 @@ function Exception({
   });
   return (
     <>
+      <h3>Exception summary</h3>
       <Fields
         entries={[
+          ['Market', marketName],
           ['Type', row.kind],
-          ['Reference', row.reference_id],
+          ['Unit', reconciliationUnit(row.kind)],
           ['Expected', row.expected_amount],
           ['Actual', row.actual_amount],
           ['Difference', row.difference_amount],
           ['Investigation notes', row.investigation_notes],
         ]}
       />
+      {canManage && action ? (
+        <p>
+          The next step is to {action} this exception. Record your reason. This
+          updates the investigation status only.
+        </p>
+      ) : !canManage ? (
+        <p>
+          You can view this exception. Ask someone authorized to manage
+          reconciliation exceptions to update it.
+        </p>
+      ) : (
+        <p>This exception is closed.</p>
+      )}
+      <details>
+        <summary>Technical reference</summary>
+        <Fields
+          entries={[
+            ['Reference type', row.reference_type],
+            ['Reference', row.reference_id],
+          ]}
+        />
+      </details>
       {canManage && action && (
         <ActionForm
           label={display(action) + ' exception'}
@@ -211,4 +258,10 @@ function Exception({
       )}
     </>
   );
+}
+
+function reconciliationUnit(kind: string | undefined) {
+  if (kind === 'MCP') return 'MCP';
+  if (kind === 'IPOINT') return 'iPoint';
+  return 'Depends on the source record';
 }

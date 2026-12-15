@@ -24,12 +24,12 @@ export function fulfilmentQueueLabel(status: string): string {
 }
 
 export const refundStatusLabels: Readonly<Record<string, string>> = {
-  PENDING_CHECKER: 'Pending checker',
+  PENDING_CHECKER: 'Waiting for finance approval',
   APPROVED: 'Approved',
   REJECTED: 'Rejected',
-  EXECUTING: 'Executing',
-  COMPLETED: 'Completed',
-  FAILED: 'Failed',
+  EXECUTING: 'Returning points',
+  COMPLETED: 'Points returned',
+  FAILED: 'Could not return points',
 };
 
 export function refundStatusLabel(status: string): string {

@@ -156,7 +156,7 @@ describe('P7-S8 redemption operations pages', () => {
     await screen.findByRole('heading', { name: 'Refund queue' });
     expect(
       screen.getByTestId('refund-status-PENDING_CHECKER'),
-    ).toHaveTextContent('Pending checker');
+    ).toHaveTextContent('Waiting for finance approval');
     expect(
       screen.getByTestId(`refund-amount-${P7S8_REFUND_ID}`),
     ).toHaveTextContent('10000.0000000000');

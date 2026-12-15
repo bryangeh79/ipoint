@@ -281,7 +281,7 @@ describe('P7-S5B merchant detail page', () => {
 
     expect(
       await screen.findByText(
-        'No actions are available for the current merchant state and your effective permissions.',
+        'There is no action you can take at this stage with your current access.',
       ),
     ).toBeVisible();
     expect(

@@ -269,8 +269,9 @@ function ApplicationCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
     <Card className="admin-merchant-section">
       <h2>Application</h2>
       <p className="admin-merchant-section__description">
-        Status {merchantApplicationStatusLabel(application.status)}. Review
-        history is immutable owner evidence.
+        {merchantApplicationStatusLabel(application.status)}. Use the submitted
+        business details and the latest review reason to decide what happens
+        next.
       </p>
       {fields.length > 0 ? (
         <dl
@@ -284,7 +285,11 @@ function ApplicationCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
             </div>
           ))}
         </dl>
-      ) : null}
+      ) : (
+        <p className="admin-merchant-empty-inline">
+          No business activity details are available in this submission.
+        </p>
+      )}
       {application.reviews.length === 0 ? (
         <p className="admin-merchant-empty-inline">
           No review has been recorded for this application.
@@ -321,9 +326,10 @@ function KycCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
   if (!current) {
     return (
       <Card className="admin-merchant-section">
-        <h2>KYC</h2>
+        <h2>Merchant verification</h2>
         <p className="admin-merchant-empty-inline">
-          No KYC submission has been recorded for this branch.
+          This branch has no verification submission on record. Ask the merchant
+          to submit their documents before sending them for verification.
         </p>
       </Card>
     );
@@ -336,11 +342,11 @@ function KycCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
   const picContact = data.pic_contact as Record<string, unknown> | undefined;
   return (
     <Card className="admin-merchant-section">
-      <h2>KYC</h2>
+      <h2>Merchant verification</h2>
       <p className="admin-merchant-section__description">
-        Status {merchantKycStatusLabel(String(current.status ?? ''))}. Sensitive
-        evidence is masked exactly as the owner returned it; raw documents
-        require the dedicated KYC reviewer surface and permission.
+        {merchantKycStatusLabel(String(current.status ?? ''))}. This summary
+        masks private details. Ask a KYC reviewer to check individual documents
+        or confirm exactly what the merchant needs to resend.
       </p>
       <dl className="admin-merchant-definition">
         <div>
@@ -565,11 +571,10 @@ function ActionsCard({ detail, availability, onCompleted }: ActionProps) {
 
   return (
     <Card className="admin-merchant-section">
-      <h2>Approved actions</h2>
+      <h2>Available actions</h2>
       <p className="admin-merchant-section__description">
-        Actions invoke the accepted Phase 1 owner commands with the server
-        market contract; every write carries an Idempotency-Key and owner audit.
-        Suspension preserves MCP.
+        Decisions apply to this branch in the selected market. The reason is
+        saved in the audit history.
       </p>
       {actionError ? (
         <MerchantConflictBanner
@@ -580,8 +585,8 @@ function ActionsCard({ detail, availability, onCompleted }: ActionProps) {
 
       {noneAvailable ? (
         <p className="admin-merchant-empty-inline">
-          No actions are available for the current merchant state and your
-          effective permissions.
+          There is no action you can take at this stage with your current
+          access.
         </p>
       ) : null}
 
@@ -741,7 +746,7 @@ function ApplicationReviewForm({
           value={reason}
           onChange={(event) => setReason(event.target.value)}
           rows={3}
-          placeholder="Required owner-command reason (recorded in audit)"
+          placeholder="Explain the decision and list any information the merchant needs to provide"
         />
       </FormField>
       <Button type="submit" size="sm" disabled={!valid || busy}>

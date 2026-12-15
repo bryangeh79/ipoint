@@ -5,8 +5,9 @@ import {
   type AdminDashboardMetricId,
   type AdminDashboardMetricState,
 } from '@ipoint/api-client';
-import { PageHeader } from '@ipoint/ui';
+import { Card, PageHeader } from '@ipoint/ui';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { adminApi } from './admin-api.js';
 import { useAdminSession } from './admin-session.js';
 import { MetricCard } from './dashboard-cards.js';
@@ -20,6 +21,63 @@ import {
   DashboardEmptyState,
   DashboardErrorState,
 } from './dashboard-states.js';
+import { routeById, routePath, type AdminRouteId } from './route-manifest.js';
+
+const operatorTasks: ReadonlyArray<{
+  route: AdminRouteId;
+  label: string;
+  readLabel?: string;
+  writePermission?: string;
+  search?: string;
+}> = [
+  {
+    route: 'merchants',
+    label: 'Review merchant applications',
+    readLabel: 'Look up merchant applications',
+    writePermission: 'merchant.approve',
+  },
+  { route: 'refunds', label: 'Look up redemption refunds' },
+  {
+    route: 'reconciliation',
+    label: 'Review reconciliation exceptions',
+    readLabel: 'Look up reconciliation exceptions',
+    writePermission: 'reconciliation.exception.manage',
+    search: '?tab=exceptions',
+  },
+];
+
+function OperatorTasks({
+  marketId,
+  permissions,
+}: {
+  marketId: string;
+  permissions: readonly string[];
+}) {
+  const tasks = operatorTasks.filter(({ route }) => {
+    const permission = routeById(route).permission;
+    return permission && permissions.includes(permission);
+  });
+  if (!tasks.length) return null;
+  return (
+    <Card>
+      <h2>Work queues</h2>
+      <ul>
+        {tasks.map(({ route, label, readLabel, writePermission, search }) => (
+          <li key={route}>
+            <Link
+              className="admin-link"
+              to={routePath(route, { marketId }) + (search ?? '')}
+            >
+              {writePermission && !permissions.includes(writePermission)
+                ? readLabel
+                : label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
 
 /**
  * P7-S4B Dashboard page.
@@ -256,6 +314,13 @@ export function DashboardPage() {
           session.bootstrap?.currentMarket?.name ?? 'the current market'
         }. All values are server-owned read models; unavailable is never shown as zero.`}
       />
+
+      {marketId && session.bootstrap ? (
+        <OperatorTasks
+          marketId={marketId}
+          permissions={session.bootstrap.effectivePermissions}
+        />
+      ) : null}
 
       <p className="admin-dashboard-live" role="status" aria-live="polite">
         {load.status === 'loading'

@@ -71,7 +71,7 @@ export function RedemptionRefundsPage() {
     <div className="admin-page">
       <PageHeader
         title="Refund queue"
-        description="Selected-market refund requests over the frozen SEC-02 owner (read face): queue, detail and the immutable REFUND_* status history. Creation and approval stay exclusively on the frozen Phase 6 routes; this surface performs no refund write."
+        description="Look up requests to return iPoint from redemption orders in the selected market. Open a request to see its progress and the original redemption order."
       />
 
       <section aria-label="Refund queue">
@@ -120,9 +120,10 @@ export function RedemptionRefundsPage() {
                 <tr>
                   <th scope="col">Order</th>
                   <th scope="col">Status</th>
-                  <th scope="col">Amount</th>
+                  <th scope="col">Refund (iPoint)</th>
                   <th scope="col">Reason</th>
                   <th scope="col">Requested</th>
+                  <th scope="col">Details</th>
                 </tr>
               </thead>
               <tbody>
