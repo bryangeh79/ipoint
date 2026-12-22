@@ -2,9 +2,11 @@
 
 > **Purpose:** A single entry point for any new agent taking over this repository. Read this file FIRST (after AGENTS.md) to know exactly where the project stands, what is done, what is missing, and what is allowed next.
 > **Status:** `IPOINT_V1_ENGINEERING_COMPLETE` (D-083, 2026-08-12) - iPoint V1 engineering is COMPLETE and FROZEN.
-> **Last updated:** 2026-12-15 | **Maintained by:** OpenClaw (project GM). Update this file at every major state change; always reference decision IDs (D-xxx).
+> **Last updated:** 2026-12-22 | **Maintained by:** Claude Code control room (previously OpenClaw). Update this file at every major state change; always reference decision IDs (D-xxx).
 
 ---
+
+**Claude Code handover, December 22, 2026.** Bryan moved the work from Codex to Claude Code and split it into a control room and four workstreams. Live status is on the [progress board](PROGRESS_BOARD.md). The sale refund approval and Finance receipt lookup left uncommitted by Codex are now committed. Typecheck, 353 Admin tests, 23 database tests and 241 selected API tests passed on this code. The approval decision has no automated backend test yet, and the full API suite and browser regression were not run. See [refund approval scope and evidence](../06-phase-reports/post-v1/SALE_REFUND_APPROVAL_ACCEPTANCE_2026-12-16.md).
 
 **D2 sale summary, December 15, 2026.** Bryan approved selected-market Support access from an existing successful transaction confirmation audit entry, with the iPoint transaction number as the receipt identifier. The new read shows original MCP debit, posted and recovered iPoint and sales refund status. Role grants and owner workflows are unchanged. Three focused Nest/PostgreSQL cases and four compiled Admin Chromium journeys passed. See [D2 scope, status evidence and verification](../06-phase-reports/post-v1/D2_TRANSACTION_LOOKUP_ACCEPTANCE_2026-12-15.md). Three-app simulation remains pending.
 
