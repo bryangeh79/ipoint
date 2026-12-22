@@ -36,6 +36,7 @@ import { TransactionConfirmationRewardWriter } from './transaction-confirmation-
 import { TransactionCommissionDispatchWriter } from './transaction-commission-dispatch.writer.js';
 import { TransactionCommissionIntegrator } from './transaction-commission.integrator.js';
 import {
+  isSaleLimitRefusal,
   transactionBadRequest,
   transactionConflict,
   transactionErrorCodes,
@@ -909,6 +910,13 @@ export class TransactionService {
         .returning({
           id: transactions.id,
           transactionNumber: transactions.transactionNumber,
+        })
+        .catch((error: unknown) => {
+          if (!isSaleLimitRefusal(error)) throw error;
+          return transactionConflict(
+            transactionErrorCodes.quoteLimitsChanged,
+            'The sale limits changed after this quote. No sale was recorded. Get a new quote.',
+          );
         });
       const confirmedTransaction = transactionRows[0];
       if (!confirmedTransaction) {

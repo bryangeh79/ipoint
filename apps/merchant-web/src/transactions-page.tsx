@@ -169,6 +169,17 @@ export function TransactionsPage({
     setView({ name: 'form' });
   };
 
+  /** The refused quote recorded no sale, so its key and state can go. */
+  const requote = () => {
+    if (scanFirst) {
+      startNewAttempt();
+      return;
+    }
+    setAttemptKey(undefined);
+    setError(undefined);
+    setView({ name: 'form' });
+  };
+
   const submitPreview = async (data: FormData) => {
     setError(undefined);
     setNotice('');
@@ -294,6 +305,7 @@ export function TransactionsPage({
           confirmPending={confirmPending}
           onConfirm={confirmTransaction}
           onStartOver={startNewAttempt}
+          onRequote={requote}
           confirmFailed={confirmFailed}
           onChangePackage={
             !scanFirst && draft?.packageId ? changePackage : undefined
@@ -600,10 +612,13 @@ function PreviewView(props: {
   confirmFailed: boolean;
   onConfirm: () => void;
   onStartOver: () => void;
+  onRequote: () => void;
   onChangePackage?: () => void;
 }) {
   const quote = props.preview;
   const confirmBlocked = !quote.confirmAllowed || !quote.mcpSufficient;
+  const outdated =
+    props.error instanceof ApiError && props.error.body.code === LIMITS_CHANGED;
   return (
     <>
       <PageHeader
@@ -668,20 +683,24 @@ function PreviewView(props: {
           .
         </Alert>
       ) : null}
-      {props.onChangePackage && props.confirmFailed ? (
+      {props.onChangePackage && props.confirmFailed && !outdated ? (
         <Alert tone="info">
           The sale may already be recorded. Confirm again to get the same
           result, or check Transactions before starting another sale.
         </Alert>
       ) : null}
       <div className="merchant-form-grid">
-        <Button
-          onClick={props.onConfirm}
-          disabled={props.confirmPending || confirmBlocked}
-          data-testid="transaction-confirm"
-        >
-          {props.confirmPending ? 'Confirming…' : 'Confirm transaction'}
-        </Button>
+        {outdated ? (
+          <Button onClick={props.onRequote}>Get a new quote</Button>
+        ) : (
+          <Button
+            onClick={props.onConfirm}
+            disabled={props.confirmPending || confirmBlocked}
+            data-testid="transaction-confirm"
+          >
+            {props.confirmPending ? 'Confirming…' : 'Confirm transaction'}
+          </Button>
+        )}
         <Button
           variant="secondary"
           onClick={props.onStartOver}
@@ -967,6 +986,7 @@ const packageRateMissing = {
   detail:
     'This service fee profile has no iPoint rate yet, so the sale cannot be recorded. Contact iPoint to set it up.',
 };
+const LIMITS_CHANGED = 'TRANSACTION_QUOTE_LIMITS_CHANGED';
 /** Refusals the cashier can act on, by API code. */
 const checkoutErrors: Record<string, { title: string; detail: string }> = {
   TRANSACTION_AMOUNT_BELOW_MINIMUM: {
@@ -978,6 +998,11 @@ const checkoutErrors: Record<string, { title: string; detail: string }> = {
     title: 'Amount is too high',
     detail:
       'This amount is above the highest sale allowed. Check the amount and correct it. Contact iPoint if it is right.',
+  },
+  [LIMITS_CHANGED]: {
+    title: 'Get a new quote',
+    detail:
+      'The sale limits changed after this quote and no longer allow this amount. No sale was recorded.',
   },
   TRANSACTION_PACKAGE_REWARD_RATE_MISSING: packageRateMissing,
   TRANSACTION_REWARD_RULE_MISSING: packageRateMissing,

@@ -568,6 +568,65 @@ describe('TransactionsPage', () => {
     expect(secondKey).toBe(firstKey);
   });
 
+  it('asks for a new quote when the sale limits changed after the quote', async () => {
+    confirmMock.mockRejectedValueOnce(
+      new ApiError(409, {
+        code: 'TRANSACTION_QUOTE_LIMITS_CHANGED',
+        message: 'server wording',
+      }),
+    );
+    await goToPreview(user);
+    await user.click(screen.getByTestId('transaction-confirm'));
+
+    expect(await screen.findByText(/No sale was recorded/)).toBeInTheDocument();
+    expect(screen.queryByText('server wording')).not.toBeInTheDocument();
+    expect(screen.queryByText(/may already be recorded/)).toBeNull();
+    expect(screen.queryByTestId('transaction-confirm')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Get a new quote' }));
+    // What the cashier typed is kept, and the error is gone.
+    expect(screen.getByLabelText('Amount')).not.toHaveValue('');
+    expect(screen.getByLabelText('Member QR token')).not.toHaveValue('');
+    expect(screen.queryByText(/No sale was recorded/)).toBeNull();
+    await user.click(
+      screen.getByRole('button', { name: 'Preview transaction' }),
+    );
+    await user.click(await screen.findByTestId('transaction-confirm'));
+    expect(
+      await screen.findByTestId('transaction-receipt'),
+    ).toBeInTheDocument();
+
+    const keys = [...previewMock.mock.calls, ...confirmMock.mock.calls].map(
+      (call) => (call as unknown[])[2],
+    );
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(keys.slice(2)).toEqual([keys[0], keys[1]]);
+  });
+
+  it('scans again for a new quote on the scan-first checkout', async () => {
+    confirmMock.mockRejectedValueOnce(
+      new ApiError(409, { code: 'TRANSACTION_QUOTE_LIMITS_CHANGED' }),
+    );
+    mocks.lookupMember.mockResolvedValue({
+      protectedMemberReference: 'M-****-1234',
+      displayName: null,
+    });
+    render(<TransactionsPage context={CONTEXT} mobile startCheckout />);
+    await user.type(screen.getByLabelText('Member QR token'), 'qr-member-1');
+    await user.click(screen.getByRole('button', { name: 'Identify member' }));
+    await user.type(await screen.findByLabelText('Enter Amount'), '120.50');
+    await user.click(
+      screen.getByRole('button', { name: 'Preview transaction' }),
+    );
+    await user.click(await screen.findByTestId('transaction-confirm'));
+    await user.click(
+      await screen.findByRole('button', { name: 'Get a new quote' }),
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Scan Member QR' }),
+    ).toBeInTheDocument();
+  });
+
   it('starts a fresh idempotency key after success (M-1 regression)', async () => {
     await goToPreview(user);
     const previewKey = (previewMock.mock.calls[0] as unknown[])[2] as string;

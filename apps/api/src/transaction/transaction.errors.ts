@@ -31,6 +31,7 @@ export const transactionErrorCodes = {
   previewCreationFailed: 'TRANSACTION_PREVIEW_CREATION_FAILED',
   previewNotFound: 'TRANSACTION_PREVIEW_NOT_FOUND',
   previewExpired: 'TRANSACTION_PREVIEW_EXPIRED',
+  quoteLimitsChanged: 'TRANSACTION_QUOTE_LIMITS_CHANGED',
   previewAlreadyConfirmed: 'TRANSACTION_PREVIEW_ALREADY_CONFIRMED',
   previewInvalidState: 'TRANSACTION_PREVIEW_INVALID_STATE',
   confirmationFailed: 'TRANSACTION_CONFIRMATION_FAILED',
@@ -61,6 +62,19 @@ export function transactionForbidden(code: string, message: string): never {
 
 export function transactionNotFound(code: string, message: string): never {
   throw new NotFoundException({ code, message });
+}
+
+/**
+ * The database checks every sale against the market's current sale limits, so
+ * a limit changed after the quote, even during the confirmation, is refused.
+ */
+export function isSaleLimitRefusal(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    const { code, where } = cause as { code?: unknown; where?: unknown };
+    if (code === '23514' && typeof where === 'string')
+      return where.includes('enforce_transaction_amount_configuration');
+  }
+  return false;
 }
 
 export function transactionConflict(code: string, message: string): never {
