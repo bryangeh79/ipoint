@@ -156,6 +156,9 @@ it('explains a verification rate limit before sending a financial decision', asy
 
 it('reports a decline only after receiving the matching decision status', async () => {
   const { begin } = await openRequest();
+  expect(
+    screen.getByText('If you decline, the merchant sees this reason.'),
+  ).toBeInTheDocument();
   vi.spyOn(adminSaleRefundApi, 'decide')
     .mockResolvedValueOnce({} as never)
     .mockResolvedValueOnce({

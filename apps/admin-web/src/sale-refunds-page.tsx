@@ -311,7 +311,11 @@ function RefundDecision({
         purchase in force. The Finance Approver verifies the decision with MFA
         and cannot be the merchant requester.
       </p>
-      <FormField label="Decision reason" htmlFor={'reason-' + row.id}>
+      <FormField
+        label="Decision reason"
+        hint="If you decline, the merchant sees this reason."
+        htmlFor={'reason-' + row.id}
+      >
         <Input
           id={'reason-' + row.id}
           maxLength={500}
