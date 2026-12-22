@@ -14,6 +14,7 @@ import {
   auditLogs,
   commissionLedger,
   commissionProcessing,
+  commissionProcessingResults,
   marketAccess,
   markets,
   mcpAccounts,
@@ -1138,8 +1139,8 @@ describe.skipIf(!databaseUrl)(
       const matchedRows = await database.db
         .insert(commissionProcessing)
         .values({
-          canonicalProcessingKey: `k-${randomUUID()}`,
-          sourceType: 'AGENT_UPGRADE',
+          canonicalProcessingKey: `MY:AGENT_ACTIVATION:${randomUUID()}`,
+          sourceType: 'AGENT_ACTIVATION',
           sourceReference: `src-${randomUUID()}`,
           requestHash: '1'.repeat(64),
           status: 'COMPLETED',
@@ -1150,21 +1151,31 @@ describe.skipIf(!databaseUrl)(
       await database.db.insert(commissionLedger).values({
         publicReference: `r-${randomUUID().slice(0, 12)}`,
         beneficiaryId: member.memberId,
-        sourceType: 'AGENT_UPGRADE',
+        sourceType: 'AGENT_ACTIVATION',
         sourceReference: `src-${randomUUID().slice(0, 12)}`,
         market: 'MY',
         currency: 'MYR',
         amount: '10.0000000000',
+        generation: 1,
         entryType: 'AGENT_UPGRADE_G1_EARN',
         postingStatus: 'EARNED',
         canonicalEntryKey: `cek-${randomUUID().slice(0, 12)}`,
         processingId: String(matchedRows[0]?.id ?? ''),
         effectiveTime: new Date(),
       });
+      await database.db.insert(commissionProcessingResults).values({
+        processingId: String(matchedRows[0]?.id ?? ''),
+        beneficiaryId: member.memberId,
+        generation: 1,
+        entryType: 'AGENT_UPGRADE_G1_EARN',
+        unroundedAmount: '10.0000000000',
+        postedAmount: '10.0000000000',
+        outcome: 'CREATED',
+      });
       // Broken processing: COMPLETED/CREATED with no posting at all.
       await database.db.insert(commissionProcessing).values({
-        canonicalProcessingKey: `k-${randomUUID()}`,
-        sourceType: 'AGENT_UPGRADE',
+        canonicalProcessingKey: `MY:AGENT_ACTIVATION:${randomUUID()}`,
+        sourceType: 'AGENT_ACTIVATION',
         sourceReference: `src-${randomUUID()}`,
         requestHash: '2'.repeat(64),
         status: 'COMPLETED',

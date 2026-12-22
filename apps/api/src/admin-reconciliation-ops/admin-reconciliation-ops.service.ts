@@ -936,9 +936,19 @@ export class AdminReconciliationOpsService {
   }
 
   /**
-   * Commission: every COMPLETED processing with outcome CREATED must have
-   * exactly one ledger posting in the run market. Processings whose postings
-   * all belong to another market are out of scope for this market's run.
+   * Commission: every COMPLETED processing is compared, posting by posting,
+   * with what its source should have produced.
+   *
+   * - Sales and agent upgrades: one posting per calculation result recorded as
+   *   CREATED. A sale must also record a result for every generation, so a
+   *   generation that silently disappeared is still reported.
+   * - Refunds and reversals: one exact opposite of every commission the sale
+   *   earned, taken from the original postings rather than the refund's own
+   *   record.
+   *
+   * Skipped calculations are reported only when they should have, or do have,
+   * a posting. The processing key names the market, so a calculation with no
+   * posting at all is reported only by its own market.
    */
   private async detectCommission(
     tx: DatabaseTransaction,
@@ -954,50 +964,126 @@ export class AdminReconciliationOpsService {
     );
     if (!marketCode) return [];
     const result = await tx.execute(
-      sql`SELECT cp.id AS processing_id, cp.source_type, cp.source_reference,
+      sql`WITH scope AS (
+         SELECT cp.*, ce.transaction_id::text AS corrected_sale,
+                cr.request_type::text || '_COMPENSATION' AS offset_type
+           FROM commission_processing cp
+           LEFT JOIN correction_executions ce
+             ON cp.source_type = 'CORRECTION_EXECUTION'
+            AND ce.id::text = cp.source_reference
+           LEFT JOIN correction_requests cr ON cr.id = ce.correction_request_id
+          WHERE cp.created_at >= ${windowStart} AND cp.created_at < ${windowEnd}
+            AND cp.status = 'COMPLETED'
+       ), found AS (
+         -- By link and by source, so an unlinked extra posting is also seen.
+         SELECT s.id AS scope_id, l.id AS ledger_id
+           FROM scope s JOIN commission_ledger l ON l.processing_id = s.id
+         UNION
+         SELECT s.id, l.id FROM scope s JOIN commission_ledger l
+             ON l.source_type = s.source_type
+            AND l.source_reference = s.source_reference
+          WHERE l.entry_type LIKE '%\\_EARN'
+         UNION
+         SELECT s.id, l.id FROM scope s JOIN commission_ledger l
+             ON l.source_reference = s.corrected_sale
+          WHERE l.entry_type IN ('REFUND_COMPENSATION', 'REVERSAL_COMPENSATION')
+       ), posted AS (
+         SELECT f.scope_id, jsonb_agg(jsonb_build_object(
+                  'generation', l.generation, 'entry_type', l.entry_type,
+                  'beneficiary', l.beneficiary_id, 'reverses', l.reversal_linkage,
+                  'amount', l.amount::text, 'market', l.market,
+                  'linked', l.processing_id IS NOT DISTINCT FROM f.scope_id
+                )) AS postings,
+                count(*) FILTER (WHERE l.market = ${marketCode})::int AS market_count
+           FROM found f JOIN commission_ledger l ON l.id = f.ledger_id
+          GROUP BY f.scope_id
+       )
+       SELECT cp.id AS processing_id, cp.source_type, cp.source_reference,
               cp.status AS processing_status, cp.completion_outcome,
-              count(cl.id)::int AS all_posting_count,
-              count(cl.id) FILTER (WHERE cl.market = ${marketCode})::int AS market_posting_count,
-              coalesce(sum(cl.amount) FILTER (WHERE cl.market = ${marketCode}), 0)::numeric(38,10) AS market_posting_total
-         FROM commission_processing cp
-         LEFT JOIN commission_ledger cl ON cl.processing_id = cp.id
-        WHERE cp.created_at >= ${windowStart} AND cp.created_at < ${windowEnd}
-          AND cp.status = 'COMPLETED' AND cp.completion_outcome = 'CREATED'
-        GROUP BY cp.id
-        HAVING count(cl.id) FILTER (WHERE cl.market = ${marketCode}) > 0
-            OR count(cl.id) = 0
+              coalesce(results.generations, '{}') AS result_generations,
+              coalesce(CASE WHEN cp.source_type = 'CORRECTION_EXECUTION'
+                THEN offsets.postings ELSE results.postings END, '[]') AS expected,
+              coalesce(posted.postings, '[]') AS actual,
+              coalesce(posted.market_count, 0) AS market_posting_count
+         FROM scope cp
+         LEFT JOIN posted ON posted.scope_id = cp.id
+         LEFT JOIN LATERAL (
+           SELECT array_agg(r.generation ORDER BY r.generation) AS generations,
+                  jsonb_agg(jsonb_build_object(
+                    'generation', r.generation, 'entry_type', r.entry_type,
+                    'beneficiary', r.beneficiary_id, 'reverses', NULL,
+                    'amount', r.posted_amount::text
+                  )) FILTER (WHERE r.outcome = 'CREATED') AS postings
+             FROM commission_processing_result r
+            WHERE r.processing_id = cp.id
+         ) results ON true
+         LEFT JOIN LATERAL (
+           SELECT jsonb_agg(jsonb_build_object(
+                    'generation', o.generation,
+                    'entry_type', cp.offset_type,
+                    'beneficiary', o.beneficiary_id, 'reverses', o.id,
+                    'amount', (-o.amount)::text
+                  )) AS postings
+             FROM commission_ledger o
+            WHERE o.source_reference = cp.corrected_sale
+              AND o.source_type IN ('MEMBER_CONSUMPTION', 'MERCHANT_TRANSACTION')
+              AND o.entry_type LIKE '%\\_EARN'
+         ) offsets ON true
+        WHERE (split_part(cp.canonical_processing_key, ':', 1) = ${marketCode}
+               OR posted.market_count > 0)
         ORDER BY cp.id`,
     );
     const items: DetectedItem[] = [];
     for (const row of result.rows as JsonObject[]) {
       const processingId = text(row['processing_id']);
-      const marketPostingCount = Number(row['market_posting_count'] ?? 0);
-      const postingTotal = text(row['market_posting_total'], '0');
-      const status =
-        marketPostingCount === 1
-          ? 'MATCHED'
-          : marketPostingCount === 0
-            ? 'MISSING'
-            : 'MISMATCHED';
-      items.push({
-        referenceType: 'commission_processing',
-        referenceId: processingId,
-        status,
-        expectedAmount: status === 'MATCHED' ? postingTotal : '0',
-        actualAmount: postingTotal,
-        differenceAmount: status === 'MATCHED' ? '0' : postingTotal,
-        evidence: {
-          processing_id: processingId,
-          source_type: text(row['source_type'], ''),
-          source_reference: text(row['source_reference'], ''),
-          processing_status: text(row['processing_status'], ''),
-          completion_outcome: text(row['completion_outcome'], ''),
-          market: marketCode,
-          all_posting_count: Number(row['all_posting_count'] ?? 0),
-          market_posting_count: marketPostingCount,
-          market_posting_total: postingTotal,
-        },
-      });
+      const sourceType = text(row['source_type'], '');
+      const outcome = text(row['completion_outcome'], '');
+      const expected = row['expected'] as CommissionPosting[];
+      const actual = row['actual'] as CommissionPosting[];
+      if (outcome !== 'CREATED' && !expected.length && !actual.length) continue;
+      const { missing, unexpected } = comparePostings(
+        expected,
+        actual,
+        marketCode,
+      );
+      const generations = row['result_generations'] as number[];
+      const requiredGenerations = SALE_COMMISSION_GENERATIONS[sourceType];
+      const resultsComplete =
+        !requiredGenerations ||
+        generations.join() === requiredGenerations.join();
+      const status: DetectedItem['status'] = !actual.length
+        ? 'MISSING'
+        : !expected.length
+          ? 'UNEXPECTED'
+          : missing.length || unexpected.length || !resultsComplete
+            ? 'MISMATCHED'
+            : 'MATCHED';
+      items.push(
+        comparisonItem(
+          'commission_processing',
+          processingId,
+          totalPostings(expected),
+          totalPostings(actual),
+          {
+            processing_id: processingId,
+            source_type: sourceType,
+            source_reference: text(row['source_reference'], ''),
+            processing_status: text(row['processing_status'], ''),
+            completion_outcome: outcome,
+            market: marketCode,
+            expected_posting_count: expected.length,
+            all_posting_count: actual.length,
+            market_posting_count: Number(row['market_posting_count']),
+            market_posting_total: totalPostings(
+              actual.filter((posting) => posting.market === marketCode),
+            ),
+            results_complete: resultsComplete,
+            missing_postings: missing.map(postingEvidence),
+            unexpected_postings: unexpected.map(postingEvidence),
+          },
+          status,
+        ),
+      );
     }
     return items;
   }
@@ -1572,6 +1658,63 @@ export function computeTotals(items: DetectedItem[]): RunTotals {
     matchedCount: matched,
     mismatchedCount: mismatched,
     exceptionCount: mismatched,
+  };
+}
+
+interface CommissionPosting {
+  generation: number;
+  entry_type: string | null;
+  beneficiary: string | null;
+  /** The commission this posting offsets; only refunds and reversals. */
+  reverses: string | null;
+  amount: string;
+  /** Present on actual postings only. */
+  market?: string;
+  linked?: boolean;
+}
+
+/** Generations every completed sale calculation must account for. */
+const SALE_COMMISSION_GENERATIONS: Record<string, number[] | undefined> = {
+  MEMBER_CONSUMPTION: [1, 2],
+  MERCHANT_TRANSACTION: [0],
+};
+
+/** Pairs each expected posting with one identical actual posting. */
+function comparePostings(
+  expected: CommissionPosting[],
+  actual: CommissionPosting[],
+  market: string,
+) {
+  const unexpected = [...actual];
+  const missing = expected.filter((wanted) => {
+    const index = unexpected.findIndex(
+      (posting) =>
+        posting.linked &&
+        posting.market === market &&
+        posting.generation === wanted.generation &&
+        posting.entry_type === wanted.entry_type &&
+        posting.beneficiary === wanted.beneficiary &&
+        posting.reverses === wanted.reverses &&
+        eqScaled(posting.amount, wanted.amount),
+    );
+    if (index < 0) return true;
+    unexpected.splice(index, 1);
+    return false;
+  });
+  return { missing, unexpected };
+}
+
+function totalPostings(postings: CommissionPosting[]): string {
+  return formatScaledBigInt(
+    postings.reduce((sum, { amount }) => sum + toScaledBigInt(amount), ZERO),
+  );
+}
+
+function postingEvidence(posting: CommissionPosting) {
+  return {
+    generation: posting.generation,
+    entry_type: posting.entry_type,
+    amount: posting.amount,
   };
 }
 
