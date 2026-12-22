@@ -21,6 +21,11 @@ const apiBaseUrl: string =
     ? import.meta.env.VITE_API_BASE_URL
     : '/api/v1';
 
+/**
+ * The one signed-in admin session. The access token lives in memory on this
+ * instance only, so every client below must wrap it: a separate ApiClient
+ * never receives the token and fails with 401 after sign-in.
+ */
 export const operationsApi = new ApiClient(apiBaseUrl);
 export const adminApi = new AdminApiClient(operationsApi);
 
@@ -40,33 +45,29 @@ export const adminKycOpsApi = new AdminKycOpsApiClient(operationsApi);
 
 /**
  * P7-S6A selected-market Admin Package Operations client.
- * Self-contained addition; the market is validated server-side against the
+ * Uses the signed-in admin session; the market is validated server-side against the
  * Current Admin Market on every request, and the privileged special-
  * percentage read carries the fresh step-up token.
  */
-export const adminPackageOpsApi = new AdminPackageOpsApiClient(
-  new ApiClient(apiBaseUrl),
-);
+export const adminPackageOpsApi = new AdminPackageOpsApiClient(operationsApi);
 
 /**
  * P7-S6B selected-market Admin Reward Configuration client.
- * Self-contained addition; the market is validated server-side against the
+ * Uses the signed-in admin session; the market is validated server-side against the
  * Current Admin Market on every request, and the SUPER_ADMIN-only schedule
  * write carries a mandatory Idempotency-Key + reason.
  */
-export const adminRewardOpsApi = new AdminRewardOpsApiClient(
-  new ApiClient(apiBaseUrl),
-);
+export const adminRewardOpsApi = new AdminRewardOpsApiClient(operationsApi);
 
 /**
  * P7-S6C selected-market Admin Redemption Rate Configuration client.
- * Self-contained addition; the market is validated server-side against the
+ * Uses the signed-in admin session; the market is validated server-side against the
  * Current Admin Market on every request, and the SUPER_ADMIN-only rate
  * write carries a mandatory Idempotency-Key + reason. Markets without an
  * approved configuration return the explicit blocked state (no fallback).
  */
 export const adminRedemptionOpsApi = new AdminRedemptionOpsApiClient(
-  new ApiClient(apiBaseUrl),
+  operationsApi,
 );
 /**
  * P7-S6D selected-market Admin Commission Rate Configuration client.
@@ -83,7 +84,7 @@ export const adminCommissionOpsApi = new AdminCommissionOpsApiClient(
 
 /**
  * P7-S6E selected-market Admin Market Configuration client.
- * Self-contained addition; the market is validated server-side against the
+ * Uses the signed-in admin session; the market is validated server-side against the
  * Current Admin Market on every request, and the SUPER_ADMIN-only update
  * carries a mandatory Idempotency-Key + reason (step-up required
  * server-side). The secured market owner commits the row update +
@@ -91,36 +92,32 @@ export const adminCommissionOpsApi = new AdminCommissionOpsApiClient(
  * exposes the registry projection with the explicit blocked state for
  * markets that are not ACTIVE (no fallback).
  */
-export const adminMarketOpsApi = new AdminMarketOpsApiClient(
-  new ApiClient(apiBaseUrl),
-);
+export const adminMarketOpsApi = new AdminMarketOpsApiClient(operationsApi);
 
 /**
  * P7-S7B selected-market Admin iPoint Adjustment Operations client
  * (Maker/Checker workflow over the frozen SEC-01 owner).
- * Self-contained addition; the market is validated server-side against
+ * Uses the signed-in admin session; the market is validated server-side against
  * the Current Admin Market on every request, the create carries a
  * mandatory Idempotency-Key, and checker decide/execute carry the fresh
  * step-up token (x-step-up-token).
  */
 export const adminIpointAdjustOpsApi = new AdminIpointAdjustOpsApiClient(
-  new ApiClient(apiBaseUrl),
+  operationsApi,
 );
 
 /**
  * P7-S8 selected-market Admin Agent Operations client.
- * Self-contained addition; the market is validated server-side against
+ * Uses the signed-in admin session; the market is validated server-side against
  * the Current Admin Market on every request, and suspend/deactivate carry
  * the mandatory reason. Agent status operations delegate 1:1 to the frozen
  * Phase 5 owner commands (P5-R1 actor attribution).
  */
-export const adminAgentOpsApi = new AdminAgentOpsApiClient(
-  new ApiClient(apiBaseUrl),
-);
+export const adminAgentOpsApi = new AdminAgentOpsApiClient(operationsApi);
 
 /**
  * P7-S8 selected-market Admin Redemption Fulfilment Operations client.
- * Self-contained addition; the market is validated server-side against
+ * Uses the signed-in admin session; the market is validated server-side against
  * the Current Admin Market on every request. The six fulfilment queues,
  * the order detail/audit and the SEC-02 refund queue/detail/status-history
  * read face are bounded projections; suspend/resume/retry delegate 1:1 to
@@ -128,7 +125,7 @@ export const adminAgentOpsApi = new AdminAgentOpsApiClient(
  * surface.
  */
 export const adminRedemptionFulfilmentOpsApi =
-  new AdminRedemptionFulfilmentOpsApiClient(new ApiClient(apiBaseUrl));
+  new AdminRedemptionFulfilmentOpsApiClient(operationsApi);
 
 /**
  * P7-S9 selected-market Audit Viewer client.
@@ -147,11 +144,7 @@ export const adminAuditOpsApi = new AdminAuditOpsApiClient(operationsApi);
  * fabricated zero). There is deliberately no export method — Command
  * Center §7 prohibits CSV/download export.
  */
-export const adminReportOpsApi = new AdminReportOpsApiClient(
-  new ApiClient(apiBaseUrl),
-);
+export const adminReportOpsApi = new AdminReportOpsApiClient(operationsApi);
 
 /** P8-S1 selected-market Ads & Content Operations client. */
-export const adminAdsContentApi = new AdminAdsContentApiClient(
-  new ApiClient(apiBaseUrl),
-);
+export const adminAdsContentApi = new AdminAdsContentApiClient(operationsApi);

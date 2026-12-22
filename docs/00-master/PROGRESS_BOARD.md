@@ -13,7 +13,7 @@
 | 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Batch 1 approved by Bryan and assigned; checking results as they arrive |
 | ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 进行中 | Batch 1 repairs done; waiting for the next assignment                   |
 | ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 进行中 | Batch 1 desktop package choice done; waiting for the next assignment    |
-| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 进行中 | Batch 1 repairs                                                         |
+| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 进行中 | Batch 1 repair done; waiting for the next assignment                    |
 | ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Batch 1 repairs                                                         |
 
 ## Open items before launch (上线前待办)
@@ -22,14 +22,16 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 
 ### Batch 1: repair (先修好)
 
-| Item                                                                                   | Owner | Status |
-| -------------------------------------------------------------------------------------- | ----- | ------ |
-| Twelve admin addresses fail after sign-in because their API clients carry no session ✔ | ③     | 规划中 |
-| Sale refund approval: add automated backend tests for the approval decision ✔          | ④     | 待测试 |
-| Reconciliation flags normal two-generation commissions as mismatched ✔                 | ④     | 规划中 |
-| Member app icons and offline page are configured but missing                           | ①     | 完成   |
-| Member country-change page calls an address the API does not serve ✔                   | ①     | 完成   |
-| Desktop checkout cannot choose between several merchant packages                       | ②     | 完成   |
+| Item                                                                                                               | Owner | Status |
+| ------------------------------------------------------------------------------------------------------------------ | ----- | ------ |
+| Twelve admin addresses fail after sign-in because their API clients carry no session ✔                             | ③     | 完成   |
+| Sale refund approval: add automated backend tests for the approval decision ✔                                      | ④     | 待测试 |
+| Reconciliation flags normal two-generation commissions as mismatched ✔                                             | ④     | 规划中 |
+| Member app icons and offline page are configured but missing                                                       | ①     | 完成   |
+| Member country-change page calls an address the API does not serve ✔                                               | ①     | 完成   |
+| Desktop checkout cannot choose between several merchant packages                                                   | ②     | 完成   |
+| Admin market settings save sends no identity re-check, so the server is expected to refuse it (from code, not run) | ③     | 规划中 |
+| Admin unit suite fails at random in about one run of three; the same happened on the old code                      | ③     | 规划中 |
 
 ### Batch 2: rules (需要 Bryan 定规则)
 
@@ -68,6 +70,7 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 
 | Date       | Workstream | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ---------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-22 | ③ 后台     | All admin API clients now share the signed-in session, so the twelve addresses load after sign-in. A new test fails if a client is left out. Checked in Chromium with the real API and a temporary database: Super Admin loads every page, KYC Reviewer and Support are still refused where they lack permission. Admin suite 383 tests, typecheck and build passed, with random timeouts in some repeat runs. Not checked: saving changes from these pages.                                                   |
 | 2026-12-22 | ② 商家端   | Desktop checkout now asks for a service fee profile when a store has several, shows each rate, and drops the old quote when the profile changes. After an uncertain confirm it offers a retry of the same sale instead of a profile change. Merchant suite 36 tests, typecheck and build passed. Desktop and phone sales with one and two profiles checked in Chromium against the real API and a temporary PostgreSQL. The no-profile screen used a mocked reply. Physical phone and scanner were not tested. |
 | 2026-12-22 | ① 会员端   | Country-change page now uses the address, fields, statuses and errors the API serves, and a failed load is no longer shown as no request. Member suite 363 tests, typecheck and build passed; checked in Chromium with a mocked API, not a live backend. Still missing: a menu entry, an admin approval path, and approved or rejected results in the member API.                                                                                                                                              |
 | 2026-12-22 | ① 会员端   | Member app now ships its install icons (official iP mark) and a Chinese/English offline page. Member suite 355 tests, typecheck and build passed; offline start, recovery and version update checked in Chromium with a mocked API. Installation on a physical phone was not tested.                                                                                                                                                                                                                           |
