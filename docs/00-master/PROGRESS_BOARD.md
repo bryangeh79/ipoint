@@ -8,13 +8,13 @@
 
 ## Workstreams (分工)
 
-| Workstream        | Scope                                                                   | Status | Now                                                                     |
-| ----------------- | ----------------------------------------------------------------------- | ------ | ----------------------------------------------------------------------- |
-| 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Batch 1 approved by Bryan and assigned; checking results as they arrive |
-| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 进行中 | Batch 1 repairs done; waiting for the next assignment                   |
-| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 进行中 | Batch 1 desktop package choice done; waiting for the next assignment    |
-| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 进行中 | Batch 1 repair done; waiting for the next assignment                    |
-| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Batch 1 done; waiting for the Batch 2 rule decisions                    |
+| Workstream        | Scope                                                                   | Status | Now                                                                  |
+| ----------------- | ----------------------------------------------------------------------- | ------ | -------------------------------------------------------------------- |
+| 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Batch 1 checked on the combined code; Batch 2 rules wait for Bryan   |
+| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 进行中 | Batch 1 repairs done; waiting for the next assignment                |
+| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 进行中 | Batch 1 desktop package choice done; waiting for the next assignment |
+| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 进行中 | Batch 1 repair done; waiting for the next assignment                 |
+| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Batch 1 done; waiting for the Batch 2 rule decisions                 |
 
 ## Open items before launch (上线前待办)
 
@@ -70,6 +70,7 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 
 | Date       | Workstream | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ---------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-22 | 总控       | Checked the five assigned Batch 1 repairs together at `268b69ea`. The full admin, merchant and member unit suites, the 45 new refund and reconciliation tests on a temporary PostgreSQL, and typecheck of all four apps passed. Full API suite, end-to-end browser suite and physical devices were not run.                                                                                                                                                                                                    |
 | 2026-12-22 | ④ 计算     | Commission reconciliation now compares each posting with what its sale, agent upgrade or refund should have produced. Normal two-generation commissions match; missing, extra, wrong-amount and wrong-person postings are reported, including a missing generation the old check passed. 20 new PostgreSQL tests plus the existing reconciliation and commission suites pass. Full API suite and browser not run.                                                                                              |
 | 2026-12-22 | ④ 计算     | Sale refund approval now has 25 backend tests on real PostgreSQL covering ledger effects, repeat and simultaneous decisions, rollback, and access checks. They found no defect and no product code changed. Existing transaction and commission suites pass.                                                                                                                                                                                                                                                   |
 | 2026-12-22 | ③ 后台     | All admin API clients now share the signed-in session, so the twelve addresses load after sign-in. A new test fails if a client is left out. Checked in Chromium with the real API and a temporary database: Super Admin loads every page, KYC Reviewer and Support are still refused where they lack permission. Admin suite 383 tests, typecheck and build passed, with random timeouts in some repeat runs. Not checked: saving changes from these pages.                                                   |
