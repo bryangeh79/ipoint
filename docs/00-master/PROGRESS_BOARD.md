@@ -11,7 +11,7 @@
 | Workstream        | Scope                                                                   | Status | Now                                                                     |
 | ----------------- | ----------------------------------------------------------------------- | ------ | ----------------------------------------------------------------------- |
 | 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Batch 1 approved by Bryan and assigned; checking results as they arrive |
-| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 进行中 | Icons and offline page done; country-change page next                   |
+| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 进行中 | Batch 1 repairs done; waiting for the next assignment                   |
 | ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 进行中 | Batch 1 repairs                                                         |
 | ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 进行中 | Batch 1 repairs                                                         |
 | ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Batch 1 repairs                                                         |
@@ -28,7 +28,7 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 | Sale refund approval: add automated backend tests for the approval decision ✔          | ④     | 待测试 |
 | Reconciliation flags normal two-generation commissions as mismatched ✔                 | ④     | 规划中 |
 | Member app icons and offline page are configured but missing                           | ①     | 完成   |
-| Member country-change page calls an address the API does not serve ✔                   | ①     | 规划中 |
+| Member country-change page calls an address the API does not serve ✔                   | ①     | 完成   |
 | Desktop checkout cannot choose between several merchant packages                       | ②     | 规划中 |
 
 ### Batch 2: rules (需要 Bryan 定规则)
@@ -66,11 +66,12 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 
 ## Recent changes (最近更改)
 
-| Date       | Workstream | Change                                                                                                                                                                                                                                                                               |
-| ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 2026-12-22 | ① 会员端   | Member app now ships its install icons (official iP mark) and a Chinese/English offline page. Member suite 355 tests, typecheck and build passed; offline start, recovery and version update checked in Chromium with a mocked API. Installation on a physical phone was not tested. |
-| 2026-12-22 | 总控       | Four read-only workstream reviews finished and combined into four batches. No product code changed and no test suites were rerun by the control room.                                                                                                                                |
-| 2026-12-22 | 总控       | Work moved from Codex to Claude Code. The previously uncommitted sale refund approval and Finance receipt lookup are committed. Backend approval tests, full API suite and browser regression are still outstanding.                                                                 |
+| Date       | Workstream | Change                                                                                                                                                                                                                                                                                                                                                            |
+| ---------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-22 | ① 会员端   | Country-change page now uses the address, fields, statuses and errors the API serves, and a failed load is no longer shown as no request. Member suite 363 tests, typecheck and build passed; checked in Chromium with a mocked API, not a live backend. Still missing: a menu entry, an admin approval path, and approved or rejected results in the member API. |
+| 2026-12-22 | ① 会员端   | Member app now ships its install icons (official iP mark) and a Chinese/English offline page. Member suite 355 tests, typecheck and build passed; offline start, recovery and version update checked in Chromium with a mocked API. Installation on a physical phone was not tested.                                                                              |
+| 2026-12-22 | 总控       | Four read-only workstream reviews finished and combined into four batches. No product code changed and no test suites were rerun by the control room.                                                                                                                                                                                                             |
+| 2026-12-22 | 总控       | Work moved from Codex to Claude Code. The previously uncommitted sale refund approval and Finance receipt lookup are committed. Backend approval tests, full API suite and browser regression are still outstanding.                                                                                                                                              |
 
 ## Update rules (更新规则)
 

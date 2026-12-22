@@ -12,17 +12,20 @@ import {
   Badge,
 } from '@ipoint/ui';
 import { MapPin, Clock, CheckCircle, XCircle, ArrowRight } from 'lucide-react';
+import { ApiError } from '@ipoint/api-client';
 import { apiClient } from '../api/client';
 import { useAbortController } from '../hooks/useAbortController';
 import { isMinLength } from '../utils/validation';
 
-interface CountryChangeStatus {
-  status: 'none' | 'pending' | 'approved' | 'rejected';
-  targetCountry?: string;
-  reason?: string;
-  submittedAt?: string;
-  approvedAt?: string;
-  rejectReason?: string;
+const COUNTRY_CHANGE_PATH = '/members/me/account-country-change';
+
+interface CountryChangeRequest {
+  id: string;
+  requestedCountry: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  submittedAt: string;
+  reviewedAt: string | null;
+  reviewReason: string | null;
 }
 
 interface ProfileInfo {
@@ -39,8 +42,7 @@ const SUPPORTED_COUNTRIES = [
 ];
 
 type FetchState = 'idle' | 'loading' | 'error' | 'success';
-type SubmitState = 'idle' | 'submitting' | 'success' | 'error';
-type SubmittableView = 'form' | 'pending' | 'approved' | 'rejected';
+type SubmitState = 'idle' | 'submitting' | 'error';
 
 function formatDate(dateStr: string): string {
   try {
@@ -55,6 +57,11 @@ function formatDate(dateStr: string): string {
   }
 }
 
+const SUBMIT_ERROR_KEYS: Record<string, string> = {
+  COUNTRY_CHANGE_COUNTRY_SAME: 'country.sameCountry',
+  COUNTRY_CHANGE_INVALID_COUNTRY: 'country.countryUnavailable',
+};
+
 export function CountryChangePage() {
   const { t } = useTranslation();
   const abortController = useAbortController();
@@ -66,9 +73,7 @@ export function CountryChangePage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [currentCountry, setCurrentCountry] = useState<string | null>(null);
-  const [changeStatus, setChangeStatus] = useState<CountryChangeStatus | null>(
-    null,
-  );
+  const [request, setRequest] = useState<CountryChangeRequest | null>(null);
 
   const [targetCountry, setTargetCountry] = useState('');
   const [reason, setReason] = useState('');
@@ -78,23 +83,18 @@ export function CountryChangePage() {
     setFetchState('loading');
     setFetchError(null);
     try {
-      const [profileRes, statusRes] = await Promise.all([
+      const [profileRes, requestsRes] = await Promise.all([
         apiClient.get<ProfileInfo>('/members/me', {
           signal: abortController.signal,
         }),
-        apiClient
-          .get<{ data: CountryChangeStatus }>('/country-change/status', {
-            signal: abortController.signal,
-          })
-          .catch(() => ({ data: { data: { status: 'none' as const } } })),
+        apiClient.get<CountryChangeRequest[]>(COUNTRY_CHANGE_PATH, {
+          signal: abortController.signal,
+        }),
       ]);
 
-      const profileData = profileRes.data;
-      const statusData = ((statusRes.data as Record<string, unknown>)?.data ??
-        statusRes.data) as CountryChangeStatus;
-
-      setCurrentCountry(profileData.countryCode ?? null);
-      setChangeStatus(statusData);
+      setCurrentCountry(profileRes.data.countryCode ?? null);
+      // The API lists the newest request first.
+      setRequest(requestsRes.data[0] ?? null);
       setFetchState('success');
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -135,25 +135,33 @@ export function CountryChangePage() {
       setSubmitError(null);
 
       try {
-        const res = await apiClient.post<{ data: CountryChangeStatus }>(
-          '/country-change/request',
+        const res = await apiClient.post<CountryChangeRequest>(
+          COUNTRY_CHANGE_PATH,
           {
-            targetCountry,
+            requested_country: targetCountry,
             reason: reason.trim(),
           },
         );
-        const newStatus = ((res.data as Record<string, unknown>)?.data ??
-          res.data) as CountryChangeStatus;
-        setChangeStatus(newStatus);
-        setSubmitState('success');
-        submittedRef.current = false;
-      } catch {
-        submittedRef.current = false;
+        setRequest(res.data);
+        setSubmitState('idle');
+      } catch (err: unknown) {
+        const code = err instanceof ApiError ? err.body.code : undefined;
+        if (code === 'COUNTRY_CHANGE_ALREADY_PENDING') {
+          // Submitted elsewhere: show the request that is already waiting.
+          setSubmitError(t('country.duplicatePending'));
+          setSubmitState('error');
+          await fetchData();
+          return;
+        }
         setSubmitState('error');
-        setSubmitError(t('country.submitFailed'));
+        setSubmitError(
+          t(SUBMIT_ERROR_KEYS[code ?? ''] ?? 'country.submitFailed'),
+        );
+      } finally {
+        submittedRef.current = false;
       }
     },
-    [targetCountry, reason, validate, submitState, t],
+    [targetCountry, reason, validate, submitState, fetchData, t],
   );
 
   if (fetchState === 'loading') {
@@ -186,10 +194,7 @@ export function CountryChangePage() {
     );
   }
 
-  const currentView: SubmittableView =
-    !changeStatus || changeStatus.status === 'none'
-      ? 'form'
-      : changeStatus.status;
+  const showForm = !request || request.status === 'CANCELLED';
 
   return (
     <>
@@ -208,15 +213,18 @@ export function CountryChangePage() {
         </div>
       </Card>
 
+      {submitState === 'error' && submitError && (
+        <Alert tone="error" title={t('common.error')}>
+          <p>{submitError}</p>
+        </Alert>
+      )}
+
       {/* Status-based content */}
-      {currentView === 'form' && (
+      {showForm && (
         <>
-          {submitState === 'success' && (
-            <Alert tone="success" title={t('country.submitSuccess')} />
-          )}
-          {submitState === 'error' && submitError && (
-            <Alert tone="error" title={t('common.error')}>
-              <p>{submitError}</p>
+          {request && (
+            <Alert tone="info" title={t('country.cancelledTitle')}>
+              <p>{t('country.cancelledDescription')}</p>
             </Alert>
           )}
 
@@ -225,7 +233,7 @@ export function CountryChangePage() {
               <FormField
                 label={t('country.targetCountry')}
                 htmlFor="country-target"
-                error={fieldError && !reason ? fieldError : undefined}
+                error={fieldError && !targetCountry ? fieldError : undefined}
               >
                 <Select
                   id="country-target"
@@ -236,7 +244,9 @@ export function CountryChangePage() {
                   }}
                 >
                   <option value="">{t('country.selectCountry')}</option>
-                  {SUPPORTED_COUNTRIES.map((c) => (
+                  {SUPPORTED_COUNTRIES.filter(
+                    (c) => c.code !== currentCountry,
+                  ).map((c) => (
                     <option key={c.code} value={c.code}>
                       {t(`country.${c.nameKey}`)} ({c.code})
                     </option>
@@ -279,39 +289,35 @@ export function CountryChangePage() {
         </>
       )}
 
-      {currentView === 'pending' && changeStatus && (
+      {request?.status === 'PENDING' && (
         <Card>
           <div className="ip-country-status">
             <Clock size={32} aria-hidden="true" />
             <h3>{t('country.pendingTitle')}</h3>
             <Badge tone="warning">{t('country.pendingStatus')}</Badge>
-            {changeStatus.submittedAt && (
-              <p className="ip-text-sm">
-                {t('country.pendingDate', {
-                  date: formatDate(changeStatus.submittedAt),
-                })}
-              </p>
-            )}
-            {changeStatus.targetCountry && (
-              <p className="ip-text-sm">
-                <ArrowRight size={14} aria-hidden="true" />
-                {t('country.targetCountry')}: {changeStatus.targetCountry}
-              </p>
-            )}
+            <p className="ip-text-sm">
+              {t('country.pendingDate', {
+                date: formatDate(request.submittedAt),
+              })}
+            </p>
+            <p className="ip-text-sm">
+              <ArrowRight size={14} aria-hidden="true" />
+              {t('country.targetCountry')}: {request.requestedCountry}
+            </p>
           </div>
         </Card>
       )}
 
-      {currentView === 'approved' && changeStatus && (
+      {request?.status === 'APPROVED' && (
         <Card>
           <div className="ip-country-status">
             <CheckCircle size={32} aria-hidden="true" />
             <h3>{t('country.approvedTitle')}</h3>
             <Badge tone="success">{t('profile.kycApproved')}</Badge>
-            {changeStatus.approvedAt && (
+            {request.reviewedAt && (
               <p className="ip-text-sm">
                 {t('country.approvedDate', {
-                  date: formatDate(changeStatus.approvedAt),
+                  date: formatDate(request.reviewedAt),
                 })}
               </p>
             )}
@@ -319,16 +325,16 @@ export function CountryChangePage() {
         </Card>
       )}
 
-      {currentView === 'rejected' && changeStatus && (
+      {request?.status === 'REJECTED' && (
         <Card>
           <div className="ip-country-status">
             <XCircle size={32} aria-hidden="true" />
             <h3>{t('country.rejectedTitle')}</h3>
             <Badge tone="error">{t('profile.kycRejected')}</Badge>
-            {changeStatus.rejectReason && (
+            {request.reviewReason && (
               <p className="ip-text-sm">
                 {t('country.rejectedReason', {
-                  reason: changeStatus.rejectReason,
+                  reason: request.reviewReason,
                 })}
               </p>
             )}
@@ -336,7 +342,7 @@ export function CountryChangePage() {
               variant="primary"
               size="sm"
               onClick={() => {
-                setChangeStatus({ status: 'none' });
+                setRequest(null);
                 setSubmitState('idle');
                 setTargetCountry('');
                 setReason('');

@@ -1,468 +1,264 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
-import { AuthProvider } from '../../auth/AuthProvider';
+import i18n from '../../i18n';
 import { CountryChangePage } from '../../pages/CountryChangePage';
-import { ApiClient, ApiError } from '@ipoint/api-client';
-import { apiClient as globalApiClient } from '../../api/client';
 
-// Mock i18next
-vi.mock('react-i18next', () => {
-  const stableT = (key: string, options?: Record<string, unknown>) => {
-    const translations: Record<string, string> = {
-      'country.title': 'Change Account Country',
-      'country.currentCountry': 'Current Account Country',
-      'country.targetCountry': 'Target Country',
-      'country.selectCountry': 'Select a country',
-      'country.reason': 'Reason for change',
-      'country.reasonPlaceholder':
-        'Please explain why you need to change your account country',
-      'country.reasonMinLength': 'Reason must be at least 10 characters',
-      'country.submit': 'Submit Request',
-      'country.submitting': 'Submitting...',
-      'country.pendingTitle': 'Change Request Submitted',
-      'country.pendingStatus': 'Under Review',
-      'country.pendingDate': 'Submitted on {date}',
-      'country.approvedTitle': 'Change Approved',
-      'country.approvedDate': 'Approved on {date}',
-      'country.rejectedTitle': 'Change Rejected',
-      'country.rejectedReason': 'Reason: {reason}',
-      'country.resubmit': 'Submit a new request',
-      'country.submitSuccess':
-        'Account country change request submitted successfully.',
-      'country.submitFailed': 'Failed to submit request. Please try again.',
-      'country.duplicatePending':
-        'You already have a pending request. Please wait for it to be reviewed.',
-      'country.countryMY': 'Malaysia',
-      'country.countrySG': 'Singapore',
-      'country.countryVN': 'Vietnam',
-      'country.countryTH': 'Thailand',
-      'country.countryID': 'Indonesia',
-      'country.countryPH': 'Philippines',
-      'profile.kycApproved': 'Approved',
-      'profile.kycPending': 'Pending',
-      'profile.kycRejected': 'Rejected',
-      'register.countryRequired': 'Please select a country',
-      'common.loading': 'Loading...',
-      'common.error': 'Something went wrong',
-      'common.retry': 'Retry',
-    };
-    if (options) {
-      return (
-        translations[key]?.replace(/\{(\w+)\}/g, (_, k) =>
-          String(options[k] ?? ''),
-        ) ?? key
-      );
-    }
-    return translations[key] ?? key;
-  };
+// The real API client runs against a stubbed fetch, so these tests cover the
+// actual address, body and error envelope of the country-change API.
+const COUNTRY_CHANGE_URL =
+  'http://localhost:3000/api/v1/members/me/account-country-change';
+const PROFILE_URL = 'http://localhost:3000/api/v1/members/me';
+const REASON = 'Moving to Singapore for work';
+
+type Reply = { status: number; body: unknown };
+
+const fetchMock = vi.fn<typeof fetch>();
+let listReplies: Reply[];
+let submitReply: Reply;
+
+function request(overrides: Record<string, unknown> = {}) {
   return {
-    useTranslation: () => ({
-      t: stableT,
-      i18n: { language: 'en' },
-    }),
+    id: 'a3c8f1de-0000-4000-8000-000000000001',
+    currentCountry: 'MY',
+    requestedCountry: 'SG',
+    status: 'PENDING',
+    reason: REASON,
+    submittedAt: '2026-06-01T04:00:00.000Z',
+    reviewedAt: null,
+    reviewedBy: null,
+    reviewReason: null,
+    createdAt: '2026-06-01T04:00:00.000Z',
+    updatedAt: '2026-06-01T04:00:00.000Z',
+    ...overrides,
   };
-});
-
-// Mock the global apiClient that CountryChangePage uses directly
-vi.mock('../../api/client', () => ({
-  apiClient: {
-    get: vi.fn(),
-    post: vi.fn(),
-    patch: vi.fn(),
-    put: vi.fn(),
-    delete: vi.fn(),
-    login: vi.fn(),
-    setTokens: vi.fn(),
-    clearSession: vi.fn(),
-    attemptSessionRestore: vi.fn().mockResolvedValue(false),
-    isAuthenticated: false,
-    onSessionExpired: null,
-  },
-}));
-
-function createTestClient() {
-  const client = new ApiClient('http://localhost:3000/api/v1');
-  vi.spyOn(client, 'attemptSessionRestore').mockResolvedValue(false);
-  return client;
 }
 
-function renderCountryChangePage(client: ApiClient) {
-  return render(
-    <MemoryRouter initialEntries={['/country-change']}>
-      <AuthProvider apiClient={client} autoRestore={false}>
-        <Routes>
-          <Route path="/country-change" element={<CountryChangePage />} />
-          <Route path="/" element={<div>Home page</div>} />
-        </Routes>
-      </AuthProvider>
-    </MemoryRouter>,
+function failure(status: number, code: string): Reply {
+  return {
+    status,
+    body: {
+      error: { code, message: `raw server text ${code}`, details: [] },
+      requestId: 'req-1',
+      timestamp: '2026-06-01T04:00:00.000Z',
+    },
+  };
+}
+
+function calls(method: string) {
+  return fetchMock.mock.calls.filter(
+    ([, init]) => (init?.method ?? 'GET') === method,
   );
 }
 
+async function fillAndSubmit() {
+  const user = userEvent.setup();
+  await user.selectOptions(await screen.findByRole('combobox'), 'SG');
+  await user.type(screen.getByLabelText(/Reason for change/), `  ${REASON}  `);
+  await user.click(screen.getByRole('button', { name: 'Submit Request' }));
+}
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en');
+  listReplies = [{ status: 200, body: [] }];
+  submitReply = { status: 200, body: request() };
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    let reply: Reply = failure(404, 'NOT_FOUND');
+    if (url === PROFILE_URL) {
+      reply = { status: 200, body: { id: 'u1', countryCode: 'MY' } };
+    } else if (url === COUNTRY_CHANGE_URL) {
+      reply =
+        init?.method === 'POST'
+          ? submitReply
+          : listReplies.length > 1
+            ? listReplies.shift()!
+            : listReplies[0]!;
+    }
+    return new Response(JSON.stringify(reply.body), {
+      status: reply.status,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe('CountryChangePage', () => {
-  let client: ApiClient;
-  let user: ReturnType<typeof userEvent.setup>;
+  it('loads from the served address and offers every country but the current one', async () => {
+    render(<CountryChangePage />);
 
-  beforeEach(() => {
-    client = createTestClient();
-    user = userEvent.setup();
+    const select = await screen.findByRole('combobox');
+    expect(screen.getByText('MY')).toBeInTheDocument();
+    expect(select).not.toHaveTextContent('Malaysia');
+    expect(select).toHaveTextContent('Singapore');
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).sort()).toEqual([
+      PROFILE_URL,
+      COUNTRY_CHANGE_URL,
+    ]);
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
+  it('submits the body the API accepts and shows the pending request', async () => {
+    render(<CountryChangePage />);
+    await fillAndSubmit();
 
-  describe('country list', () => {
-    it('shows current country and target country dropdown', async () => {
-      (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
-        async (path: string) => {
-          if (path === '/members/me') {
-            return {
-              data: {
-                id: 'u1',
-                email: 'test@example.com',
-                countryCode: 'MY',
-                createdAt: '2024-01-01T00:00:00Z',
-              },
-              requestId: 'req-1',
-            };
-          }
-          if (path === '/country-change/status') {
-            return {
-              data: { status: 'none' },
-              requestId: 'req-2',
-            };
-          }
-          throw new ApiError(404, { message: 'Not found' });
-        },
-      );
-
-      renderCountryChangePage(client);
-
-      await waitFor(() => {
-        expect(screen.getByText('MY')).toBeInTheDocument();
-      });
-
-      // Should show the country select
-      expect(screen.getByText('Select a country')).toBeInTheDocument();
-      // Should show the reason textarea placeholder
-      expect(
-        screen.getByPlaceholderText(
-          'Please explain why you need to change your account country',
-        ),
-      ).toBeInTheDocument();
+    expect(
+      await screen.findByText('Change Request Submitted'),
+    ).toBeInTheDocument();
+    expect(calls('POST')).toHaveLength(1);
+    const [url, init] = calls('POST')[0]!;
+    expect(String(url)).toBe(COUNTRY_CHANGE_URL);
+    expect(JSON.parse(String(init?.body))).toEqual({
+      requested_country: 'SG',
+      reason: REASON,
     });
   });
 
-  describe('submit', () => {
-    it('submits a country change request', async () => {
-      (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
-        async (path: string) => {
-          if (path === '/members/me') {
-            return {
-              data: {
-                id: 'u1',
-                email: 'test@example.com',
-                countryCode: 'MY',
-                createdAt: '2024-01-01T00:00:00Z',
-              },
-              requestId: 'req-1',
-            };
-          }
-          if (path === '/country-change/status') {
-            return {
-              data: { status: 'none' },
-              requestId: 'req-2',
-            };
-          }
-          throw new ApiError(404, { message: 'Not found' });
-        },
-      );
-
-      (globalApiClient.post as ReturnType<typeof vi.fn>).mockResolvedValue({
-        data: {
-          status: 'pending',
-          targetCountry: 'SG',
-          submittedAt: '2025-06-01T00:00:00Z',
-        },
-        requestId: 'req-3',
-      });
-
-      renderCountryChangePage(client);
-
-      await waitFor(() => {
-        expect(screen.getByText('MY')).toBeInTheDocument();
-      });
-
-      // Select target country
-      const select = screen.getByRole('combobox');
-      await user.selectOptions(select, 'SG');
-
-      // Type reason
-      const textarea = screen.getByPlaceholderText(
-        'Please explain why you need to change your account country',
-      );
-      await user.type(textarea, 'Moving to Singapore for work');
-
-      // Submit
-      await user.click(screen.getByText('Submit Request'));
-
-      await waitFor(() => {
-        expect(globalApiClient.post).toHaveBeenCalledWith(
-          '/country-change/request',
-          {
-            targetCountry: 'SG',
-            reason: 'Moving to Singapore for work',
-          },
-        );
-      });
+  it('sends one request when the form is submitted twice', async () => {
+    let release = () => {};
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === 'POST') {
+        await new Promise<void>((resolve) => (release = resolve));
+      }
+      return respond(input, init);
     });
+    render(<CountryChangePage />);
+    await fillAndSubmit();
+    const form = document.querySelector('form')!;
+    form.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    release();
 
-    it('prevents duplicate submit', async () => {
-      (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
-        async (path: string) => {
-          if (path === '/members/me') {
-            return {
-              data: {
-                id: 'u1',
-                email: 'test@example.com',
-                countryCode: 'MY',
-                createdAt: '2024-01-01T00:00:00Z',
-              },
-              requestId: 'req-1',
-            };
-          }
-          if (path === '/country-change/status') {
-            return {
-              data: { status: 'none' },
-              requestId: 'req-2',
-            };
-          }
-          throw new ApiError(404, { message: 'Not found' });
-        },
-      );
+    await screen.findByText('Change Request Submitted');
+    expect(calls('POST')).toHaveLength(1);
+  });
 
-      (globalApiClient.post as ReturnType<typeof vi.fn>).mockResolvedValue({
-        data: {
-          status: 'pending',
-          targetCountry: 'SG',
-          submittedAt: '2025-06-01T00:00:00Z',
-        },
-        requestId: 'req-3',
-      });
+  it('asks for a country even when a reason is already written', async () => {
+    const user = userEvent.setup();
+    render(<CountryChangePage />);
+    await user.type(await screen.findByLabelText(/Reason for change/), REASON);
+    await user.click(screen.getByRole('button', { name: 'Submit Request' }));
 
-      renderCountryChangePage(client);
+    expect(screen.getByText('Please select a country')).toBeInTheDocument();
+    expect(calls('POST')).toHaveLength(0);
+  });
 
-      await waitFor(() => {
-        expect(screen.getByText('MY')).toBeInTheDocument();
-      });
-
-      const select = screen.getByRole('combobox');
-      await user.selectOptions(select, 'SG');
-      const textarea = screen.getByPlaceholderText(
-        'Please explain why you need to change your account country',
-      );
-      await user.type(textarea, 'Moving to Singapore for work');
-      await user.click(screen.getByText('Submit Request'));
-
-      // After successful submit, the form is replaced by the pending status view
-      // Wait for the pending status view to appear (confirming submit succeeded)
-      await waitFor(() => {
-        expect(
-          screen.getByText('Change Request Submitted'),
-        ).toBeInTheDocument();
-      });
-      // Verify the POST was called with the correct payload
-      expect(globalApiClient.post).toHaveBeenCalledWith(
-        '/country-change/request',
+  describe('status', () => {
+    it('PENDING shows the request and hides the form', async () => {
+      listReplies = [
         {
-          targetCountry: 'SG',
-          reason: 'Moving to Singapore for work',
+          status: 200,
+          body: [request(), request({ id: 'older', status: 'CANCELLED' })],
         },
-      );
-    });
-  });
+      ];
+      render(<CountryChangePage />);
 
-  describe('status display', () => {
-    it('shows pending status', async () => {
-      (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
-        async (path: string) => {
-          if (path === '/members/me') {
-            return {
-              data: {
-                id: 'u1',
-                email: 'test@example.com',
-                countryCode: 'MY',
-                createdAt: '2024-01-01T00:00:00Z',
-              },
-              requestId: 'req-1',
-            };
-          }
-          if (path === '/country-change/status') {
-            return {
-              data: {
-                status: 'pending',
-                targetCountry: 'SG',
-                submittedAt: '2025-06-01T00:00:00Z',
-              },
-              requestId: 'req-2',
-            };
-          }
-          throw new ApiError(404, { message: 'Not found' });
-        },
-      );
-
-      renderCountryChangePage(client);
-
-      await waitFor(() => {
-        expect(
-          screen.getByText('Change Request Submitted'),
-        ).toBeInTheDocument();
-      });
-      expect(screen.getByText('Under Review')).toBeInTheDocument();
+      expect(await screen.findByText('Under Review')).toBeInTheDocument();
+      expect(screen.getByText(/Submitted on .*2026/)).toBeInTheDocument();
+      expect(screen.getByText(/Target Country: SG/)).toBeInTheDocument();
+      expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     });
 
-    it('shows approved status', async () => {
-      (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
-        async (path: string) => {
-          if (path === '/members/me') {
-            return {
-              data: {
-                id: 'u1',
-                email: 'test@example.com',
-                countryCode: 'SG',
-                createdAt: '2024-01-01T00:00:00Z',
-              },
-              requestId: 'req-1',
-            };
-          }
-          if (path === '/country-change/status') {
-            return {
-              data: {
-                status: 'approved',
-                targetCountry: 'SG',
-                approvedAt: '2025-06-15T00:00:00Z',
-              },
-              requestId: 'req-2',
-            };
-          }
-          throw new ApiError(404, { message: 'Not found' });
-        },
-      );
+    it('CANCELLED explains the last request and allows a new one', async () => {
+      listReplies = [{ status: 200, body: [request({ status: 'CANCELLED' })] }];
+      render(<CountryChangePage />);
 
-      renderCountryChangePage(client);
-
-      await waitFor(() => {
-        expect(screen.getByText('Change Approved')).toBeInTheDocument();
-      });
-    });
-
-    it('shows rejected status', async () => {
-      (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
-        async (path: string) => {
-          if (path === '/members/me') {
-            return {
-              data: {
-                id: 'u1',
-                email: 'test@example.com',
-                countryCode: 'MY',
-                createdAt: '2024-01-01T00:00:00Z',
-              },
-              requestId: 'req-1',
-            };
-          }
-          if (path === '/country-change/status') {
-            return {
-              data: {
-                status: 'rejected',
-                targetCountry: 'SG',
-                rejectReason: 'Insufficient documentation provided.',
-              },
-              requestId: 'req-2',
-            };
-          }
-          throw new ApiError(404, { message: 'Not found' });
-        },
-      );
-
-      renderCountryChangePage(client);
-
-      await waitFor(() => {
-        expect(screen.getByText('Change Rejected')).toBeInTheDocument();
-      });
       expect(
-        screen.getByText('Reason: Insufficient documentation provided.'),
+        await screen.findByText('Previous request cancelled'),
       ).toBeInTheDocument();
-      expect(screen.getByText('Submit a new request')).toBeInTheDocument();
+      expect(screen.getByRole('combobox')).toBeInTheDocument();
+    });
+
+    it('APPROVED shows the review date', async () => {
+      listReplies = [
+        {
+          status: 200,
+          body: [
+            request({
+              status: 'APPROVED',
+              reviewedAt: '2026-06-15T04:00:00.000Z',
+            }),
+          ],
+        },
+      ];
+      render(<CountryChangePage />);
+
+      expect(await screen.findByText('Change Approved')).toBeInTheDocument();
+      expect(screen.getByText(/Approved on .*2026/)).toBeInTheDocument();
+    });
+
+    it('REJECTED shows the review reason and can start again', async () => {
+      listReplies = [
+        {
+          status: 200,
+          body: [
+            request({ status: 'REJECTED', reviewReason: 'Proof is missing.' }),
+          ],
+        },
+      ];
+      render(<CountryChangePage />);
+
+      expect(
+        await screen.findByText('Reason: Proof is missing.'),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Submit a new request' }),
+      );
+      expect(screen.getByRole('combobox')).toBeInTheDocument();
     });
   });
 
-  describe('error handling', () => {
-    it('shows retry on network error', async () => {
-      (globalApiClient.get as ReturnType<typeof vi.fn>).mockRejectedValue(
-        new ApiError(0, { message: 'Network failure' }),
-      );
+  describe('errors', () => {
+    it('does not present a failed status load as "no request"', async () => {
+      listReplies = [
+        failure(500, 'INTERNAL_ERROR'),
+        { status: 200, body: [request()] },
+      ];
+      render(<CountryChangePage />);
 
-      renderCountryChangePage(client);
-
-      await waitFor(() => {
-        const alert = screen.getByRole('alert');
-        expect(alert.textContent).toContain('Something went wrong');
-        expect(alert.textContent).toContain('Retry');
-      });
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+      await userEvent.click(retry);
+      expect(await screen.findByText('Under Review')).toBeInTheDocument();
     });
 
-    it('shows error when submit fails', async () => {
-      (globalApiClient.get as ReturnType<typeof vi.fn>).mockImplementation(
-        async (path: string) => {
-          if (path === '/members/me') {
-            return {
-              data: {
-                id: 'u1',
-                email: 'test@example.com',
-                countryCode: 'MY',
-                createdAt: '2024-01-01T00:00:00Z',
-              },
-              requestId: 'req-1',
-            };
-          }
-          if (path === '/country-change/status') {
-            return {
-              data: { status: 'none' },
-              requestId: 'req-2',
-            };
-          }
-          throw new ApiError(404, { message: 'Not found' });
-        },
-      );
+    it('shows the waiting request when one was submitted elsewhere', async () => {
+      listReplies = [
+        { status: 200, body: [] },
+        { status: 200, body: [request()] },
+      ];
+      submitReply = failure(409, 'COUNTRY_CHANGE_ALREADY_PENDING');
+      render(<CountryChangePage />);
+      await fillAndSubmit();
 
-      (globalApiClient.post as ReturnType<typeof vi.fn>).mockRejectedValue(
-        new ApiError(500, { message: 'Server error' }),
-      );
+      expect(await screen.findByText('Under Review')).toBeInTheDocument();
+      expect(
+        screen.getByText(/You already have a pending request/),
+      ).toBeInTheDocument();
+    });
 
-      renderCountryChangePage(client);
+    it.each([
+      [400, 'COUNTRY_CHANGE_COUNTRY_SAME', /already your account country/],
+      [400, 'COUNTRY_CHANGE_INVALID_COUNTRY', /not available in this country/],
+      [400, 'COUNTRY_CHANGE_MEMBER_NOT_FOUND', /Failed to submit request/],
+      [400, 'COUNTRY_CHANGE_NOT_ALLOWED', /Failed to submit request/],
+      [400, 'VALIDATION_ERROR', /Failed to submit request/],
+      [500, 'INTERNAL_ERROR', /Failed to submit request/],
+    ])('%i %s keeps the form and explains', async (status, code, text) => {
+      submitReply = failure(status, code);
+      render(<CountryChangePage />);
+      await fillAndSubmit();
 
-      await waitFor(() => {
-        expect(screen.getByText('MY')).toBeInTheDocument();
-      });
-
-      const select = screen.getByRole('combobox');
-      await user.selectOptions(select, 'SG');
-      const textarea = screen.getByPlaceholderText(
-        'Please explain why you need to change your account country',
-      );
-      await user.type(textarea, 'Moving to Singapore for work');
-
-      await user.click(screen.getByText('Submit Request'));
-
-      await waitFor(() => {
-        expect(
-          screen.getByText('Failed to submit request. Please try again.'),
-        ).toBeInTheDocument();
-      });
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.queryByText(/raw server text/)).not.toBeInTheDocument();
+      expect(screen.getByRole('combobox')).toHaveValue('SG');
     });
   });
 });
