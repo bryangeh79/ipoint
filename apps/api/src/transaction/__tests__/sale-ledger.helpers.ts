@@ -76,6 +76,8 @@ export interface Shop {
   market: Market;
   ownerAccountId: string;
   groupId: string;
+  branchId: string;
+  ruleAuthorId: string;
   memberId: string;
   packageId: string;
   qrToken: string;
@@ -220,16 +222,6 @@ export async function startSaleTestbed() {
   async function createShop(): Promise<Shop> {
     const market = await createMarket();
     const ruleAuthor = await createAdmin(market, 'SUPER_ADMIN');
-    await database.db.insert(rewardRuleVersions).values({
-      name: 'Refund decision reward',
-      marketId: market.id,
-      effectiveFrom: LONG_AGO,
-      rewardRate: '0.05',
-      capType: 'FLAT',
-      capValue: '1000',
-      minimumReward: '0',
-      createdBy: ruleAuthor.adminUserId,
-    });
     await database.db.insert(commissionRateVersions).values(
       (
         [
@@ -282,6 +274,17 @@ export async function startSaleTestbed() {
         })
         .returning({ id: merchantBranches.id }),
     );
+    await database.db.insert(rewardRuleVersions).values({
+      name: 'Refund decision reward',
+      marketId: market.id,
+      merchantBranchId: branch.id,
+      effectiveFrom: LONG_AGO,
+      rewardRate: '0.05',
+      capType: 'FLAT',
+      capValue: '1000',
+      minimumReward: '0',
+      createdBy: ruleAuthor.adminUserId,
+    });
     await database.db.insert(mcpAccounts).values({
       merchantBranchId: branch.id,
       marketId: market.id,
@@ -353,6 +356,8 @@ export async function startSaleTestbed() {
       market,
       ownerAccountId,
       groupId: group.id,
+      branchId: branch.id,
+      ruleAuthorId: ruleAuthor.adminUserId,
       memberId,
       packageId: assignment.id,
       qrToken,

@@ -148,20 +148,6 @@ async function seedBScenario(opts?: {
     .insert(adminUsers)
     .values({ accountId: aa.id, displayName: `Au-${s}` })
     .returning({ id: adminUsers.id });
-  await db
-    .insert(rewardRuleVersions)
-    .values({
-      name: `RR-${s}`,
-      effectiveFrom: new Date('2020-01-01'),
-      rewardRate: '0.05',
-      capType: 'FLAT',
-      capValue: '1000.00',
-      minimumReward: '0',
-      marketId: mkt.id,
-      createdBy: au.id,
-    })
-    .onConflictDoNothing();
-
   const [ma] = await db
     .insert(accounts)
     .values({
@@ -206,6 +192,20 @@ async function seedBScenario(opts?: {
       displayOrder: 0,
     })
     .returning({ id: merchantBranches.id });
+  await db
+    .insert(rewardRuleVersions)
+    .values({
+      name: `RR-${s}`,
+      effectiveFrom: new Date('2020-01-01'),
+      rewardRate: '0.05',
+      capType: 'FLAT',
+      capValue: '1000.00',
+      minimumReward: '0',
+      marketId: mkt.id,
+      merchantBranchId: br.id,
+      createdBy: au.id,
+    })
+    .onConflictDoNothing();
   await db
     .insert(mcpAccounts)
     .values({

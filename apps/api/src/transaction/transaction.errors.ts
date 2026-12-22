@@ -26,7 +26,7 @@ export const transactionErrorCodes = {
   packageMissing: 'TRANSACTION_PACKAGE_MISSING',
   mcpAccountMissing: 'TRANSACTION_MCP_ACCOUNT_MISSING',
   insufficientMcp: 'TRANSACTION_INSUFFICIENT_MCP',
-  rewardRuleMissing: 'TRANSACTION_REWARD_RULE_MISSING',
+  packageRewardRateMissing: 'TRANSACTION_PACKAGE_REWARD_RATE_MISSING',
   rewardRuleInvalid: 'TRANSACTION_REWARD_RULE_INVALID',
   previewCreationFailed: 'TRANSACTION_PREVIEW_CREATION_FAILED',
   previewNotFound: 'TRANSACTION_PREVIEW_NOT_FOUND',

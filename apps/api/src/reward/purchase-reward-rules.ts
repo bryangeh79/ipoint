@@ -21,6 +21,8 @@ export interface PurchaseRewardRule {
   capType: 'NONE' | 'FLAT' | 'RATIO';
   capValue: string;
   minimumReward: string;
+  /** Set for this branch or its package, not market-wide or global. */
+  dedicated: boolean;
 }
 
 export async function findPurchaseRewardRules(
@@ -49,7 +51,8 @@ export function purchaseRewardRuleQuery(
 ): SQL {
   return sql`
     SELECT id, reward_rate AS "rewardRate", cap_type AS "capType",
-           cap_value AS "capValue", minimum_reward AS "minimumReward"
+           cap_value AS "capValue", minimum_reward AS "minimumReward",
+           (merchant_branch_id IS NOT NULL OR package_reference IS NOT NULL) AS dedicated
       FROM (
         SELECT DISTINCT ON (market_id, merchant_branch_id, package_reference)
                id, reward_rate, cap_type, cap_value, minimum_reward,

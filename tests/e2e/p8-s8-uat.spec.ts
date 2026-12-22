@@ -365,6 +365,18 @@ async function seedMerchant(
     status: 'ACTIVE',
     isDefault: true,
   });
+  // Checkout needs a rate of the store's own (D-094).
+  await database.db.insert(rewardRuleVersions).values({
+    name: 'UAT Store Reward Rule',
+    effectiveFrom: new Date(Date.now() - 60_000),
+    rewardRate: '0.05',
+    capType: 'FLAT',
+    capValue: '1000',
+    minimumReward: '0',
+    marketId: primaryMarketId,
+    merchantBranchId,
+    createdBy: admin.adminUserId,
+  });
   const mcpAccountId = mcpRows[0]!.id;
   if (openingLedger) {
     await database.pool.query(

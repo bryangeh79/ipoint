@@ -1382,6 +1382,7 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
       capValue: '1000',
       minimumReward: '0',
       marketId,
+      merchantBranchId: branchId,
       createdBy: adminUserId,
     });
 

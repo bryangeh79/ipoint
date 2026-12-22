@@ -317,11 +317,13 @@ export class TransactionService {
       selectedPackage.packageReference,
       now,
     );
+    // The most specific rule comes first. A market-wide or global rate never
+    // stands in for a package that has none of its own (D-094).
     const rewardRule = rules[0];
-    if (!rewardRule) {
-      transactionNotFound(
-        transactionErrorCodes.rewardRuleMissing,
-        'No effective reward rule is configured for the merchant market.',
+    if (!rewardRule?.dedicated) {
+      transactionConflict(
+        transactionErrorCodes.packageRewardRateMissing,
+        'This package has no iPoint rate in effect. An administrator must set one before checkout.',
       );
     }
 

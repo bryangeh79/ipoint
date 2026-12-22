@@ -762,18 +762,29 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
       status: 'ACTIVE',
       expiresAt: new Date(Date.now() + 5 * 60 * 1000),
     });
-    await database.db.insert(rewardRuleVersions).values({
+    const rewardRule = {
       name: 'Correction Reward Rule',
       effectiveFrom: new Date(
         (options.purchaseAt?.getTime() ?? Date.now()) - 60_000,
       ),
       rewardRate: '0.05',
-      capType: 'FLAT',
+      capType: 'FLAT' as const,
       capValue: options.capValue ?? '1000',
       minimumReward: '0',
       marketId,
       createdBy: adminRows[0]?.id ?? '',
-    });
+    };
+    // The market rule supplies the cap; the store has its own rate.
+    await database.db.insert(rewardRuleVersions).values([
+      rewardRule,
+      {
+        ...rewardRule,
+        name: 'Correction Store Rate',
+        merchantBranchId: branchId,
+        capType: 'NONE',
+        capValue: '0',
+      },
+    ]);
 
     const tokens = await Promise.all(
       [
@@ -966,7 +977,7 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
   }
 
   async function setTransactionStatus(
-    status: 'REVERSAL_REQUESTED',
+    status: 'CONFIRMED' | 'REVERSAL_REQUESTED',
   ): Promise<void> {
     await database.pool.query(
       'UPDATE transactions SET status = $1 WHERE id = $2',

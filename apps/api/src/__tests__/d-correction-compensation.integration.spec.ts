@@ -986,6 +986,12 @@ describe('D: Correction Compensation Integration', () => {
       })
       .returning({ id: merchantPackageAssignments.id });
     expect(packageRows).toHaveLength(1);
+    // The package needs its own rate; keep the market rule's values.
+    await db.execute(
+      sql`INSERT INTO reward_rule_versions (market_id, merchant_branch_id, name, reward_rate, cap_type, cap_value, minimum_reward, effective_from, created_by)
+          SELECT market_id, ${branchId}::uuid, name, reward_rate, cap_type, cap_value, minimum_reward, effective_from, created_by
+            FROM reward_rule_versions WHERE market_id = ${marketId}::uuid AND merchant_branch_id IS NULL`,
+    );
     return packageRows[0]!.id;
   }
 

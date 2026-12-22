@@ -793,7 +793,7 @@ export async function createMerchantFixture(
     expiresAt: new Date(Date.now() + 30 * 60 * 1000),
   });
 
-  // Active reward rule for the market (the transaction confirm rewards the
+  // Active reward rule for the branch (the transaction confirm rewards the
   // member at this rate; without a rule the confirm produces no reward link).
   await database.db.insert(rewardRuleVersions).values({
     name: 'P8-S6 Load Reward Rule',
@@ -803,6 +803,7 @@ export async function createMerchantFixture(
     capValue: '1000',
     minimumReward: '0',
     marketId,
+    merchantBranchId: branchId,
     createdBy: createdByAdminUserId,
   });
 
