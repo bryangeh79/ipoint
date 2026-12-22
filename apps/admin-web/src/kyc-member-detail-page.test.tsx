@@ -145,9 +145,10 @@ describe('P7-S5C member KYC detail page', () => {
     await userEvent.type(reason, 'Starting document review');
     await userEvent.click(screen.getByRole('button', { name: 'Start review' }));
 
-    expect(
-      await screen.findByText(/Start review completed/iu),
-    ).toBeInTheDocument();
+    // The notice leaves the page during the reload, so read it in one step.
+    await waitFor(() =>
+      expect(screen.getByText(/Start review completed/iu)).toBeInTheDocument(),
+    );
     expect(await screen.findByText('Under review')).toBeInTheDocument();
     const write = mock.fetchSpy.mock.calls.find(([url]) =>
       String(url).endsWith('/start-review'),
@@ -164,25 +165,40 @@ describe('P7-S5C member KYC detail page', () => {
       initialDetail: {
         ...detail,
         status: 'UNDER_REVIEW',
-        history: [...detail.history, {
-          id: 'manual-review',
-          eventType: 'MANUAL_REVIEW_REQUIRED',
-          summary: 'The verification requires manual review.',
-          metadata: { caseVersion: detail.version },
-          actorType: 'ADMIN_USER',
-          actorId: null,
-          occurredAt: '2026-12-11T00:00:00.000Z',
-        }],
+        history: [
+          ...detail.history,
+          {
+            id: 'manual-review',
+            eventType: 'MANUAL_REVIEW_REQUIRED',
+            summary: 'The verification requires manual review.',
+            metadata: { caseVersion: detail.version },
+            actorType: 'ADMIN_USER',
+            actorId: null,
+            occurredAt: '2026-12-11T00:00:00.000Z',
+          },
+        ],
       },
     });
     await signIn();
-    expect(await screen.findByText('Manual review required')).toBeInTheDocument();
-    expect(screen.getByText(/matches an existing verified identity claim/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Request more information' })).toBeInTheDocument();
+    expect(
+      await screen.findByText('Manual review required'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/matches an existing verified identity claim/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Request more information' }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
-    const headings = screen.getAllByRole('heading').map((heading) => heading.textContent);
-    expect(headings.indexOf('Review actions')).toBeLessThan(headings.findIndex((heading) => heading?.includes('Identity summary')));
+    expect(
+      screen.queryByRole('button', { name: 'Approve' }),
+    ).not.toBeInTheDocument();
+    const headings = screen
+      .getAllByRole('heading')
+      .map((heading) => heading.textContent);
+    expect(headings.indexOf('Review actions')).toBeLessThan(
+      headings.findIndex((heading) => heading?.includes('Identity summary')),
+    );
   });
 
   it('shows an unavailable affordance for actions the state does not allow', async () => {

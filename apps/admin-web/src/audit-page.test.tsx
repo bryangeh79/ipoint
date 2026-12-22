@@ -12,6 +12,7 @@ import {
   maskedAuditEntryFixture,
   mockP7S9OpsApi,
 } from './test/p7-s9-ops-mock.js';
+import { contentLoaded } from './test/content-loaded.js';
 
 const AUDIT_URL = `/admin/${P7S9_MARKET_ID}/audit`;
 
@@ -182,6 +183,7 @@ describe('P7-S9 audit viewer page', () => {
     await signIn(AUDIT_URL);
 
     await screen.findByRole('heading', { name: 'Audit viewer' });
+    await contentLoaded();
     expect(screen.getByTestId('audit-total')).toHaveTextContent(
       '1 audit entry',
     );
@@ -207,6 +209,7 @@ describe('P7-S9 audit viewer page', () => {
     mockP7S9OpsApi();
     await signIn(AUDIT_URL);
     await screen.findByRole('heading', { name: 'Audit viewer' });
+    await contentLoaded();
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     fireEvent.change(await screen.findByLabelText('Search'), {
@@ -229,6 +232,7 @@ describe('P7-S9 audit viewer page', () => {
     mockP7S9OpsApi({ permissions: ['audit.read', 'report.read'] });
     await signIn(AUDIT_URL);
     await screen.findByRole('heading', { name: 'Audit viewer' });
+    await contentLoaded();
 
     fireEvent.click(await screen.findByTestId(`audit-row-${P7S9_ENTRY_ID}`));
     await screen.findByTestId('raw-locked');
@@ -240,6 +244,7 @@ describe('P7-S9 audit viewer page', () => {
     mockP7S9OpsApi();
     await signIn(AUDIT_URL);
     await screen.findByRole('heading', { name: 'Audit viewer' });
+    await contentLoaded();
 
     fireEvent.click(await screen.findByTestId(`audit-row-${P7S9_ENTRY_ID}`));
     await screen.findByTestId('raw-open');
@@ -272,6 +277,7 @@ describe('P7-S9 audit viewer page', () => {
     mockP7S9OpsApi({ rawStatus: 403 });
     await signIn(AUDIT_URL);
     await screen.findByRole('heading', { name: 'Audit viewer' });
+    await contentLoaded();
 
     fireEvent.click(await screen.findByTestId(`audit-row-${P7S9_ENTRY_ID}`));
     await screen.findByTestId('raw-open');
@@ -303,6 +309,7 @@ describe('P7-S9 audit viewer page', () => {
     mockP7S9OpsApi();
     await signIn(AUDIT_URL);
     await screen.findByRole('heading', { name: 'Audit viewer' });
+    await contentLoaded();
     const results = await axe.run(document.body);
     expect(results.violations).toHaveLength(0);
   });

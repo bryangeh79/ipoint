@@ -12,6 +12,7 @@ import {
   ipointAdjustRequestFixture,
 } from './test/ipoint-adjust-fixtures.js';
 import { mockIpointAdjustApi } from './test/ipoint-adjust-mock.js';
+import { contentLoaded } from './test/content-loaded.js';
 
 const QUEUE_URL = `/admin/${ipointAdjustMarketId}/ipoint-adjustments`;
 const CREATE_URL = `/admin/${ipointAdjustMarketId}/ipoint-adjustments/new`;
@@ -50,6 +51,7 @@ describe('P7-S7B manual iPoint adjustment queue page', () => {
     await screen.findByRole('heading', {
       name: 'Manual iPoint adjustment queue',
     });
+    await contentLoaded();
     expect(screen.getByText('Draft')).toBeInTheDocument();
     expect(screen.getByText('Submitted')).toBeInTheDocument();
     expect(
@@ -70,6 +72,7 @@ describe('P7-S7B manual iPoint adjustment queue page', () => {
     await screen.findByRole('heading', {
       name: 'Manual iPoint adjustment queue',
     });
+    await contentLoaded();
 
     fireEvent.change(await screen.findByLabelText('State filter'), {
       target: { value: 'SUBMITTED' },
@@ -111,6 +114,7 @@ describe('P7-S7B manual iPoint adjustment queue page', () => {
     await screen.findByRole('heading', {
       name: 'Manual iPoint adjustment queue',
     });
+    await contentLoaded();
     const results = await axe.run(document.body, {
       rules: { region: { enabled: false } },
     });
@@ -130,6 +134,7 @@ describe('P7-S7B manual iPoint adjustment create page (Maker)', () => {
     await screen.findByRole('heading', {
       name: 'Create a manual iPoint adjustment',
     });
+    await contentLoaded();
 
     // Caps hint from the market rules.
     expect(await screen.findByTestId('ipoint-caps-hint')).toHaveTextContent(
@@ -227,6 +232,7 @@ describe('P7-S7B manual iPoint adjustment create page (Maker)', () => {
     await screen.findByRole('heading', {
       name: 'Create a manual iPoint adjustment',
     });
+    await contentLoaded();
     fireEvent.change(await screen.findByLabelText('Wallet search'), {
       target: { value: 'pub_abc123' },
     });

@@ -15,6 +15,7 @@ import {
   mockRedemptionBlockedMarket,
   mockRedemptionConfigApi,
 } from './test/redemption-config-mock.js';
+import { contentLoaded } from './test/content-loaded.js';
 
 const REDEMPTION_URL = `/admin/${redemptionOpsMarketA}/config/redemption-rates`;
 
@@ -51,6 +52,7 @@ describe('P7-S6C redemption rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Redemption rate configuration',
     });
+    await contentLoaded();
     // Approved §7.2 bounds.
     expect(screen.getByTestId('redemption-config-initial')).toHaveTextContent(
       '1',
@@ -145,6 +147,7 @@ describe('P7-S6C redemption rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Redemption rate configuration',
     });
+    await contentLoaded();
 
     fireEvent.change(await screen.findByLabelText('Rate per 1 iPoint'), {
       target: { value: '1.1234567890' },
@@ -180,6 +183,7 @@ describe('P7-S6C redemption rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Redemption rate configuration',
     });
+    await contentLoaded();
 
     fireEvent.change(await screen.findByLabelText('Rate per 1 iPoint'), {
       target: { value: '2.01' },
@@ -235,6 +239,7 @@ describe('P7-S6C redemption rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Redemption rate configuration',
     });
+    await contentLoaded();
 
     fireEvent.change(await screen.findByLabelText('Rate per 1 iPoint'), {
       target: { value: '1.5' },
@@ -264,6 +269,7 @@ describe('P7-S6C redemption rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Redemption rate configuration',
     });
+    await contentLoaded();
 
     // Only the SCHEDULED version offers the cancel action.
     const cancelButtons = screen.getAllByRole('button', {
@@ -309,6 +315,7 @@ describe('P7-S6C redemption rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Redemption rate configuration',
     });
+    await contentLoaded();
 
     // Read-only actor: no create form, no cancel action on any version.
     expect(
@@ -330,6 +337,7 @@ describe('P7-S6C redemption rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Redemption rate configuration',
     });
+    await contentLoaded();
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel version' }));
     fireEvent.change(await screen.findByLabelText('Cancel reason'), {
@@ -352,6 +360,7 @@ describe('P7-S6C redemption rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Redemption rate configuration',
     });
+    await contentLoaded();
     const configuredResults = await axe.run(document.body, {
       rules: { region: { enabled: false } },
     });

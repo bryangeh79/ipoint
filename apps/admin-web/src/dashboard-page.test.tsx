@@ -47,7 +47,7 @@ describe('P7-S4B dashboard page', () => {
       'MCP balance',
     ]) {
       expect(
-        within(dashboard).getByRole('heading', { name: section }),
+        await within(dashboard).findByRole('heading', { name: section }),
       ).toBeInTheDocument();
     }
 
@@ -84,7 +84,8 @@ describe('P7-S4B dashboard page', () => {
     expect(within(totals).getByText('20.0000000000')).toBeInTheDocument();
     expect(screen.queryByText(/180\.5/u)).not.toBeInTheDocument();
     expect(
-      within(todaySection.closest('section')!).getAllByText('Masked').length,
+      (await within(todaySection.closest('section')!).findAllByText('Masked'))
+        .length,
     ).toBeGreaterThan(0);
   });
 

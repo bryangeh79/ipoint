@@ -10,6 +10,7 @@ import {
   agentDetailFixture,
   mockP7S8OpsApi,
 } from './test/p7-s8-ops-mock.js';
+import { contentLoaded } from './test/content-loaded.js';
 
 const LIST_URL = `/admin/${P7S8_MARKET_ID}/agents`;
 const DETAIL_URL = `/admin/${P7S8_MARKET_ID}/agents/${P7S8_AGENT_ID}`;
@@ -49,6 +50,7 @@ describe('P7-S8 agent operations pages', () => {
     await signIn(LIST_URL);
 
     await screen.findByRole('heading', { name: 'Agents' });
+    await contentLoaded();
     expect(screen.getByText('AG-ALICE')).toBeInTheDocument();
     expect(screen.getByText('AG-CAROL')).toBeInTheDocument();
     expect(screen.getByTestId('agent-status-ACTIVE')).toHaveTextContent(
@@ -70,6 +72,7 @@ describe('P7-S8 agent operations pages', () => {
     await signIn(LIST_URL);
 
     await screen.findByRole('heading', { name: 'Agents' });
+    await contentLoaded();
     expect(
       screen.getByText('Agent activation not configured'),
     ).toBeInTheDocument();
@@ -79,6 +82,7 @@ describe('P7-S8 agent operations pages', () => {
     mockP7S8OpsApi();
     await signIn(LIST_URL);
     await screen.findByRole('heading', { name: 'Agents' });
+    await contentLoaded();
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     fireEvent.change(await screen.findByLabelText('Status filter'), {
@@ -107,6 +111,7 @@ describe('P7-S8 agent operations pages', () => {
     await signIn(DETAIL_URL);
 
     await screen.findByRole('heading', { name: 'Agent detail' });
+    await contentLoaded();
     expect(screen.getByTestId('agent-public-id')).toHaveTextContent('AG-ALICE');
     expect(screen.getByText('PENDING_APPROVAL → ACTIVE')).toBeInTheDocument();
     expect(screen.getByTestId('agent-suspend')).toBeEnabled();
@@ -124,6 +129,7 @@ describe('P7-S8 agent operations pages', () => {
     });
     await signIn(DETAIL_URL);
     await screen.findByRole('heading', { name: 'Agent detail' });
+    await contentLoaded();
 
     fireEvent.change(await screen.findByLabelText(/Reason/), {
       target: { value: 'Compliance review.' },
@@ -139,6 +145,7 @@ describe('P7-S8 agent operations pages', () => {
     });
     await signIn(DETAIL_URL);
     await screen.findByRole('heading', { name: 'Agent detail' });
+    await contentLoaded();
 
     fireEvent.change(await screen.findByLabelText(/Reason/), {
       target: { value: 'Attempt.' },
@@ -155,6 +162,7 @@ describe('P7-S8 agent operations pages', () => {
     mockP7S8OpsApi();
     await signIn(LIST_URL);
     await screen.findByRole('heading', { name: 'Agents' });
+    await contentLoaded();
 
     const results = await axe.run(document.body, {
       rules: { region: { enabled: false } },

@@ -325,7 +325,10 @@ describe('P7-S5B merchant detail page', () => {
       );
     }
 
-    expect(await screen.findByText(/action completed/iu)).toBeVisible();
+    // The notice leaves the page during the reload, so read it in one step.
+    await waitFor(() =>
+      expect(screen.getByText(/action completed/iu)).toBeVisible(),
+    );
     await waitFor(() =>
       expect(
         calls.some(

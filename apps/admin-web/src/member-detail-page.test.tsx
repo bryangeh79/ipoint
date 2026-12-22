@@ -192,10 +192,11 @@ describe('P7-S5A member detail page', () => {
           .notes.some((note) => note.content === 'Escalate to operations.'),
       ).toBe(true),
     );
-    expect(
-      await screen.findByText('Escalate to operations.'),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Note added/iu)).toBeInTheDocument();
+    // The notes reload after saving, so read the result in one step.
+    await waitFor(() => {
+      expect(screen.getByText('Escalate to operations.')).toBeInTheDocument();
+      expect(screen.getByText(/Note added/iu)).toBeInTheDocument();
+    });
   });
 
   it('renders an explicit conflict state for a stale/conflict detail', async () => {

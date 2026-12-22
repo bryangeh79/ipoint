@@ -6,6 +6,7 @@ import { AdminApp, createAdminMemoryRouter } from './admin-app.js';
 import { adminApi } from './admin-api.js';
 import { marketConfigMarketA } from './test/market-config-fixtures.js';
 import { mockMarketConfigApi } from './test/market-config-mock.js';
+import { contentLoaded } from './test/content-loaded.js';
 
 const MARKET_URL = `/admin/${marketConfigMarketA}/config/market`;
 
@@ -40,6 +41,7 @@ describe('P7-S6E market configuration page', () => {
     await signIn();
 
     await screen.findByRole('heading', { name: 'Market configuration' });
+    await contentLoaded();
     // Wait for the form to be seeded from the server row.
     await screen.findByDisplayValue('Malaysia');
     expect(screen.getByTestId('market-status-ACTIVE')).toHaveTextContent(
@@ -117,6 +119,7 @@ describe('P7-S6E market configuration page', () => {
     const { fetchSpy } = mockMarketConfigApi();
     await signIn();
     await screen.findByRole('heading', { name: 'Market configuration' });
+    await contentLoaded();
     await screen.findByDisplayValue('Malaysia');
 
     fireEvent.change(screen.getByTestId('market-name-input'), {
@@ -151,6 +154,7 @@ describe('P7-S6E market configuration page', () => {
     const { fetchSpy } = mockMarketConfigApi();
     await signIn();
     await screen.findByRole('heading', { name: 'Market configuration' });
+    await contentLoaded();
     await screen.findByDisplayValue('Malaysia');
 
     fireEvent.change(screen.getByTestId('market-status-select'), {
@@ -200,6 +204,7 @@ describe('P7-S6E market configuration page', () => {
     });
     await signIn();
     await screen.findByRole('heading', { name: 'Market configuration' });
+    await contentLoaded();
     await screen.findByDisplayValue('Malaysia');
 
     fireEvent.change(screen.getByTestId('market-status-select'), {
@@ -220,6 +225,7 @@ describe('P7-S6E market configuration page', () => {
     mockMarketConfigApi();
     await signIn();
     await screen.findByRole('heading', { name: 'Market configuration' });
+    await contentLoaded();
     await screen.findByDisplayValue('Malaysia');
     const results = await axe.run(document.body);
     expect(results.violations).toHaveLength(0);

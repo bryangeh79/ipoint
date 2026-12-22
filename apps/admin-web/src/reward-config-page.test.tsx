@@ -6,6 +6,7 @@ import { AdminApp, createAdminMemoryRouter } from './admin-app.js';
 import { adminApi } from './admin-api.js';
 import { rewardOpsMarketA } from './test/reward-config-fixtures.js';
 import { mockRewardConfigApi } from './test/reward-config-mock.js';
+import { contentLoaded } from './test/content-loaded.js';
 
 const REWARD_URL = `/admin/${rewardOpsMarketA}/config/reward-rates`;
 
@@ -47,6 +48,7 @@ describe('P7-S6B reward configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Reward rate configuration',
     });
+    await contentLoaded();
     // Exact decimal strings straight from the adapter (the B rate 0.025 and
     // the A rate 0.0125 also appear in the maxima table, so use getAllBy).
     expect((await screen.findAllByText('0.025')).length).toBeGreaterThan(0);
@@ -89,6 +91,7 @@ describe('P7-S6B reward configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Reward rate configuration',
     });
+    await contentLoaded();
     expect(
       await screen.findByText('Scheduling reward rates is Super Admin only'),
     ).toBeInTheDocument();
@@ -108,6 +111,7 @@ describe('P7-S6B reward configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Reward rate configuration',
     });
+    await contentLoaded();
     fireEvent.change(await screen.findByLabelText('Rate percent per day'), {
       target: { value: '0.0125' },
     });
@@ -166,6 +170,7 @@ describe('P7-S6B reward configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Reward rate configuration',
     });
+    await contentLoaded();
     // Package A max is 0.0125: 0.0126 must be rejected client-side.
     fireEvent.change(await screen.findByLabelText('Package reference'), {
       target: { value: 'A' },
@@ -206,6 +211,7 @@ describe('P7-S6B reward configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Reward rate configuration',
     });
+    await contentLoaded();
     fireEvent.change(await screen.findByLabelText('Rate percent per day'), {
       target: { value: '0.02' },
     });
@@ -239,6 +245,7 @@ describe('P7-S6B reward configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Reward rate configuration',
     });
+    await contentLoaded();
     fireEvent.change(await screen.findByLabelText('Activation date'), {
       target: { value: '2026-10-01' },
     });
@@ -253,6 +260,7 @@ describe('P7-S6B reward configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Reward rate configuration',
     });
+    await contentLoaded();
     const results = await axe.run(document.body, {
       rules: { region: { enabled: false } },
     });

@@ -16,6 +16,7 @@ import {
   mockP7S9OpsApi,
   reportCatalogFixture,
 } from './test/p7-s9-ops-mock.js';
+import { contentLoaded } from './test/content-loaded.js';
 
 const REPORTS_URL = `/admin/${P7S9_MARKET_ID}/reports`;
 
@@ -295,6 +296,7 @@ describe('P7-S9 basic reports page', () => {
     await signIn(REPORTS_URL);
 
     await screen.findByRole('heading', { name: 'Basic reports' });
+    await contentLoaded();
     expect(screen.getByTestId('report-R01')).toHaveTextContent(
       'Transaction counts',
     );
@@ -343,6 +345,7 @@ describe('P7-S9 basic reports page', () => {
     await signIn(REPORTS_URL);
 
     await screen.findByRole('heading', { name: 'Basic reports' });
+    await contentLoaded();
     expect(screen.getByTestId('report-UNAVAILABLE')).toHaveTextContent(
       'Unavailable',
     );
@@ -369,6 +372,7 @@ describe('P7-S9 basic reports page', () => {
     await signIn(REPORTS_URL);
 
     await screen.findByRole('heading', { name: 'Basic reports' });
+    await contentLoaded();
     expect(screen.getByTestId('report-STALE')).toHaveTextContent('Stale');
     expect(screen.getByTestId('report-stale-line').textContent).toContain(
       'must not be treated as current',
@@ -379,6 +383,7 @@ describe('P7-S9 basic reports page', () => {
     mockP7S9OpsApi();
     await signIn(REPORTS_URL);
     await screen.findByRole('heading', { name: 'Basic reports' });
+    await contentLoaded();
     const results = await axe.run(document.body, {
       rules: { region: { enabled: false } },
     });
@@ -396,6 +401,7 @@ describe('P8-S5a advanced reports (R05–R19)', () => {
     await signIn(REPORTS_URL);
 
     await screen.findByRole('heading', { name: 'Basic reports' });
+    await contentLoaded();
     // All 19 cards are FRESH (4 basic + 15 advanced).
     expect(screen.getAllByTestId('report-FRESH')).toHaveLength(19);
 
@@ -677,6 +683,7 @@ describe('P8-S5a advanced reports (R05–R19)', () => {
     await signIn(REPORTS_URL);
 
     await screen.findByRole('heading', { name: 'Basic reports' });
+    await contentLoaded();
     expect(screen.getByTestId('report-STALE')).toHaveTextContent('Stale');
     expect(screen.getByTestId('report-stale-line').textContent).toContain(
       'must not be treated as current',
@@ -705,6 +712,7 @@ describe('P8-S5a advanced reports (R05–R19)', () => {
     await signIn(REPORTS_URL);
 
     await screen.findByRole('heading', { name: 'Basic reports' });
+    await contentLoaded();
     // All 19 report cards are present.
     expect(screen.getByTestId('report-R19')).toHaveTextContent(
       'Risk events & exception queues',
@@ -732,6 +740,7 @@ describe('P8-S5a advanced reports (R05–R19)', () => {
     await signIn(REPORTS_URL);
 
     await screen.findByRole('heading', { name: 'Basic reports' });
+    await contentLoaded();
     const card = screen.getByTestId('report-R13');
     expect(
       within(card).getByText(/No rows in the bounded window \(90 days\)/),

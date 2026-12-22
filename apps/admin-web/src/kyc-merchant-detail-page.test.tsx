@@ -110,10 +110,11 @@ describe('P7-S5C merchant KYC detail page', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Approve submission' }),
     );
+    // The page reloads after the decision; the notice shows again with it.
+    expect((await screen.findAllByText('Approved')).length).toBeGreaterThan(0);
     expect(
-      await screen.findByText(/Approve submission completed/iu),
+      screen.getByText(/Approve submission completed/iu),
     ).toBeInTheDocument();
-    expect(screen.getAllByText('Approved').length).toBeGreaterThan(0);
   });
 
   it('requires rejected fields for a resubmission decision', async () => {

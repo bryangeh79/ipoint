@@ -6,6 +6,7 @@ import { AdminApp, createAdminMemoryRouter } from './admin-app.js';
 import { adminApi } from './admin-api.js';
 import { packageOpsMarketA } from './test/package-config-fixtures.js';
 import { mockPackageConfigApi } from './test/package-config-mock.js';
+import { contentLoaded } from './test/content-loaded.js';
 
 const PACKAGES_URL = `/admin/${packageOpsMarketA}/config/packages`;
 
@@ -42,6 +43,7 @@ describe('P7-S6A package configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Merchant package configuration',
     });
+    await contentLoaded();
     // Standard packages A and B with exact decimal strings.
     expect(await screen.findByText('2.500000')).toBeInTheDocument();
     expect(screen.getByText('5.000000')).toBeInTheDocument();
@@ -86,6 +88,7 @@ describe('P7-S6A package configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Merchant package configuration',
     });
+    await contentLoaded();
     // Permission-denied card for the privileged surface; the catalog still
     // renders (server authority, not UI hiding).
     expect(
@@ -101,6 +104,7 @@ describe('P7-S6A package configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Merchant package configuration',
     });
+    await contentLoaded();
     await userEvent.click(
       screen.getByRole('button', { name: 'View special percentages' }),
     );
@@ -123,6 +127,7 @@ describe('P7-S6A package configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Merchant package configuration',
     });
+    await contentLoaded();
     // Verify step-up first (the create is a step-up-gated write).
     await userEvent.click(
       screen.getByRole('button', { name: 'Verify to create' }),
@@ -184,6 +189,7 @@ describe('P7-S6A package configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Merchant package configuration',
     });
+    await contentLoaded();
     await userEvent.click(
       screen.getByRole('button', { name: 'Verify to create' }),
     );
@@ -231,6 +237,7 @@ describe('P7-S6A package configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Merchant package configuration',
     });
+    await contentLoaded();
     fireEvent.change(await screen.findByLabelText('Rate for package A'), {
       target: { value: '4.5' },
     });
@@ -240,6 +247,8 @@ describe('P7-S6A package configuration page', () => {
     fireEvent.change(await screen.findByLabelText('Effective to for A'), {
       target: { value: '2027-06-01T00:00' },
     });
+    const activate = { name: 'Activate 3.000000' };
+    const beforeReload = screen.getByRole('button', activate);
     await userEvent.click(
       screen.getAllByRole('button', { name: 'Create draft version' })[0]!,
     );
@@ -257,10 +266,12 @@ describe('P7-S6A package configuration page', () => {
       await screen.findByText(/Draft version created for package A/iu),
     ).toBeInTheDocument();
 
-    // Activate the draft (owner route with Idempotency-Key).
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Activate 3.000000' }),
+    // Activate the draft (owner route with Idempotency-Key) after the reload.
+    // The table is rebuilt by the reload, so wait for the new button.
+    await waitFor(() =>
+      expect(screen.getByRole('button', activate)).not.toBe(beforeReload),
     );
+    await userEvent.click(screen.getByRole('button', activate));
     await waitFor(() =>
       expect(
         mock.fetchSpy.mock.calls.some(([url, init]) => {
@@ -286,6 +297,7 @@ describe('P7-S6A package configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Merchant package configuration',
     });
+    await contentLoaded();
     fireEvent.change(await screen.findByLabelText('Rate for package A'), {
       target: { value: '0' },
     });
@@ -312,6 +324,7 @@ describe('P7-S6A package configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Merchant package configuration',
     });
+    await contentLoaded();
     const search = await screen.findByLabelText('Search merchants');
     fireEvent.change(search, { target: { value: 'Acme' } });
     await userEvent.click(screen.getByRole('button', { name: 'Search' }));
@@ -354,6 +367,7 @@ describe('P7-S6A package configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Merchant package configuration',
     });
+    await contentLoaded();
     const results = await axe.run(document.body, {
       rules: { region: { enabled: false } },
     });

@@ -16,6 +16,7 @@ import {
   refundDetailFixture,
   refundQueueFixture,
 } from './test/p7-s8-ops-mock.js';
+import { contentLoaded } from './test/content-loaded.js';
 
 const QUEUES_URL = `/admin/${P7S8_MARKET_ID}/redemptions/orders`;
 const EXCEPTIONS_URL = `/admin/${P7S8_MARKET_ID}/redemptions/exceptions`;
@@ -58,6 +59,7 @@ describe('P7-S8 redemption operations pages', () => {
     await signIn(QUEUES_URL);
 
     await screen.findByRole('heading', { name: 'Fulfilment queues' });
+    await contentLoaded();
     expect(screen.getByTestId('queue-tabs')).toBeInTheDocument();
     expect(screen.getByText('Ready for pickup (1)')).toBeInTheDocument();
     expect(screen.getByText('Fulfilment exception (2)')).toBeInTheDocument();
@@ -79,6 +81,7 @@ describe('P7-S8 redemption operations pages', () => {
     await signIn(QUEUES_URL);
 
     await screen.findByRole('heading', { name: 'Fulfilment queues' });
+    await contentLoaded();
     expect(
       screen.getByText('Redemption rate not configured'),
     ).toBeInTheDocument();
@@ -89,6 +92,7 @@ describe('P7-S8 redemption operations pages', () => {
     await signIn(EXCEPTIONS_URL);
 
     await screen.findByRole('heading', { name: 'Fulfilment queues' });
+    await contentLoaded();
     expect(screen.getByText('ORD-000042')).toBeInTheDocument();
     expect(screen.getByText(/Courier rejected/)).toBeInTheDocument();
     expect(
@@ -102,6 +106,7 @@ describe('P7-S8 redemption operations pages', () => {
     mockP7S8OpsApi();
     await signIn(QUEUES_URL);
     await screen.findByRole('heading', { name: 'Fulfilment queues' });
+    await contentLoaded();
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     fireEvent.click(screen.getByTestId('queue-tab-REFUND_PENDING'));
@@ -119,6 +124,7 @@ describe('P7-S8 redemption operations pages', () => {
     await signIn(ORDER_URL);
 
     await screen.findByRole('heading', { name: 'Redemption order detail' });
+    await contentLoaded();
     expect(screen.getByTestId('order-reference')).toHaveTextContent(
       'ORD-000042',
     );
@@ -142,6 +148,7 @@ describe('P7-S8 redemption operations pages', () => {
     });
     await signIn(ORDER_URL);
     await screen.findByRole('heading', { name: 'Redemption order detail' });
+    await contentLoaded();
 
     await userEvent.click(screen.getByTestId('fulfilment-retry'));
     expect(
@@ -154,6 +161,7 @@ describe('P7-S8 redemption operations pages', () => {
     await signIn(REFUNDS_URL);
 
     await screen.findByRole('heading', { name: 'Refund queue' });
+    await contentLoaded();
     expect(
       screen.getByTestId('refund-status-PENDING_CHECKER'),
     ).toHaveTextContent('Waiting for finance approval');
@@ -170,6 +178,7 @@ describe('P7-S8 redemption operations pages', () => {
     await signIn(REFUND_URL);
 
     await screen.findByRole('heading', { name: 'Refund detail' });
+    await contentLoaded();
     expect(screen.getByTestId('refund-order-reference')).toHaveTextContent(
       'ORD-000042',
     );
@@ -193,6 +202,7 @@ describe('P7-S8 redemption operations pages', () => {
     mockP7S8OpsApi();
     await signIn(QUEUES_URL);
     await screen.findByRole('heading', { name: 'Fulfilment queues' });
+    await contentLoaded();
 
     const results = await axe.run(document.body, {
       rules: { region: { enabled: false } },

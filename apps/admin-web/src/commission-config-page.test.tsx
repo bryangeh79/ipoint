@@ -12,6 +12,7 @@ import {
   mockCommissionConfigApi,
   mockCommissionConfigApi as mockCommissionBlockedMarket,
 } from './test/commission-config-mock.js';
+import { contentLoaded } from './test/content-loaded.js';
 
 const COMMISSION_URL = `/admin/${commissionOpsMarketA}/config/commissions`;
 
@@ -94,6 +95,7 @@ describe('P7-S6D commission rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Commission rate configuration',
     });
+    await contentLoaded();
     // Current version marker + display/full precision.
     expect(
       screen.getByTestId('commission-current-AGENT_UPGRADE-1'),
@@ -190,6 +192,7 @@ describe('P7-S6D commission rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Commission rate configuration',
     });
+    await contentLoaded();
 
     // FIXED rate for AGENT_UPGRADE (default type) in MYR.
     fireEvent.change(await screen.findByLabelText('Rate (FIXED — MYR)'), {
@@ -228,6 +231,7 @@ describe('P7-S6D commission rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Commission rate configuration',
     });
+    await contentLoaded();
 
     fireEvent.change(await screen.findByLabelText('Commission type'), {
       target: { value: 'MEMBER_CONSUMPTION' },
@@ -267,6 +271,7 @@ describe('P7-S6D commission rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Commission rate configuration',
     });
+    await contentLoaded();
 
     fireEvent.change(await screen.findByLabelText('Rate (FIXED — MYR)'), {
       target: { value: '1.12345678901' },
@@ -322,6 +327,7 @@ describe('P7-S6D commission rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Commission rate configuration',
     });
+    await contentLoaded();
 
     fireEvent.change(await screen.findByLabelText('Rate (FIXED — MYR)'), {
       target: { value: '388' },
@@ -353,6 +359,7 @@ describe('P7-S6D commission rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Commission rate configuration',
     });
+    await contentLoaded();
 
     fireEvent.change(await screen.findByLabelText('Rate (FIXED — MYR)'), {
       target: { value: '388' },
@@ -382,6 +389,7 @@ describe('P7-S6D commission rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Commission rate configuration',
     });
+    await contentLoaded();
 
     // Read-only actor: no create form.
     expect(
@@ -400,6 +408,7 @@ describe('P7-S6D commission rate configuration page', () => {
     await screen.findByRole('heading', {
       name: 'Commission rate configuration',
     });
+    await contentLoaded();
     const configuredResults = await axe.run(document.body, {
       rules: { region: { enabled: false } },
     });

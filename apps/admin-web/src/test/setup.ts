@@ -25,6 +25,18 @@ class MediaQueryListStub extends EventTarget implements MediaQueryList {
 
 configure({ asyncUtilTimeout: 5_000 });
 
+// Mocked responses resolve within a microtask, so a test that queries page data
+// right after its heading appears passes or fails by luck. Real responses take
+// time: a short delay keeps the loading state visible, and such a test fails
+// every time instead of at random.
+const readJson = Object.getOwnPropertyDescriptor(Response.prototype, 'json')!
+  .value as (this: Response) => Promise<unknown>;
+const { setTimeout: realSetTimeout } = globalThis;
+Response.prototype.json = async function (this: Response) {
+  await new Promise((resolve) => realSetTimeout(resolve, 10));
+  return readJson.call(this);
+};
+
 beforeEach(() => {
   document.documentElement.lang = 'en';
   const values = new Map<string, string>();
