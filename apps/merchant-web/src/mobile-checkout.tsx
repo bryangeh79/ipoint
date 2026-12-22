@@ -4,20 +4,10 @@ import {
   type MerchantTransactionMemberLookupDto,
 } from '@ipoint/api-client';
 import { ArrowLeft, Delete, ScanLine } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, merchantTransactionApi } from './api/client';
-import { trimAmount } from './amount';
+import { useRef, useState, type ReactNode } from 'react';
+import { merchantTransactionApi } from './api/client';
 import { QrCamera } from './qr-camera';
-
-interface ServiceProfile {
-  assignment_id: string;
-  status: string;
-  version_status: string | null;
-  special_percentage_id: string | null;
-  name: string | null;
-  version_rate: string | null;
-  special_rate: string | null;
-}
+import { ServiceProfileChoices, useServiceProfiles } from './service-profiles';
 
 const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'delete'];
 const amountPattern = /^[0-9]+(?:\.[0-9]+)?$/;
@@ -44,9 +34,8 @@ export function MobileCheckout({
   const [lookupError, setLookupError] = useState<unknown>();
   const lookingUp = useRef(false);
   const [lookupPending, setLookupPending] = useState(false);
-  const [profiles, setProfiles] = useState<ServiceProfile[]>();
-  const [profileFailed, setProfileFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
+  const serviceProfiles = useServiceProfiles(context);
+  const { profiles, failed: profileFailed } = serviceProfiles;
   const [selected, setSelected] = useState('');
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
@@ -56,32 +45,6 @@ export function MobileCheckout({
     /[1-9]/.test(amount) &&
     (profileFailed ||
       (profiles !== undefined && (profiles.length < 2 || Boolean(selected))));
-
-  useEffect(() => {
-    let active = true;
-    api
-      .request<{ items: ServiceProfile[] }>(
-        `/merchant/branches/${context.branchId}/packages`,
-        { marketId: context.marketId },
-      )
-      .then(({ items }) => {
-        if (active)
-          setProfiles(
-            items.filter(
-              (item) =>
-                item.status === 'ACTIVE' &&
-                (item.version_status === 'ACTIVE' ||
-                  item.special_percentage_id),
-            ),
-          );
-      })
-      .catch(() => {
-        if (active) setProfileFailed(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [context.branchId, context.marketId, retry]);
 
   const updateAmount = (value: string) => {
     if (value.length <= 50 && /^[0-9]*\.?[0-9]*$/.test(value)) setAmount(value);
@@ -265,47 +228,11 @@ export function MobileCheckout({
             </div>
           ) : null}
           {error}
-          {profiles === undefined && !profileFailed ? (
-            <p role="status">Loading service fee profiles…</p>
-          ) : null}
-          {profileFailed ? (
-            <Alert tone="info">
-              Service fee profiles unavailable. The server will check the
-              applicable profile when you preview.{' '}
-              <button
-                type="button"
-                className="merchant-text-action"
-                onClick={() => {
-                  setProfileFailed(false);
-                  setRetry((value) => value + 1);
-                }}
-              >
-                Retry profiles
-              </button>
-            </Alert>
-          ) : null}
-          {profiles?.length === 1 ? (
-            <p className="merchant-selected-profile">
-              {profileLabel(profiles[0]!)}
-            </p>
-          ) : null}
-          {profiles && profiles.length > 1 ? (
-            <fieldset className="merchant-profile-choices">
-              <legend>Select Service Fee Profile</legend>
-              {profiles.map((item) => (
-                <label key={item.assignment_id}>
-                  <input
-                    type="radio"
-                    name="profile"
-                    value={item.assignment_id}
-                    checked={selected === item.assignment_id}
-                    onChange={() => setSelected(item.assignment_id)}
-                  />
-                  {profileLabel(item)}
-                </label>
-              ))}
-            </fieldset>
-          ) : null}
+          <ServiceProfileChoices
+            {...serviceProfiles}
+            selected={selected}
+            onSelect={setSelected}
+          />
           <FormField label="Enter Amount" htmlFor="merchant-sale-amount">
             <Input
               id="merchant-sale-amount"
@@ -368,9 +295,4 @@ export function MobileCheckout({
       )}
     </section>
   );
-}
-
-function profileLabel(profile: ServiceProfile) {
-  const rate = profile.version_rate ?? profile.special_rate;
-  return `${profile.name ?? 'Special service fee'}${rate ? ` (${trimAmount(rate)}%)` : ''}`;
 }

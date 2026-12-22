@@ -665,6 +665,11 @@
   background: var(--ip-color-surface);
 }
 
+.merchant-selected-profile + .merchant-form-grid,
+.merchant-profile-choices + .merchant-form-grid {
+  margin-top: 20px;
+}
+
 .merchant-profile-choices {
   display: grid;
   gap: var(--ip-space-1);

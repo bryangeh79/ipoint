@@ -33,6 +33,7 @@ import { creditAmount, money, trimAmount } from './amount';
 import { TransactionRequests } from './transaction-requests';
 import { MobileCheckout } from './mobile-checkout';
 import { QrCamera } from './qr-camera';
+import { ServiceProfileChoices, useServiceProfiles } from './service-profiles';
 
 interface MerchantContext {
   branchId: string;
@@ -44,6 +45,14 @@ type TransactionsView =
   | { name: 'form' }
   | { name: 'preview'; preview: MerchantTransactionPreviewDto }
   | { name: 'receipt'; receipt?: MerchantTransactionReceiptDto };
+
+/** Desktop form values kept so the cashier can requote with another package. */
+interface CheckoutDraft {
+  amount: string;
+  memberQrToken: string;
+  note: string;
+  packageId: string;
+}
 
 const HISTORY_PAGE_SIZE = 20;
 
@@ -78,6 +87,8 @@ export function TransactionsPage({
   const [notice, setNotice] = useState('');
   const [attemptKey, setAttemptKey] = useState<string>();
   const [confirmPending, setConfirmPending] = useState(false);
+  const [confirmFailed, setConfirmFailed] = useState(false);
+  const [draft, setDraft] = useState<CheckoutDraft>();
   const [receiptLoading, setReceiptLoading] = useState(false);
 
   const [history, setHistory] = useState<MerchantTransactionListPageDto>();
@@ -140,8 +151,21 @@ export function TransactionsPage({
   /** Begin a fresh logical order attempt (new idempotency key). */
   const startNewAttempt = () => {
     setAttemptKey(undefined);
+    setDraft(undefined);
     setError(undefined);
     setNotice('');
+    setView({ name: 'form' });
+  };
+
+  /**
+   * Another package is another quote: drop the old one with its key and
+   * keep what the cashier typed. Never offered after a confirm attempt,
+   * because the first sale may already be recorded.
+   */
+  const changePackage = () => {
+    if (confirmPending || confirmFailed) return;
+    setAttemptKey(undefined);
+    setError(undefined);
     setView({ name: 'form' });
   };
 
@@ -164,6 +188,13 @@ export function TransactionsPage({
         context.marketId,
         key,
       );
+      setConfirmFailed(false);
+      setDraft({
+        amount: text(data, 'amount'),
+        memberQrToken: text(data, 'memberQrToken'),
+        note,
+        packageId,
+      });
       setView({ name: 'preview', preview });
     } catch (caught) {
       // Keep the key: a failed attempt replays with the same key.
@@ -189,6 +220,7 @@ export function TransactionsPage({
       setView({ name: 'receipt', receipt: confirmed.receiptData });
     } catch (caught) {
       // Keep the key: retry of a failed confirm replays the same key.
+      setConfirmFailed(true);
       setError(caught);
     } finally {
       setConfirmPending(false);
@@ -245,6 +277,11 @@ export function TransactionsPage({
             context={context}
             error={error}
             notice={notice}
+            draft={draft}
+            onPackageChange={() => {
+              setAttemptKey(undefined);
+              setError(undefined);
+            }}
             onSubmit={submitPreview}
             onBack={() => setView({ name: 'history' })}
           />
@@ -257,6 +294,10 @@ export function TransactionsPage({
           confirmPending={confirmPending}
           onConfirm={confirmTransaction}
           onStartOver={startNewAttempt}
+          confirmFailed={confirmFailed}
+          onChangePackage={
+            !scanFirst && draft?.packageId ? changePackage : undefined
+          }
         />
       ) : null}
       {view.name === 'receipt' ? (
@@ -420,11 +461,26 @@ function FormView(props: {
   context: MerchantContext;
   error?: unknown;
   notice: string;
+  draft?: CheckoutDraft;
+  onPackageChange: () => void;
   onSubmit: (data: FormData) => void | Promise<void>;
   onBack: () => void;
 }) {
-  const [token, setToken] = useState('');
+  const { draft } = props;
+  const [token, setToken] = useState(draft?.memberQrToken ?? '');
   const [camera, setCamera] = useState(false);
+  const [pending, setPending] = useState(false);
+  const serviceProfiles = useServiceProfiles(props.context);
+  const { profiles, failed } = serviceProfiles;
+  const [choice, setChoice] = useState(draft?.packageId ?? '');
+  // A choice counts only while the branch still offers it.
+  const selected =
+    profiles &&
+    profiles.length > 1 &&
+    profiles.some((item) => item.assignment_id === choice)
+      ? choice
+      : '';
+  const canPreview = failed || profiles?.length === 1 || Boolean(selected);
   return (
     <>
       <PageHeader
@@ -441,18 +497,49 @@ function FormView(props: {
       <Card>
         <LiveForm
           submitLabel="Preview transaction"
-          onSubmit={(data) => {
+          submitDisabled={!canPreview}
+          onSubmit={async (data) => {
+            if (!canPreview) return;
             setCamera(false);
-            return props.onSubmit(data);
+            if (selected) data.set('packageId', selected);
+            setPending(true);
+            try {
+              await props.onSubmit(data);
+            } finally {
+              setPending(false);
+            }
           }}
           data-testid="transaction-preview-form"
         >
+          <ServiceProfileChoices
+            {...serviceProfiles}
+            selected={selected}
+            disabled={pending}
+            onSelect={(assignmentId) => {
+              setChoice(assignmentId);
+              props.onPackageChange();
+            }}
+          />
+          {profiles?.length === 0 && !failed ? (
+            <Alert tone="error" title="No active service fee profile">
+              This store cannot record a sale yet. Resume a profile under
+              Packages, or ask iPoint to assign one.{' '}
+              <button
+                type="button"
+                className="merchant-text-action"
+                onClick={serviceProfiles.retry}
+              >
+                Check again
+              </button>
+            </Alert>
+          ) : null}
           <div className="merchant-form-grid">
             <Field
               name="amount"
               label="Amount"
               required
               inputMode="decimal"
+              defaultValue={draft?.amount}
               placeholder="0.00"
               pattern="[0-9]+(\.[0-9]+)?"
               title="Amount as a decimal, e.g. 120.50"
@@ -492,13 +579,14 @@ function FormView(props: {
             <Textarea
               id="transaction-note"
               name="note"
+              defaultValue={draft?.note}
               rows={3}
               maxLength={200}
             />
           </FormField>
         </LiveForm>
       </Card>
-      <Button variant="secondary" onClick={props.onBack}>
+      <Button variant="secondary" onClick={props.onBack} disabled={pending}>
         Back to history
       </Button>
     </>
@@ -509,8 +597,10 @@ function PreviewView(props: {
   preview: MerchantTransactionPreviewDto;
   error?: unknown;
   confirmPending: boolean;
+  confirmFailed: boolean;
   onConfirm: () => void;
   onStartOver: () => void;
+  onChangePackage?: () => void;
 }) {
   const quote = props.preview;
   const confirmBlocked = !quote.confirmAllowed || !quote.mcpSufficient;
@@ -578,6 +668,12 @@ function PreviewView(props: {
           .
         </Alert>
       ) : null}
+      {props.onChangePackage && props.confirmFailed ? (
+        <Alert tone="info">
+          The sale may already be recorded. Confirm again to get the same
+          result, or check Transactions before starting another sale.
+        </Alert>
+      ) : null}
       <div className="merchant-form-grid">
         <Button
           onClick={props.onConfirm}
@@ -594,6 +690,15 @@ function PreviewView(props: {
         >
           Start over
         </Button>
+        {props.onChangePackage && !props.confirmFailed ? (
+          <Button
+            variant="secondary"
+            onClick={props.onChangePackage}
+            disabled={props.confirmPending}
+          >
+            Change service fee profile
+          </Button>
+        ) : null}
       </div>
     </>
   );
@@ -755,11 +860,13 @@ function ReceiptRow({ label, value }: { label: string; value: string }) {
 function LiveForm({
   children,
   submitLabel,
+  submitDisabled = false,
   onSubmit,
   'data-testid': testId,
 }: {
   children: ReactNode;
   submitLabel: string;
+  submitDisabled?: boolean;
   onSubmit: (data: FormData) => void | Promise<void>;
   'data-testid'?: string;
 }) {
@@ -780,7 +887,7 @@ function LiveForm({
       }}
     >
       {children}
-      <Button type="submit" disabled={pending}>
+      <Button type="submit" disabled={pending || submitDisabled}>
         {pending ? 'Working…' : submitLabel}
       </Button>
     </form>

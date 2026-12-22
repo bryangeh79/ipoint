@@ -161,6 +161,16 @@ const MOCK_CONFIRM: MerchantTransactionConfirmDto = {
   },
 };
 
+const profile = (id: string, name: string, rate: string) => ({
+  assignment_id: id,
+  name,
+  status: 'ACTIVE',
+  version_status: 'ACTIVE',
+  version_rate: rate,
+});
+const STANDARD = profile('standard', 'Standard', '10.00');
+const PREMIUM = profile('premium', 'Premium', '15.00');
+
 const listMock = mocks.list as ReturnType<typeof vi.fn>;
 const detailMock = mocks.detail as ReturnType<typeof vi.fn>;
 const previewMock = mocks.preview as ReturnType<typeof vi.fn>;
@@ -188,6 +198,7 @@ describe('TransactionsPage', () => {
     vi.clearAllMocks();
     user = userEvent.setup();
     listMock.mockResolvedValue(MOCK_HISTORY);
+    mocks.api.request.mockReset().mockResolvedValue({ items: [STANDARD] });
     previewMock.mockResolvedValue(MOCK_PREVIEW);
     confirmMock.mockResolvedValue(MOCK_CONFIRM);
     detailMock.mockResolvedValue(MOCK_CONFIRM.receiptData);
@@ -615,5 +626,161 @@ describe('TransactionsPage', () => {
     expect(
       screen.queryByRole('link', { name: /export/i }),
     ).not.toBeInTheDocument();
+  });
+
+  describe('desktop service fee profiles', () => {
+    const keyOf = (index: number) =>
+      (previewMock.mock.calls[index] as unknown[])[2];
+    const packageOf = (index: number) =>
+      (previewMock.mock.calls[index] as [{ packageId?: string }])[0].packageId;
+    const previewButton = () =>
+      screen.getByRole('button', { name: 'Preview transaction' });
+
+    async function openForm() {
+      renderTransactionsPage();
+      await user.click(
+        await screen.findByRole('button', { name: 'New transaction' }),
+      );
+      await user.type(screen.getByLabelText('Amount'), '120.50');
+      await user.type(screen.getByLabelText('Member QR token'), 'qr-1');
+    }
+
+    async function quoteStandard() {
+      mocks.api.request.mockResolvedValue({ items: [STANDARD, PREMIUM] });
+      await openForm();
+      await user.click(
+        await screen.findByRole('radio', { name: 'Standard (10%)' }),
+      );
+      await user.click(previewButton());
+      await screen.findByTestId('transaction-preview-quote');
+    }
+
+    it('shows the single profile without asking for a choice', async () => {
+      await openForm();
+      expect(await screen.findByText('Standard (10%)')).toBeInTheDocument();
+      expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+      await user.click(previewButton());
+      await screen.findByTestId('transaction-preview-quote');
+      expect(packageOf(0)).toBeUndefined();
+      expect(
+        screen.queryByRole('button', { name: 'Change service fee profile' }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('requires a choice and ignores paused or retired profiles', async () => {
+      mocks.api.request.mockResolvedValue({
+        items: [
+          STANDARD,
+          PREMIUM,
+          { ...profile('paused', 'Paused', '5'), status: 'PAUSED' },
+          { ...profile('old', 'Old', '5'), version_status: 'RETIRED' },
+        ],
+      });
+      await openForm();
+      expect(await screen.findAllByRole('radio')).toHaveLength(2);
+      expect(previewButton()).toBeDisabled();
+      await user.type(screen.getByLabelText('Member QR token'), '{Enter}');
+      expect(previewMock).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('radio', { name: 'Premium (15%)' }));
+      await user.click(previewButton());
+      await screen.findByTestId('transaction-preview-quote');
+      expect(packageOf(0)).toBe('premium');
+    });
+
+    it('drops the old quote when the profile changes and confirms only the new one', async () => {
+      await quoteStandard();
+      await user.click(
+        screen.getByRole('button', { name: 'Change service fee profile' }),
+      );
+      expect(
+        screen.queryByTestId('transaction-confirm'),
+      ).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Amount')).toHaveValue('120.50');
+      expect(screen.getByLabelText('Member QR token')).toHaveValue('qr-1');
+      previewMock.mockResolvedValueOnce({
+        ...MOCK_PREVIEW,
+        previewSessionId: 'session-2',
+        serviceFeeRate: '15.0000000000',
+        selectedPackage: { name: 'Premium', rate: '15.0000000000' },
+      });
+      await user.click(
+        await screen.findByRole('radio', { name: 'Premium (15%)' }),
+      );
+      await user.click(previewButton());
+      const quote = await screen.findByTestId('transaction-preview-quote');
+      expect(within(quote).getByText('15%')).toBeInTheDocument();
+      expect(packageOf(1)).toBe('premium');
+      expect(keyOf(1)).not.toBe(keyOf(0));
+      await user.click(screen.getByTestId('transaction-confirm'));
+      await screen.findByTestId('transaction-receipt');
+      expect(confirmMock.mock.calls).toEqual([['session-2', {}, keyOf(1)]]);
+    });
+
+    it('allows only a retry of the same sale after an uncertain confirm', async () => {
+      confirmMock.mockRejectedValueOnce(
+        new ApiError(0, { message: 'Network failure' }),
+      );
+      await quoteStandard();
+      await user.click(screen.getByTestId('transaction-confirm'));
+      expect(
+        await screen.findByText(/sale may already be recorded/),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Change service fee profile' }),
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByTestId('transaction-confirm'));
+      await screen.findByTestId('transaction-receipt');
+      expect(confirmMock).toHaveBeenCalledTimes(2);
+      expect(confirmMock.mock.calls[1]).toEqual(confirmMock.mock.calls[0]);
+    });
+
+    it('locks the choice while quoting and uses a new key after a failed quote', async () => {
+      mocks.api.request.mockResolvedValue({ items: [STANDARD, PREMIUM] });
+      let fail: (error: unknown) => void = () => {};
+      previewMock.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+      );
+      await openForm();
+      await user.click(
+        await screen.findByRole('radio', { name: 'Standard (10%)' }),
+      );
+      await user.click(previewButton());
+      const premium = screen.getByRole('radio', { name: 'Premium (15%)' });
+      expect(premium).toBeDisabled();
+      fail(new ApiError(0, { message: 'Network failure' }));
+      await waitFor(() => expect(premium).toBeEnabled());
+      await user.click(premium);
+      await user.click(previewButton());
+      await screen.findByTestId('transaction-preview-quote');
+      expect(packageOf(1)).toBe('premium');
+      expect(keyOf(1)).not.toBe(keyOf(0));
+    });
+
+    it('explains a missing active profile and can check again', async () => {
+      mocks.api.request.mockResolvedValueOnce({ items: [] });
+      await openForm();
+      expect(
+        await screen.findByText('No active service fee profile'),
+      ).toBeInTheDocument();
+      expect(previewButton()).toBeDisabled();
+      await user.click(screen.getByRole('button', { name: 'Check again' }));
+      expect(await screen.findByText('Standard (10%)')).toBeInTheDocument();
+      expect(previewButton()).toBeEnabled();
+    });
+
+    it('explains a failed profile read, offers retry and leaves the check to the server', async () => {
+      mocks.api.request.mockRejectedValueOnce(
+        new ApiError(0, { message: 'Network failure' }),
+      );
+      await openForm();
+      expect(
+        await screen.findByText(/Service fee profiles unavailable/),
+      ).toBeInTheDocument();
+      expect(previewButton()).toBeEnabled();
+      await user.click(screen.getByRole('button', { name: 'Retry profiles' }));
+      expect(await screen.findByText('Standard (10%)')).toBeInTheDocument();
+    });
   });
 });
