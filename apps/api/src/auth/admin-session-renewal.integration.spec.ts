@@ -285,6 +285,59 @@ describe.skipIf(!databaseUrl)('Admin sign-in renewal (real PostgreSQL)', () => {
       expect(await factorState()).toEqual({ failures: 0, counter: null });
     });
 
+    it.each([
+      ['ahead of', 2_000],
+      ['behind', -2_000],
+    ])(
+      'accepts a right code when the API clock runs %s the database',
+      async (_, skew) => {
+        const challenge = await beginCheck(session);
+        vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(Date.now() + skew);
+        try {
+          const accepted = await verify(
+            session,
+            challenge,
+            totpCode(SECRET, Math.floor(Date.now() / 30_000)),
+          );
+          expect(accepted.status).toBe(200);
+          const [issued] = await rows<{ expiresAt: Date; minutes: number }>(
+            `SELECT expires_at AS "expiresAt",
+                    extract(epoch FROM expires_at - issued_at)::float / 60 AS minutes
+               FROM admin_step_up_grants WHERE admin_user_id = $1`,
+            [admin.id],
+          );
+          expect(issued!.minutes).toBe(10);
+          expect((accepted.body as { expires_at: string }).expires_at).toBe(
+            issued!.expiresAt.toISOString(),
+          );
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it('never lets a check outlast the sign-in', async () => {
+      await rows(
+        `UPDATE sessions SET absolute_expires_at = now() + interval '3 minutes',
+                idle_expires_at = now() + interval '2 minutes'
+          WHERE admin_user_id = $1`,
+        [admin.id],
+      );
+      const accepted = await verify(
+        session,
+        await beginCheck(session),
+        totpCode(SECRET, Math.floor(Date.now() / 30_000)),
+      );
+      expect(accepted.status).toBe(200);
+      const [issued] = await rows<{ same: boolean }>(
+        `SELECT g.expires_at = s.absolute_expires_at AS same
+           FROM admin_step_up_grants g JOIN sessions s ON s.id = g.session_id
+          WHERE g.admin_user_id = $1`,
+        [admin.id],
+      );
+      expect(issued!.same).toBe(true);
+    });
+
     it('counts a wrong code once and still locks after five', async () => {
       const challenge = await beginCheck(session);
       const good = totpCode(SECRET, Math.floor(Date.now() / 30_000));

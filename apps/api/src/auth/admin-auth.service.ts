@@ -480,23 +480,18 @@ export class AdminAuthService {
       typeof rawActionClass === 'string' ? rawActionClass : '',
     );
     const token = createOpaqueToken();
-    const session = await this.database.pool.query<{
-      absolute_expires_at: Date;
-    }>(
-      `SELECT absolute_expires_at FROM sessions WHERE id = $1 AND revoked_at IS NULL`,
-      [actor.sessionId],
-    );
-    const absolute = session.rows[0]?.absolute_expires_at;
-    if (!absolute)
-      throw new AuthError('SESSION_REVOKED', 'The session has been revoked.');
-    const expiresAt = new Date(
-      Math.min(Date.now() + 10 * 60 * 1000, absolute.getTime()),
-    );
-    await this.database.pool.query(
+    // The database issues and expires the grant by its own clock. Its limit is
+    // exactly ten minutes, so a slightly faster API clock would exceed it.
+    const granted = await this.database.pool.query<{ expires_at: Date }>(
       `INSERT INTO admin_step_up_grants
         (grant_hash, session_id, admin_user_id, factor_id, action_class,
          market_id, target_hash, expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+       SELECT $1, s.id, $3, $4, $5, $6, $7,
+              LEAST(now() + interval '10 minutes', s.absolute_expires_at)
+         FROM sessions s
+        WHERE s.id = $2 AND s.revoked_at IS NULL
+          AND s.absolute_expires_at > now()
+       RETURNING expires_at`,
       [
         hashOpaqueToken(token),
         actor.sessionId,
@@ -505,9 +500,11 @@ export class AdminAuthService {
         actionClass,
         context['marketId'] ?? null,
         context['targetHash'] ?? null,
-        expiresAt,
       ],
     );
+    const expiresAt = granted.rows[0]?.expires_at;
+    if (!expiresAt)
+      throw new AuthError('SESSION_REVOKED', 'The session has been revoked.');
     await this.securityEvent(
       actor.accountId,
       'ADMIN_MFA_STEP_UP_VERIFIED',
