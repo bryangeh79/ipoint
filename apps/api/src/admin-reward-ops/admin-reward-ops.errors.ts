@@ -58,6 +58,22 @@ export function rewardCapConfirmationRequiredError(): AdminRewardOpsError {
   );
 }
 
+/** The store does not exist in the selected market. */
+export function rewardStoreNotFoundError(): AdminRewardOpsError {
+  return new AdminRewardOpsError(
+    'REWARD_STORE_NOT_FOUND',
+    'The store was not found in the selected market.',
+  );
+}
+
+/** A store rate can never earn more than the purchase amount (D-095). */
+export function rewardStoreCapInvalidError(): AdminRewardOpsError {
+  return new AdminRewardOpsError(
+    'REWARD_STORE_CAP_INVALID',
+    'The cap of a store rate must be above 0% and at most 100% of the purchase amount.',
+  );
+}
+
 /** Activation must be at a strictly future market-local 00:00. */
 export function rewardActivationNotFutureError(): AdminRewardOpsError {
   return new AdminRewardOpsError(

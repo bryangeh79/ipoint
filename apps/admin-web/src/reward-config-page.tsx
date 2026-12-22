@@ -1,5 +1,7 @@
 import {
+  ApiError,
   createIdempotencyKey,
+  type AdminRewardRuleCreateInput,
   type AdminRewardRuleListDto,
 } from '@ipoint/api-client';
 import {
@@ -14,7 +16,7 @@ import {
   Select,
   Table,
 } from '@ipoint/ui';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { adminRewardOpsApi } from './admin-api.js';
 import { useAdminSession } from './admin-session.js';
@@ -32,10 +34,12 @@ import {
   rewardCapAbove100,
   rewardCapDefaultPercent,
   rewardCapValid,
+  rewardCheckoutNote,
   rewardEffectiveDateFuture,
   rewardRateGrammarValid,
   rewardRateWithinGovernance,
   rewardRateWithinPackageMax,
+  rewardRuleScope,
   type RewardPageErrorCopy,
 } from './reward-config-model.js';
 import {
@@ -45,6 +49,7 @@ import {
   RewardScheduleSkeleton,
   RewardWindowStatusBadge,
 } from './reward-config-states.js';
+import { RewardStorePicker, type RewardStore } from './reward-store-picker.js';
 import {
   canPerformSensitiveAdminWrite,
   useAdminWriteEnvironment,
@@ -111,6 +116,8 @@ export function useRewardSchedule(marketId: string | undefined): {
 }
 
 interface ScheduleDraft {
+  scope: 'PACKAGE' | 'STORE';
+  store: RewardStore | null;
   package_reference: string;
   rate: string;
   cap_percent: string;
@@ -120,6 +127,8 @@ interface ScheduleDraft {
 }
 
 const emptyDraft: ScheduleDraft = {
+  scope: 'PACKAGE',
+  store: null,
   package_reference: 'C',
   rate: '',
   cap_percent: rewardCapDefaultPercent,
@@ -139,6 +148,9 @@ export function RewardConfigPage() {
 
   const [draft, setDraft] = useState<ScheduleDraft>(emptyDraft);
   const [message, setMessage] = useState<ActionMessage | null>(null);
+  const [saving, setSaving] = useState(false);
+  // An unchanged request keeps its key, so a retry cannot schedule it twice.
+  const attempt = useRef({ request: '', key: '' });
   const canSchedule = canScheduleRewardRules(permissions) && canWrite;
 
   const timezone =
@@ -154,8 +166,9 @@ export function RewardConfigPage() {
     };
   }, [draft.effective_date, timezone]);
 
+  const forStore = draft.scope === 'STORE';
   const packageMax =
-    scheduleLoad.status === 'ready'
+    scheduleLoad.status === 'ready' && !forStore
       ? scheduleLoad.schedule.packages.find(
           (entry) => entry.code === draft.package_reference,
         )?.max_rate_per_day
@@ -169,7 +182,11 @@ export function RewardConfigPage() {
   }, [scheduleLoad]);
 
   async function scheduleRate() {
-    if (!marketId || !canSchedule) return;
+    if (!marketId || !canSchedule || saving) return;
+    if (forStore && !draft.store) {
+      setMessage({ tone: 'error', text: 'Choose the store for this rate.' });
+      return;
+    }
     if (!rewardRateGrammarValid(draft.rate)) {
       setMessage({
         tone: 'error',
@@ -201,6 +218,13 @@ export function RewardConfigPage() {
       });
       return;
     }
+    if (capAbove100 && forStore) {
+      setMessage({
+        tone: 'error',
+        text: 'The cap of a store rate must be above 0% and at most 100%.',
+      });
+      return;
+    }
     if (capAbove100 && !draft.cap_confirmed) {
       setMessage({
         tone: 'error',
@@ -222,34 +246,52 @@ export function RewardConfigPage() {
       });
       return;
     }
+    const input: AdminRewardRuleCreateInput = {
+      ...(draft.store && forStore
+        ? { merchant_branch_id: draft.store.id }
+        : {
+            package_reference: draft.package_reference as
+              | 'A'
+              | 'B'
+              | 'C'
+              | 'D'
+              | 'E'
+              | 'F',
+          }),
+      rate: draft.rate.trim(),
+      cap_percent: draft.cap_percent.trim(),
+      ...(capAbove100 ? { cap_above_100_confirmed: true } : {}),
+      effective_date: draft.effective_date,
+      reason: draft.reason.trim(),
+    };
+    const request = JSON.stringify([marketId, input]);
+    if (attempt.current.request !== request)
+      attempt.current = { request, key: createIdempotencyKey() };
+    setSaving(true);
     try {
-      const key = createIdempotencyKey();
-      await adminRewardOpsApi.createRule(
-        marketId,
-        {
-          package_reference: draft.package_reference as
-            | 'A'
-            | 'B'
-            | 'C'
-            | 'D'
-            | 'E'
-            | 'F',
-          rate: draft.rate.trim(),
-          cap_percent: draft.cap_percent.trim(),
-          ...(capAbove100 ? { cap_above_100_confirmed: true } : {}),
-          effective_date: draft.effective_date,
-          reason: draft.reason.trim(),
-        },
-        key,
-      );
+      await adminRewardOpsApi.createRule(marketId, input, attempt.current.key);
+      attempt.current = { request: '', key: '' };
       setMessage({
         tone: 'success',
-        text: `Reward rate scheduled for package ${draft.package_reference}.`,
+        text: `Reward rate scheduled for ${
+          forStore ? draft.store?.name : `package ${draft.package_reference}`
+        }.`,
       });
       setDraft(emptyDraft);
       retrySchedule();
     } catch (error: unknown) {
-      setMessage({ tone: 'error', text: describeRewardWriteError(error) });
+      const unanswered =
+        !(error instanceof ApiError) ||
+        error.status >= 500 ||
+        (error.status === 0 && error.body.code !== 'NETWORK_OFFLINE');
+      setMessage({
+        tone: 'error',
+        text: unanswered
+          ? 'The server did not confirm this rate. Submit it again unchanged; it will not be scheduled twice.'
+          : describeRewardWriteError(error),
+      });
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -284,10 +326,10 @@ export function RewardConfigPage() {
         ) : null}
         {scheduleLoad.status === 'ready' && rules.length > 0 ? (
           <Card>
-            {rules.some((rule) => rule.cap_type === 'NONE') ? (
+            {rules.some((rule) => rule.checkout_use === 'NO_CAP') ? (
               <p className="admin-reward-muted">
                 Checkout needs a cap. To replace a rate that has none, schedule
-                a new rate for the same package.
+                a new rate for the same package or store.
               </p>
             ) : null}
             <Table aria-label="Reward schedule">
@@ -302,36 +344,37 @@ export function RewardConfigPage() {
                 </tr>
               </thead>
               <tbody>
-                {rules.map((rule) => (
-                  <tr key={rule.id}>
-                    <td data-testid={`reward-package-${rule.id}`}>
-                      {rule.merchant_branch_id
-                        ? 'Merchant override'
-                        : (rule.package_reference ?? 'Market default')}
-                    </td>
-                    <td data-testid={`reward-rate-${rule.id}`}>
-                      {rule.reward_rate}
-                    </td>
-                    <td data-testid={`reward-cap-${rule.id}`}>
-                      {formatRewardCap(rule)}
-                      {rule.cap_type === 'NONE' ? (
-                        <>
-                          {' '}
-                          <Badge tone="error">Not usable at checkout</Badge>
-                        </>
-                      ) : null}
-                    </td>
-                    <td>
-                      <RewardWindowStatusBadge status={rule.window_status} />
-                    </td>
-                    <td>{formatRewardWindow(rule)}</td>
-                    <td>
-                      <span className="admin-reward-muted">
-                        {rule.effective_from_utc}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {rules.map((rule) => {
+                  const note = rewardCheckoutNote(rule.checkout_use);
+                  return (
+                    <tr key={rule.id}>
+                      <td data-testid={`reward-package-${rule.id}`}>
+                        {rewardRuleScope(rule)}
+                      </td>
+                      <td data-testid={`reward-rate-${rule.id}`}>
+                        {rule.reward_rate}
+                      </td>
+                      <td data-testid={`reward-cap-${rule.id}`}>
+                        {formatRewardCap(rule)}
+                        {note ? (
+                          <>
+                            {' '}
+                            <Badge tone={note.tone}>{note.text}</Badge>
+                          </>
+                        ) : null}
+                      </td>
+                      <td>
+                        <RewardWindowStatusBadge status={rule.window_status} />
+                      </td>
+                      <td>{formatRewardWindow(rule)}</td>
+                      <td>
+                        <span className="admin-reward-muted">
+                          {rule.effective_from_utc}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </Table>
           </Card>
@@ -388,29 +431,57 @@ export function RewardConfigPage() {
               <RewardScheduleSkeleton rows={2} />
             ) : (
               <div className="admin-reward-form">
-                <FormField label="Package reference" htmlFor="reward-package">
+                <FormField label="Rate applies to" htmlFor="reward-scope">
                   <Select
-                    id="reward-package"
-                    aria-label="Package reference"
-                    value={draft.package_reference}
+                    id="reward-scope"
+                    aria-label="Rate applies to"
+                    value={draft.scope}
                     onChange={(event) =>
                       setDraft((current) => ({
                         ...current,
-                        package_reference: event.target.value,
+                        scope: event.target.value as ScheduleDraft['scope'],
+                        store: null,
+                        cap_confirmed: false,
                       }))
                     }
                   >
-                    {['A', 'B', 'C', 'D', 'E', 'F'].map((code) => (
-                      <option key={code} value={code}>
-                        Package {code}
-                        {packageMax !== undefined &&
-                        code === draft.package_reference
-                          ? ` (max ${packageMax}%/day)`
-                          : ''}
-                      </option>
-                    ))}
+                    <option value="PACKAGE">A package</option>
+                    <option value="STORE">One store</option>
                   </Select>
                 </FormField>
+                {forStore && marketId ? (
+                  <RewardStorePicker
+                    marketId={marketId}
+                    store={draft.store}
+                    onChange={(store) =>
+                      setDraft((current) => ({ ...current, store }))
+                    }
+                  />
+                ) : (
+                  <FormField label="Package reference" htmlFor="reward-package">
+                    <Select
+                      id="reward-package"
+                      aria-label="Package reference"
+                      value={draft.package_reference}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          package_reference: event.target.value,
+                        }))
+                      }
+                    >
+                      {['A', 'B', 'C', 'D', 'E', 'F'].map((code) => (
+                        <option key={code} value={code}>
+                          Package {code}
+                          {packageMax !== undefined &&
+                          code === draft.package_reference
+                            ? ` (max ${packageMax}%/day)`
+                            : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                )}
                 <FormField label="Rate (%/day)" htmlFor="reward-rate">
                   <Input
                     id="reward-rate"
@@ -428,7 +499,7 @@ export function RewardConfigPage() {
                 <FormField
                   label="Cap per purchase (% of purchase amount)"
                   htmlFor="reward-cap"
-                  hint="The most iPoint one purchase can earn. Applies to new sales only."
+                  hint={`The most iPoint one purchase can earn${forStore ? ', up to 100%' : ''}. Applies to new sales only.`}
                 >
                   <Input
                     id="reward-cap"
@@ -444,7 +515,7 @@ export function RewardConfigPage() {
                     }
                   />
                 </FormField>
-                {capAbove100 ? (
+                {capAbove100 && !forStore ? (
                   <Checkbox
                     label={`I confirm a cap of ${draft.cap_percent.trim()}%. A member can earn more iPoint than the purchase amount.`}
                     checked={draft.cap_confirmed}
@@ -497,7 +568,11 @@ export function RewardConfigPage() {
                     }
                   />
                 </FormField>
-                <Button variant="primary" onClick={() => void scheduleRate()}>
+                <Button
+                  variant="primary"
+                  disabled={saving}
+                  onClick={() => void scheduleRate()}
+                >
                   Schedule reward rate (Super Admin, audited)
                 </Button>
               </div>

@@ -35,6 +35,9 @@ export const REWARD_RATE_SCALE = 1_000_000;
 /** Approved starting cap: 100% of the purchase amount (D-094). */
 export const REWARD_CAP_DEFAULT_PERCENT = '100';
 
+/** Name of versions created for one store (D-095). */
+export const REWARD_RULE_STORE_NAME = 'Store Reward Rate';
+
 /** Deterministic surface name prefix for versions created through this surface. */
 export const REWARD_RULE_SURFACE_NAME_PREFIX = 'Package ';
 
@@ -48,6 +51,8 @@ export type AdminRewardOpsErrorCode =
   | 'REWARD_RATE_EXCEEDS_GOVERNANCE_LIMIT'
   | 'REWARD_RATE_EXCEEDS_PACKAGE_MAX'
   | 'REWARD_CAP_CONFIRMATION_REQUIRED'
+  | 'REWARD_STORE_NOT_FOUND'
+  | 'REWARD_STORE_CAP_INVALID'
   | 'REWARD_ACTIVATION_NOT_FUTURE'
   | 'REWARD_EFFECTIVE_WINDOW_OVERLAP'
   | 'REWARD_IDEMPOTENCY_CONFLICT'
@@ -109,6 +114,19 @@ export type AdminRewardWindowStatus =
   | 'EXPIRED'
   | 'ARCHIVED';
 
+/**
+ * What checkout does with a rule, from the lookup checkout itself uses:
+ * - `OWN_CAP`: uses this rate with the cap on this rule.
+ * - `SHARED_CAP`: uses this rate with a package, market or global cap.
+ * - `NO_CAP`: refuses the sale, because no cap is in effect.
+ * - `RATE_NOT_USED`: a market-wide rate never stands in at checkout (D-094).
+ */
+export type AdminRewardCheckoutUse =
+  | 'OWN_CAP'
+  | 'SHARED_CAP'
+  | 'NO_CAP'
+  | 'RATE_NOT_USED';
+
 /** One reward rule version, projected for the selected market. */
 export interface AdminRewardRuleVersionDto {
   id: string;
@@ -124,6 +142,9 @@ export interface AdminRewardRuleVersionDto {
   /** `A`–`F` when the version is explicitly scoped to a package. */
   package_reference: string | null;
   merchant_branch_id?: string;
+  merchant_branch_name?: string;
+  /** Now, or from its start when scheduled; null once ended or archived. */
+  checkout_use: AdminRewardCheckoutUse | null;
   /** Resolved UTC instant of the market-local 00:00 activation. */
   effective_from_utc: string;
   /** Market-local wall time of the activation (IANA market timezone). */
@@ -158,7 +179,9 @@ export interface AdminRewardRuleListResponse {
 /** Create-command result (also the stored idempotency replay payload). */
 export interface AdminRewardRuleCreateResponse {
   id: string;
-  package_reference: string;
+  /** Null for a store rate. */
+  package_reference: string | null;
+  merchant_branch_id?: string;
   /** Exact decimal string (`%/day`). */
   reward_rate: string;
   /** Cap as a percent of the purchase amount. */

@@ -28,7 +28,7 @@ export interface PurchaseRewardRule {
 export async function findPurchaseRewardRules(
   database: Pick<Database, 'execute'>,
   marketId: string,
-  merchantBranchId: string,
+  merchantBranchId: string | null,
   packageReference: string | null,
   effectiveAt: Date,
 ): Promise<PurchaseRewardRule[]> {

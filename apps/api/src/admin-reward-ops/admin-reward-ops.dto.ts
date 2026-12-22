@@ -25,7 +25,9 @@ export const rewardPackageReferences = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 export const createRewardRuleSchema = z
   .object({
     /** §7.1 package reference the rate applies to (A–F). */
-    package_reference: z.enum(rewardPackageReferences),
+    package_reference: z.enum(rewardPackageReferences).optional(),
+    /** The one store the rate applies to, instead of a package (D-095). */
+    merchant_branch_id: z.string().uuid().optional(),
     /** Exact decimal string (`%/day`), `0`–`0.05`, at most 6 decimals. */
     rate: z
       .string()
@@ -58,6 +60,15 @@ export const createRewardRuleSchema = z
     reason: z.string().trim().min(1).max(500),
     description: z.string().trim().max(500).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (data) =>
+      (data.package_reference === undefined) !==
+      (data.merchant_branch_id === undefined),
+    {
+      message: 'Select either a package or a store.',
+      path: ['merchant_branch_id'],
+    },
+  );
 
 export type CreateRewardRuleDto = z.infer<typeof createRewardRuleSchema>;

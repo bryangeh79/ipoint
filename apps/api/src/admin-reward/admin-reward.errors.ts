@@ -7,6 +7,14 @@ export function adminRewardScopeInvalidError(): AdminRewardError {
   );
 }
 
+/** A store rate needs its own cap of at most 100% of the purchase (D-095). */
+export function adminRewardStoreCapInvalidError(): AdminRewardError {
+  return new AdminRewardError(
+    'ADMIN_REWARD_STORE_CAP_INVALID',
+    'A store rate needs a cap above 0% and up to 100% of the purchase amount.',
+  );
+}
+
 export function adminRewardRuleVersionNotFoundError(): AdminRewardError {
   return new AdminRewardError(
     'ADMIN_REWARD_RULE_VERSION_NOT_FOUND',

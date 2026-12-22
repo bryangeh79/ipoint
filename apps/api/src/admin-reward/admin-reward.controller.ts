@@ -115,7 +115,7 @@ export class AdminRewardController {
   @ApiOperation({
     summary: 'Create a new reward rule version (secured owner command)',
     description:
-      'The Idempotency-Key header and a recorded reason are required. Activation must be at a strictly future market-local 00:00. An optional packageReference or merchantBranchId scopes the rule within the selected market. Effective windows are append-only and strictly increasing within each scope.',
+      'The Idempotency-Key header and a recorded reason are required. Activation must be at a strictly future market-local 00:00. An optional packageReference or merchantBranchId scopes the rule within the selected market. A store rate needs a RATIO cap above 0 and up to 1 (100% of the purchase). Effective windows are append-only and strictly increasing within each scope.',
   })
   @ApiResponse({
     status: 201,
@@ -274,6 +274,7 @@ export class AdminRewardController {
           throw new BadRequestException(body);
         case 'ADMIN_REWARD_RATE_PRECISION_EXCEEDED':
         case 'ADMIN_REWARD_RATE_EXCEEDS_GOVERNANCE_LIMIT':
+        case 'ADMIN_REWARD_STORE_CAP_INVALID':
         case 'ADMIN_REWARD_ACTIVATION_NOT_FUTURE':
           throw new UnprocessableEntityException(body);
         default:

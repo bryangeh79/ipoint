@@ -2598,6 +2598,17 @@ export type AdminRewardWindowStatus =
   | 'EXPIRED'
   | 'ARCHIVED';
 
+/**
+ * What checkout does with a rule: `OWN_CAP` and `SHARED_CAP` rates are used
+ * (the second with a package, market or global cap), `NO_CAP` refuses the
+ * sale, and `RATE_NOT_USED` marks a market-wide rate.
+ */
+export type AdminRewardCheckoutUse =
+  | 'OWN_CAP'
+  | 'SHARED_CAP'
+  | 'NO_CAP'
+  | 'RATE_NOT_USED';
+
 export interface AdminRewardRuleVersionDto {
   id: string;
   name: string;
@@ -2612,6 +2623,9 @@ export interface AdminRewardRuleVersionDto {
   /** `A`–`F` when explicitly scoped to a package. */
   package_reference: string | null;
   merchant_branch_id?: string;
+  merchant_branch_name?: string;
+  /** Null once the version has ended or was archived. */
+  checkout_use: AdminRewardCheckoutUse | null;
   /** Resolved UTC instant of the market-local 00:00 activation. */
   effective_from_utc: string;
   /** Market-local wall time of the activation (IANA market timezone). */
@@ -2634,9 +2648,16 @@ export interface AdminRewardRuleListDto {
   rules: AdminRewardRuleVersionDto[];
 }
 
-/** Schedule input: §7.1 package reference, exact %/day rate, market-local date. */
-export interface AdminRewardRuleCreateInput {
-  package_reference: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+/** Either one package or one store of the selected market. */
+export type AdminRewardRuleScopeInput =
+  | {
+      package_reference: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+      merchant_branch_id?: never;
+    }
+  | { merchant_branch_id: string; package_reference?: never };
+
+/** Schedule input: scope, exact %/day rate, market-local date. */
+export type AdminRewardRuleCreateInput = AdminRewardRuleScopeInput & {
   /** Exact decimal string (%/day), 0%–0.05%, at most 6 decimals. */
   rate: string;
   /**
@@ -2644,18 +2665,20 @@ export interface AdminRewardRuleCreateInput {
    * zero, at most 6 decimals; the server uses 100 when omitted.
    */
   cap_percent?: string;
-  /** Required by the server for a cap above 100%. */
+  /** Required for a package cap above 100%; a store cap cannot exceed 100%. */
   cap_above_100_confirmed?: boolean;
   /** Market-local calendar date (YYYY-MM-DD) of the activation 00:00. */
   effective_date: string;
   /** Mandatory privileged-write reason (§7 / §15). */
   reason: string;
   description?: string;
-}
+};
 
 export interface AdminRewardRuleCreateResultDto {
   id: string;
-  package_reference: string;
+  /** Null for a store rate. */
+  package_reference: string | null;
+  merchant_branch_id?: string;
   /** Exact decimal string (%/day). */
   reward_rate: string;
   /** Cap as a percent of the purchase amount. */

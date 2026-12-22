@@ -9,6 +9,7 @@ import {
   rewardRuleVersions,
   type Database,
 } from '@ipoint/database';
+import { Decimal } from 'decimal.js';
 import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from '../platform-access/audit.service.js';
@@ -31,6 +32,7 @@ import {
   adminRewardReasonRequiredError,
   adminRewardRuleVersionNotFoundError,
   adminRewardScopeInvalidError,
+  adminRewardStoreCapInvalidError,
 } from './admin-reward.errors.js';
 import type {
   AdminRewardActor,
@@ -258,6 +260,12 @@ export class AdminRewardService {
         )
         .limit(1);
       if (!branch) throw adminRewardScopeInvalidError();
+      if (
+        input.capType !== 'RATIO' ||
+        !new Decimal(input.capValue).gt(0) ||
+        new Decimal(input.capValue).gt(1)
+      )
+        throw adminRewardStoreCapInvalidError();
     }
 
     // ── 5+6. Exact 0%–0.05%/day, ≤6 decimals (BigInt only) ───────────

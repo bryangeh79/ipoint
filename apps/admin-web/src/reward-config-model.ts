@@ -101,6 +101,34 @@ export function formatRewardCap(
   return `${rule.cap_value} iPoint per purchase`;
 }
 
+/** Who the rate applies to. */
+export function rewardRuleScope(
+  rule: Pick<
+    AdminRewardRuleVersionDto,
+    'merchant_branch_id' | 'merchant_branch_name' | 'package_reference'
+  >,
+): string {
+  if (rule.merchant_branch_id)
+    return `Store: ${rule.merchant_branch_name ?? rule.merchant_branch_id}`;
+  return rule.package_reference ?? 'Market default';
+}
+
+/** What checkout does with the rule, when the row itself does not show it. */
+export function rewardCheckoutNote(
+  use: AdminRewardRuleVersionDto['checkout_use'],
+): { tone: 'error' | 'neutral'; text: string } | null {
+  switch (use) {
+    case 'NO_CAP':
+      return { tone: 'error', text: 'Not usable at checkout' };
+    case 'SHARED_CAP':
+      return { tone: 'neutral', text: 'Uses the package or market cap' };
+    case 'RATE_NOT_USED':
+      return { tone: 'neutral', text: 'Rate not used at checkout' };
+    default:
+      return null;
+  }
+}
+
 /** Market-local "today" for the given IANA timezone, as a YYYY-MM-DD string. */
 export function marketLocalToday(timeZone: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -313,10 +341,14 @@ export function describeRewardWriteError(error: unknown): string {
         return 'The reward rate exceeds the maximum for the selected package.';
       case 'REWARD_CAP_CONFIRMATION_REQUIRED':
         return 'Confirm the cap above 100% before scheduling.';
+      case 'REWARD_STORE_NOT_FOUND':
+        return 'This store was not found in the selected market.';
+      case 'REWARD_STORE_CAP_INVALID':
+        return 'The cap of a store rate must be above 0% and at most 100%.';
       case 'REWARD_ACTIVATION_NOT_FUTURE':
         return 'Reward rates activate only at a future market-local 00:00.';
       case 'REWARD_EFFECTIVE_WINDOW_OVERLAP':
-        return 'The effective window overlaps another reward rule version for this market.';
+        return 'A rate for the same package or store already starts on or after this date.';
       case 'REWARD_IDEMPOTENCY_CONFLICT':
         return 'The request was retried with a different payload. Refresh and retry.';
       case 'REWARD_MARKET_NOT_FOUND':

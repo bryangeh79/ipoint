@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import type {
+  AdminMerchantListItemDto,
   AdminRewardRuleCreateResultDto,
   AdminRewardRuleListDto,
 } from '@ipoint/api-client';
@@ -23,6 +24,7 @@ export interface RewardConfigMockOptions {
   scheduleBody?: AdminRewardRuleListDto;
   scheduleFails?: { status: number; code: string; message?: string };
   createFails?: { status: number; code: string; message?: string };
+  stores?: AdminMerchantListItemDto[];
 }
 
 export function json(body: unknown, status = 200) {
@@ -114,6 +116,10 @@ export function mockRewardConfigApi(
       }
       if (url.endsWith('/admin/sessions')) return json({ sessions: [] });
 
+      if (/\/admin\/markets\/[^/]+\/merchants\?/u.test(url)) {
+        return json({ items: resolved.stores ?? [], limit: 20, offset: 0 });
+      }
+
       // ── Reward-ops adapter surface ──────────────────────────────────
       const rulesMatch = /\/admin\/reward-ops\/markets\/[^/]+\/rules$/u.exec(
         url,
@@ -154,6 +160,7 @@ export function mockRewardConfigApi(
         }
         const body = JSON.parse(String(init?.body ?? '{}')) as {
           package_reference?: string;
+          merchant_branch_id?: string;
           rate?: string;
           cap_percent?: string;
           effective_date?: string;
@@ -162,7 +169,9 @@ export function mockRewardConfigApi(
         const created: AdminRewardRuleCreateResultDto = {
           ...rewardRuleCreateFixture,
           id: `new-rule-${Date.now()}`,
-          package_reference: body.package_reference ?? 'C',
+          package_reference: body.merchant_branch_id
+            ? null
+            : (body.package_reference ?? 'C'),
           reward_rate: String(body.rate ?? '0.05'),
           cap_percent: body.cap_percent ?? '100',
           effective_date: String(body.effective_date ?? '2026-10-01'),
@@ -180,6 +189,13 @@ export function mockRewardConfigApi(
               cap_percent: created.cap_percent,
               minimum_reward: '0',
               package_reference: created.package_reference,
+              ...(body.merchant_branch_id
+                ? {
+                    merchant_branch_id: body.merchant_branch_id,
+                    merchant_branch_name: 'Special Store',
+                  }
+                : {}),
+              checkout_use: 'OWN_CAP',
               effective_from_utc: created.effective_from_utc,
               effective_from_local: created.effective_from_local,
               effective_until_utc: null,

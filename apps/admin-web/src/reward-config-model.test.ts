@@ -153,7 +153,7 @@ describe('P7-S6B reward configuration model', () => {
     const overlap = describeRewardWriteError(
       new ApiError(409, { code: 'REWARD_EFFECTIVE_WINDOW_OVERLAP' }),
     );
-    expect(overlap).toContain('overlaps');
+    expect(overlap).toContain('already starts on or after');
     expect(describeRewardWriteError(new Error('boom'))).toBe(
       'The action could not be completed. Retry, or try again later.',
     );

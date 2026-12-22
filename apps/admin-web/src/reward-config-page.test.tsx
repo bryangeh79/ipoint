@@ -4,7 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminApp, createAdminMemoryRouter } from './admin-app.js';
 import { adminApi } from './admin-api.js';
-import { rewardOpsMarketA } from './test/reward-config-fixtures.js';
+import type { AdminRewardCheckoutUse } from '@ipoint/api-client';
+import {
+  rewardOpsMarketA,
+  rewardScheduleFixture,
+} from './test/reward-config-fixtures.js';
 import { mockRewardConfigApi } from './test/reward-config-mock.js';
 import { contentLoaded } from './test/content-loaded.js';
 
@@ -216,6 +220,156 @@ describe('P7-S6B reward configuration page', () => {
       cap_percent: '150',
       cap_above_100_confirmed: true,
     });
+  });
+
+  describe('a rate for one store', () => {
+    const store = {
+      branch_id: '44444444-4444-4444-8444-444444444444',
+      merchant_id: 'SP001',
+      name: 'Special Store',
+      status: 'ACTIVE',
+      market_id: rewardOpsMarketA,
+      created_at: '2026-08-01T00:00:00.000Z',
+      application_status: null,
+      kyc_status: null,
+      mcp_account_id: null,
+      available_balance: null,
+    };
+
+    async function fill(cap = '100') {
+      await userEvent.selectOptions(
+        await screen.findByLabelText('Rate applies to'),
+        'STORE',
+      );
+      expect(screen.queryByLabelText('Package reference')).toBeNull();
+      fireEvent.change(screen.getByLabelText('Rate percent per day'), {
+        target: { value: '0.03' },
+      });
+      fireEvent.change(
+        screen.getByLabelText('Cap percent of purchase amount'),
+        { target: { value: cap } },
+      );
+      fireEvent.change(screen.getByLabelText('Activation date'), {
+        target: { value: '2026-10-01' },
+      });
+      fireEvent.change(screen.getByLabelText('Reason'), {
+        target: { value: 'Special fee store' },
+      });
+    }
+    async function chooseStore() {
+      await userEvent.type(screen.getByLabelText('Find a store'), 'Special');
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Search stores' }),
+      );
+      await userEvent.selectOptions(
+        await screen.findByLabelText('Store'),
+        store.branch_id,
+      );
+    }
+    const submit = () =>
+      userEvent.click(
+        screen.getByRole('button', { name: /Schedule reward rate/u }),
+      );
+    const posts = (mock: ReturnType<typeof mockRewardConfigApi>) =>
+      mock.fetchSpy.mock.calls.filter(
+        ([url, init]) =>
+          init?.method === 'POST' && String(url).endsWith('/rules'),
+      );
+
+    it('needs a store, then sends that store and no package', async () => {
+      const mock = mockRewardConfigApi({ stores: [store] });
+      await signIn();
+      await fill();
+      await submit();
+      expect(
+        screen.getByText('Choose the store for this rate.'),
+      ).toBeInTheDocument();
+      expect(posts(mock)).toHaveLength(0);
+
+      await chooseStore();
+      await submit();
+      await screen.findByText('Reward rate scheduled for Special Store.');
+      expect(posts(mock)).toHaveLength(1);
+      expect(JSON.parse(String(posts(mock)[0]?.[1]?.body))).toEqual({
+        merchant_branch_id: store.branch_id,
+        rate: '0.03',
+        cap_percent: '100',
+        effective_date: '2026-10-01',
+        reason: 'Special fee store',
+      });
+      expect(
+        await screen.findByText('Store: Special Store'),
+      ).toBeInTheDocument();
+    });
+
+    it('refuses a cap above 100% without offering a confirmation', async () => {
+      const mock = mockRewardConfigApi({ stores: [store] });
+      await signIn();
+      await fill('100.000001');
+      await chooseStore();
+      expect(screen.queryByLabelText(/I confirm a cap/u)).toBeNull();
+      await submit();
+      expect(screen.getByText(/at most 100%/u)).toBeInTheDocument();
+      expect(posts(mock)).toHaveLength(0);
+    });
+
+    it('retries an unanswered request with the same key, a changed one with a new key', async () => {
+      const mock = mockRewardConfigApi({
+        stores: [store],
+        createFails: { status: 500, code: 'INTERNAL_ERROR' },
+      });
+      await signIn();
+      await fill();
+      await chooseStore();
+      const key = (index: number) =>
+        new Headers(posts(mock)[index]?.[1]?.headers).get('idempotency-key');
+      await submit();
+      await screen.findByText(/will not be scheduled twice/u);
+      await submit();
+      await waitFor(() => expect(posts(mock)).toHaveLength(2));
+      expect(key(1)).toBe(key(0));
+      fireEvent.change(screen.getByLabelText('Rate percent per day'), {
+        target: { value: '0.04' },
+      });
+      await submit();
+      await waitFor(() => expect(posts(mock)).toHaveLength(3));
+      expect(key(2)).not.toBe(key(0));
+    });
+  });
+
+  it('labels each rule by what checkout does with it', async () => {
+    const [base] = rewardScheduleFixture.rules;
+    const row = (id: string, use: AdminRewardCheckoutUse | null) => ({
+      ...base!,
+      id,
+      cap_type: 'NONE',
+      cap_percent: null,
+      checkout_use: use,
+    });
+    mockRewardConfigApi({
+      scheduleBody: {
+        ...rewardScheduleFixture,
+        rules: [
+          row('shared', 'SHARED_CAP'),
+          row('blocked', 'NO_CAP'),
+          row('market', 'RATE_NOT_USED'),
+          row('ended', null),
+        ],
+      },
+    });
+    await signIn();
+    expect(await screen.findByTestId('reward-cap-shared')).toHaveTextContent(
+      'No cap Uses the package or market cap',
+    );
+    expect(screen.getByTestId('reward-cap-blocked')).toHaveTextContent(
+      'No cap Not usable at checkout',
+    );
+    expect(screen.getByTestId('reward-cap-market')).toHaveTextContent(
+      'No cap Rate not used at checkout',
+    );
+    expect(screen.getByTestId('reward-cap-ended')).toHaveTextContent(
+      /^No cap$/u,
+    );
   });
 
   it('rejects an invalid rate locally before any server call', async () => {
