@@ -103,6 +103,27 @@ export class AdminAuditOpsService {
     return this.toMaskedView(row);
   }
 
+  async getReceiptSummary(
+    actor: AuditViewerActor,
+    marketId: string,
+    number: string,
+  ) {
+    const { rows } = await this.database.pool.query<{ id: string }>(
+      `SELECT a.id FROM transactions t
+       JOIN transaction_audit_references ref ON ref.preview_session_id = t.preview_session_id
+         AND ref.transaction_id = t.id AND ref.market_id = t.market_id AND ref.event_type = 'CONFIRMED'
+       JOIN audit_logs a ON a.id = ref.audit_log_id AND a.market_id = t.market_id
+         AND a.entity_type = 'transaction' AND a.entity_id = t.id::text
+         AND a.action = 'TRANSACTION_CONFIRMED' AND a.result = 'SUCCESS'
+         AND a.after->>'transactionNumber' = t.transaction_number::text
+       WHERE t.market_id = $1 AND t.transaction_number = $2::bigint
+       LIMIT 2`,
+      [marketId, number],
+    );
+    if (rows.length !== 1 || !rows[0]) throw auditEntryNotFoundError(number);
+    return this.getTransactionSummary(actor, marketId, rows[0].id);
+  }
+
   async getTransactionSummary(
     actor: AuditViewerActor,
     marketId: string,

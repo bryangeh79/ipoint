@@ -107,7 +107,17 @@ describe.skipIf(!databaseUrl)('market, RBAC, and audit integration', () => {
         (SELECT count(*) FROM roles WHERE code = ANY($2::text[]) AND archived_at IS NULL) roles`,
       [canonicalPermissionCodes, controlledRoleCodes],
     );
-    expect(counts.rows[0]).toEqual({ permissions: '71', roles: '6' });
+    expect(counts.rows[0]).toEqual({
+      permissions: String(canonicalPermissionCodes.length),
+      roles: String(controlledRoleCodes.length),
+    });
+    const saleRefundReviewers = await database.pool.query(
+      `SELECT r.code FROM role_permissions rp
+       JOIN roles r ON r.id = rp.role_id
+       JOIN permissions p ON p.id = rp.permission_id
+       WHERE p.code = 'transaction.refund.review'`,
+    );
+    expect(saleRefundReviewers.rows).toEqual([{ code: 'FINANCE_APPROVER' }]);
 
     const futureCode = `future.unreviewed.${randomUUID()}`;
     await database.pool.query(

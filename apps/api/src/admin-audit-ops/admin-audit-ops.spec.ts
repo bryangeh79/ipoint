@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { DatabaseService } from '../database/database.service.js';
-import { auditListQuerySchema } from './admin-audit-ops.dto.js';
+import { AdminAuditOpsController } from './admin-audit-ops.controller.js';
+import {
+  auditListQuerySchema,
+  receiptNumberSchema,
+} from './admin-audit-ops.dto.js';
 import { AdminAuditOpsService } from './admin-audit-ops.service.js';
 import { maskAuditValue } from './admin-audit-ops.types.js';
 
@@ -9,6 +13,44 @@ const ENTRY_ID = '11111111-1111-4111-8111-111111111111';
 const ACTOR = { adminUserId: '22222222-2222-4222-8222-222222222222' };
 
 const MARKET_ROW = { id: MARKET_ID, code: 'MA' };
+
+describe('finance receipt lookup', () => {
+  it('requires finance-scoped audit access only for lookup by receipt number', () => {
+    const handlers = AdminAuditOpsController.prototype;
+    const requirement = 'ipoint:permission-requirement';
+    expect(
+      Reflect.getMetadata(requirement, handlers.getReceiptSummary),
+    ).toEqual({
+      permission: 'audit.read',
+      marketScoped: true,
+      roleCode: 'FINANCE_OPERATOR',
+    });
+    expect(
+      Reflect.getMetadata(requirement, handlers.getTransactionSummary),
+    ).toEqual({
+      permission: 'audit.read',
+      marketScoped: true,
+    });
+  });
+
+  it('keeps large exact receipt numbers as strings and rejects noncanonical or out-of-range input', () => {
+    expect(receiptNumberSchema.parse('9223372036854775807')).toBe(
+      '9223372036854775807',
+    );
+    for (const input of ['017', '17.0', '17x', '0', '9223372036854775808']) {
+      expect(receiptNumberSchema.safeParse(input).success).toBe(false);
+    }
+  });
+
+  it('requires exactly one confirmation before reading the sale summary', async () => {
+    for (const rows of [[], [{ id: ENTRY_ID }, { id: ENTRY_ID }]]) {
+      const service = new AdminAuditOpsService(dbMock({ rows }));
+      await expect(
+        service.getReceiptSummary(ACTOR, MARKET_ID, '17'),
+      ).rejects.toMatchObject({ code: 'AUDIT_ENTRY_NOT_FOUND' });
+    }
+  });
+});
 
 function dbMock(
   overrides: {

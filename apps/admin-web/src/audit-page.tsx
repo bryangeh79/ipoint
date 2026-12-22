@@ -32,7 +32,10 @@ import {
   AuditRowExpanded,
   AuditSkeleton,
 } from './audit-states.js';
-import { AuditTransactionSummary } from './audit-transaction-summary.js';
+import {
+  AuditTransactionSummary,
+  FinanceReceiptLookup,
+} from './audit-transaction-summary.js';
 
 /**
  * P7-S9 Audit viewer page (Command Center 2026-08-07 §7.1).
@@ -235,6 +238,14 @@ export function AuditPage() {
         description="Selected-market immutable audit log (append-only, read-only). Evidence is masked for every role — identity-document fields are masked, token/secret fields are redacted and the source IP is never shown. The raw evidence view is restricted to roles with audit.sensitive-diff.view and requires a recorded reason and MFA step-up; Support never reads raw ledgers. No export exists on this surface."
       />
 
+      {marketId &&
+        session.bootstrap?.currentMarket?.id === marketId &&
+        session.bootstrap.roles.some(
+          (role) => role.code === 'FINANCE_OPERATOR',
+        ) &&
+        session.bootstrap.effectivePermissions.includes('audit.read') && (
+          <FinanceReceiptLookup key={marketId} marketId={marketId} />
+        )}
       <Card>
         <div className="admin-reward-form">
           <FormField label="Search" htmlFor="audit-search">

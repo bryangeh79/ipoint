@@ -25,9 +25,9 @@ const deprecatedRouteCodes = new Set([
 ]);
 
 describe('P7-S2C canonical permission catalog', () => {
-  it('contains 79 unique canonical codes and six controlled roles', () => {
-    expect(canonicalPermissionCatalog).toHaveLength(79);
-    expect(new Set(canonicalPermissionCodes).size).toBe(79);
+  it('contains 80 unique canonical codes and six controlled roles', () => {
+    expect(canonicalPermissionCatalog).toHaveLength(80);
+    expect(new Set(canonicalPermissionCodes).size).toBe(80);
     expect(controlledRoleCodes).toEqual([
       'SUPER_ADMIN',
       'OPERATIONS_ADMIN',
@@ -53,7 +53,7 @@ describe('P7-S2C canonical permission catalog', () => {
       SUPER_ADMIN: 79,
       OPERATIONS_ADMIN: 40,
       FINANCE_OPERATOR: 34,
-      FINANCE_APPROVER: 37,
+      FINANCE_APPROVER: 38,
       KYC_REVIEWER: 25,
       SUPPORT_READONLY_AUDITOR: 23,
     });
@@ -72,6 +72,11 @@ describe('P7-S2C canonical permission catalog', () => {
     expect(roleTemplatePermissions.SUPPORT_READONLY_AUDITOR).not.toContain(
       'member.note.create',
     );
+    expect(permissionDefinition('transaction.refund.review')).toMatchObject({
+      roles: ['FINANCE_APPROVER'],
+      marketScoped: true,
+      stepUpRequired: true,
+    });
   });
 
   it('marks every high-risk permission with independent step-up enforcement', () => {
@@ -135,7 +140,9 @@ describe('P7-S2C canonical permission catalog', () => {
 
   it('does not auto-expand Super Admin for a newly inserted permission code', () => {
     expect(roleTemplatePermissions.SUPER_ADMIN).toEqual(
-      canonicalPermissionCodes,
+      canonicalPermissionCodes.filter(
+        (code) => code !== 'transaction.refund.review',
+      ),
     );
     expect(roleTemplatePermissions.SUPER_ADMIN).not.toContain(
       'future.unreviewed.permission',

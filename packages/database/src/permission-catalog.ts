@@ -534,6 +534,13 @@ export const canonicalPermissionCatalog = [
     { marketScoped: true },
   ),
   permission(
+    'transaction.refund.review',
+    'Review merchant sale refund requests in the selected market.',
+    'Transactions',
+    ['FINANCE_APPROVER'],
+    { marketScoped: true, stepUpRequired: true },
+  ),
+  permission(
     'redemption.refund.create',
     'Create a redemption refund request.',
     'Redemption',

@@ -4052,6 +4052,19 @@ export interface AdminAuditListQuery {
 export class AdminAuditOpsApiClient {
   constructor(private readonly client: ApiClient) {}
 
+  async getReceiptSummary(
+    marketId: string,
+    number: string,
+    signal?: AbortSignal,
+  ): Promise<AdminAuditTransactionSummaryDto> {
+    return (
+      await this.client.get<AdminAuditTransactionSummaryDto>(
+        `/admin/audit-ops/markets/${encodeURIComponent(marketId)}/receipts/${encodeURIComponent(number)}`,
+        { signal },
+      )
+    ).data;
+  }
+
   /** Selected-market masked audit list (filters + free-text + pagination). */
   async listEntries(
     marketId: string,

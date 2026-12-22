@@ -5,6 +5,7 @@ import { MerchantModule } from '../merchant/merchant.module.js';
 import { PlatformAccessModule } from '../platform-access/platform-access.module.js';
 import { CommissionModule } from '../commission/commission.module.js';
 import { TransactionController } from './transaction.controller.js';
+import { AdminSaleRefundsController } from './admin-sale-refunds.controller.js';
 import { MemberTransactionController } from './member-transaction.controller.js';
 import { TransactionConfirmationRewardWriter } from './transaction-confirmation-reward.writer.js';
 import { TransactionCommissionDispatchWriter } from './transaction-commission-dispatch.writer.js';
@@ -23,7 +24,11 @@ import { TransactionService } from './transaction.service.js';
     MerchantModule,
     CommissionModule,
   ],
-  controllers: [TransactionController, MemberTransactionController],
+  controllers: [
+    TransactionController,
+    MemberTransactionController,
+    AdminSaleRefundsController,
+  ],
   providers: [
     TransactionService,
     TransactionReadService,

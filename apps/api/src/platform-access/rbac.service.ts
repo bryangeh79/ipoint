@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   accounts,
+  type ControlledRoleCode,
   adminUsers,
   isCanonicalPermission,
   marketAccess,
@@ -25,6 +26,7 @@ export class RbacService {
   async isAllowed(input: {
     adminUserId: string;
     permission: string;
+    roleCode?: ControlledRoleCode;
     marketId?: string;
   }): Promise<boolean> {
     if (!isCanonicalPermission(input.permission)) return false;
@@ -51,6 +53,9 @@ export class RbacService {
           eq(adminUsers.status, 'ACTIVE'),
           eq(accounts.status, 'ACTIVE'),
           eq(permissions.code, input.permission),
+          input.roleCode === undefined
+            ? undefined
+            : eq(roles.code, input.roleCode),
         ),
       )
       .limit(1);

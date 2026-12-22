@@ -355,6 +355,16 @@ export const adminRouteManifest = [
     true,
   ),
   route(
+    'sale-refunds',
+    'Sale refund approvals',
+    '/admin/:marketId/sale-refunds',
+    'Finance',
+    'transaction.refund.review',
+    'selected',
+    'full',
+    'bootstrap',
+  ),
+  route(
     'refunds',
     'Refund queue',
     '/admin/:marketId/redemptions/refunds',
@@ -516,6 +526,7 @@ export type AdminRouteId =
   | 'redemption-orders'
   | 'redemption-order-detail'
   | 'fulfilment-exceptions'
+  | 'sale-refunds'
   | 'refunds'
   | 'refund-detail'
   | 'audit'

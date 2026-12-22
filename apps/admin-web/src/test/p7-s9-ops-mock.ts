@@ -23,6 +23,7 @@ export const P7S9_ENTRY_DENIED = '23232323-2323-4323-8323-232323232323';
 export const P7S9_ACTOR_ID = '66666666-6666-4666-8666-666666666666';
 
 export interface P7S9OpsMockOptions {
+  roleCode?: string;
   permissions?: string[];
   auditList?: AdminAuditListDto;
   auditEntry?: AdminAuditEntryDto;
@@ -231,7 +232,13 @@ export function mockP7S9OpsApi(options: P7S9OpsMockOptions = {}) {
             displayName: 'Bryan Admin',
             status: 'ACTIVE',
           },
-          roles: [{ id: 'role-1', code: 'SUPER_ADMIN', name: 'Super Admin' }],
+          roles: [
+            {
+              id: 'role-1',
+              code: options.roleCode ?? 'SUPER_ADMIN',
+              name: 'Test admin',
+            },
+          ],
           effectivePermissions: permissions,
           accessibleMarkets: [{ ...market, isSelected: true }],
           currentMarket: market,

@@ -17,3 +17,19 @@ The focused Nest HTTP run used synthetic data in a disposable PostgreSQL 17 data
 Admin API and Admin Web typechecks and builds passed, and runtime OpenAPI reported 321 paths. Shared client tests passed 102. The focused Admin audit and redemption component run passed 20 tests, including four mocked Admin scenarios. The final full Admin run passed 347 of 348; an unchanged redemption queue assertion checked for data before the asynchronous read completed, then passed in the focused rerun. The separate three-app integration simulation, external payment execution and production release remain pending.
 
 Compiled Admin `1.0.0-beta.1` (build `admin-57d7f9e57f00`) passed four Chromium journeys against the local Nest API and the disposable database. A synthetic Support user signed in with password and MFA and selected an authorized market through the ordinary UI. Opening the confirmation record displayed pending with no refund, credited and recovered amounts of `0.0600000000` after a refund, unavailable values for missing confirmation evidence, and a posted zero. Each HTTP summary returned only the five expected keys. The raw-evidence control was absent. Screenshots are local under `output/playwright/admin-d2`. All assertions and captures completed before the local harness was stopped during teardown.
+
+## Finance exact receipt lookup — December 16, 2026
+
+The local change on baseline `79b459af` adds an explicit full-number lookup to the Finance Operator's Audit viewer. The server requires the active Finance Operator assignment to grant `audit.read`, verifies the current market and resolves exactly one successful confirmation through the canonical receipt reference. The existing per-entry reader produces the same five summary fields. The ordinary masked audit list and confirmation drill-down keep their existing policies. No schema or role catalog change is required. Only Admin consumes the new API client method.
+
+A synthetic Finance Operator completed password login, MFA and market selection in Chromium against the compiled Admin build `admin-ceae97efb261`, Nest API and an isolated PostgreSQL 17 copy of the refund acceptance data (fixture migration 0044). The market contained two sales and the masked audit list returned nine entries. The operator used the new input for each search.
+
+| Input               | Browser result                                                            |
+| ------------------- | ------------------------------------------------------------------------- |
+| 29                  | One summary for 29, Refund completed                                      |
+| 30, then 30 again   | One summary for 30, No refund. The second submission made a fresh request |
+| 3 and 290           | No unique matching confirmation in this market, refund status unconfirmed |
+| 987654321           | Same not-found and unconfirmed result                                     |
+| 9223372036854775808 | Invalid input. The previous summary cleared                               |
+
+The two successful receipt numbers matched the values rendered in the browser. Each successful response contained exactly the five existing summary fields. The fixture's original transaction states, refund request, execution and MCP return agreed before and after the exercise. No refund was initiated. Focused checks passed for 16 API cases, 16 Admin cases and six shared-client audit cases, plus the API build, Admin typecheck and build, and runtime OpenAPI validation. Support visibility was checked with a component fixture. The real browser journey used Finance Operator. Production and the full multi-app suite were outside this run.

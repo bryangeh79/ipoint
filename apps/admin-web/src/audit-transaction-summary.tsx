@@ -1,6 +1,9 @@
-import type { AdminAuditTransactionSummaryDto } from '@ipoint/api-client';
-import { Button } from '@ipoint/ui';
-import { useEffect, useState } from 'react';
+import {
+  ApiError,
+  type AdminAuditTransactionSummaryDto,
+} from '@ipoint/api-client';
+import { Button, Card, FormField, Input } from '@ipoint/ui';
+import { useEffect, useId, useState } from 'react';
 import { adminAuditOpsApi } from './admin-api.js';
 
 const refundLabels: Record<
@@ -14,42 +17,117 @@ const refundLabels: Record<
   UNAVAILABLE: 'Temporarily unavailable',
 };
 
+export function FinanceReceiptLookup({ marketId }: { marketId: string }) {
+  const [input, setInput] = useState('');
+  const [submitted, setSubmitted] = useState<{
+    number: string;
+    attempt: number;
+  } | null>(null);
+  return (
+    <Card>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSubmitted((previous) => ({
+            number: input,
+            attempt: (previous?.attempt ?? 0) + 1,
+          }));
+        }}
+      >
+        <FormField
+          label="Original iPoint transaction number"
+          htmlFor="finance-receipt-number"
+        >
+          <Input
+            id="finance-receipt-number"
+            inputMode="numeric"
+            required
+            pattern="[1-9][0-9]{0,18}"
+            title="Enter the complete positive transaction number without spaces or leading zeros."
+            value={input}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              event.currentTarget.setCustomValidity(
+                value.length === 19 && value > '9223372036854775807'
+                  ? 'Enter a valid iPoint transaction number.'
+                  : '',
+              );
+              setInput(value);
+              setSubmitted(null);
+            }}
+          />
+        </FormField>
+        <Button type="submit">Find exact transaction</Button>
+      </form>
+      {submitted && (
+        <AuditTransactionSummary
+          key={submitted.attempt}
+          marketId={marketId}
+          transactionNumber={submitted.number}
+        />
+      )}
+    </Card>
+  );
+}
+
 export function AuditTransactionSummary({
   marketId,
   entryId,
-}: {
-  marketId: string;
-  entryId: string;
-}) {
+  transactionNumber,
+}: { marketId: string } & (
+  | { entryId: string; transactionNumber?: never }
+  | { entryId?: never; transactionNumber: string }
+)) {
+  const headingId = useId();
   const [result, setResult] = useState<
-    AdminAuditTransactionSummaryDto | 'error' | null
+    AdminAuditTransactionSummaryDto | 'error' | 'not-found' | null
   >(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    void adminAuditOpsApi
-      .getTransactionSummary(marketId, entryId, controller.signal)
-      .then(
-        (summary) => {
-          if (!controller.signal.aborted) setResult(summary);
-        },
-        () => {
-          if (!controller.signal.aborted) setResult('error');
-        },
-      );
+    const request =
+      transactionNumber === undefined
+        ? adminAuditOpsApi.getTransactionSummary(
+            marketId,
+            entryId,
+            controller.signal,
+          )
+        : adminAuditOpsApi.getReceiptSummary(
+            marketId,
+            transactionNumber,
+            controller.signal,
+          );
+    void request.then(
+      (summary) => {
+        if (!controller.signal.aborted) setResult(summary);
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) {
+          setResult(
+            transactionNumber !== undefined &&
+              error instanceof ApiError &&
+              error.body.code === 'AUDIT_ENTRY_NOT_FOUND'
+              ? 'not-found'
+              : 'error',
+          );
+        }
+      },
+    );
     return () => controller.abort();
-  }, [attempt, entryId, marketId]);
+  }, [attempt, entryId, marketId, transactionNumber]);
 
   const unavailable = 'Temporarily unavailable';
   return (
-    <section
-      className="admin-audit-detail"
-      aria-labelledby="audit-transaction-heading"
-    >
-      <h3 id="audit-transaction-heading">Sale summary</h3>
+    <section className="admin-audit-detail" aria-labelledby={headingId}>
+      <h3 id={headingId}>Sale summary</h3>
       {result === null ? (
         <p role="status">Loading sale summary…</p>
+      ) : result === 'not-found' ? (
+        <p role="status">
+          No unique matching confirmation found in this market. Refund status
+          unconfirmed.
+        </p>
       ) : result === 'error' ? (
         <>
           <p role="alert">Sale summary temporarily unavailable.</p>

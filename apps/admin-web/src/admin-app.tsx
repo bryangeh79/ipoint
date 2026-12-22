@@ -69,6 +69,7 @@ import { RiskReviewPage } from './risk-review-page.js';
 import { RedemptionQueuesPage } from './redemption-queues-page.js';
 import { RedemptionOrderDetailPage } from './redemption-order-detail-page.js';
 import { RedemptionRefundsPage } from './redemption-refunds-page.js';
+import { SaleRefundsPage } from './sale-refunds-page.js';
 import { RedemptionRefundDetailPage } from './redemption-refund-detail-page.js';
 import { AdsContentPage } from './ads-content-page.js';
 import {
@@ -244,6 +245,7 @@ function RouteContent({ route }: { route: AdminRoute }) {
     return <RedemptionQueuesPage initialStatus="FULFILMENT_EXCEPTION" />;
   if (route.id === 'redemption-order-detail')
     return <RedemptionOrderDetailPage />;
+  if (route.id === 'sale-refunds') return <SaleRefundsPage />;
   if (route.id === 'refunds') return <RedemptionRefundsPage />;
   if (route.id === 'refund-detail') return <RedemptionRefundDetailPage />;
   /* P7-S9 audit viewer + basic reports (append-only route cases, Command

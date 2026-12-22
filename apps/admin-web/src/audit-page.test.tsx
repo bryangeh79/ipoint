@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminApp, createAdminMemoryRouter } from './admin-app.js';
-import { adminApi } from './admin-api.js';
+import { adminApi, adminAuditOpsApi } from './admin-api.js';
 import {
   P7S9_ENTRY_ID,
   P7S9_MARKET_ID,
@@ -128,6 +128,54 @@ describe('P7-S9 audit viewer page', () => {
       expect(screen.queryByTestId('raw-open')).not.toBeInTheDocument();
     },
   );
+
+  it('refreshes the same exact finance receipt and clears its status while editing', async () => {
+    mockP7S9OpsApi({
+      roleCode: 'FINANCE_OPERATOR',
+      permissions: ['audit.read'],
+    });
+    const lookup = vi
+      .spyOn(adminAuditOpsApi, 'getReceiptSummary')
+      .mockResolvedValueOnce({
+        ...saleScenarios[0]![1],
+        transactionNumber: '17',
+      })
+      .mockResolvedValueOnce({
+        ...saleScenarios[1]![1],
+        transactionNumber: '17',
+      });
+    try {
+      await signIn(AUDIT_URL);
+      const input = await screen.findByLabelText(
+        'Original iPoint transaction number',
+      );
+      fireEvent.change(input, { target: { value: '17' } });
+      const submit = screen.getByRole('button', {
+        name: 'Find exact transaction',
+      });
+      await userEvent.click(submit);
+      await screen.findByText('No refund');
+      await userEvent.click(submit);
+      await screen.findByText('Refund completed');
+      fireEvent.change(input, { target: { value: '170' } });
+      expect(screen.queryByText('Refund completed')).not.toBeInTheDocument();
+      expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it('keeps Support on the existing masked audit entry flow', async () => {
+    mockP7S9OpsApi({
+      roleCode: 'SUPPORT_READONLY_AUDITOR',
+      permissions: ['audit.read'],
+    });
+    await signIn(AUDIT_URL);
+    await screen.findByRole('table', { name: 'Audit entries' });
+    expect(
+      screen.queryByLabelText('Original iPoint transaction number'),
+    ).not.toBeInTheDocument();
+  });
 
   it('renders the masked audit list with masked evidence and no raw fields', async () => {
     mockP7S9OpsApi();

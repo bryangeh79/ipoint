@@ -31,3 +31,11 @@ export const auditListQuerySchema = z
   );
 
 export type AuditListQueryDto = z.infer<typeof auditListQuerySchema>;
+
+export const receiptNumberSchema = z
+  .string()
+  .regex(/^[1-9]\d{0,18}$/u)
+  .refine(
+    (value) => value.length < 19 || value <= '9223372036854775807',
+    'Enter a valid iPoint transaction number.',
+  );

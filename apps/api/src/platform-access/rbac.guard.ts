@@ -9,12 +9,16 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { permissionDefinition } from '@ipoint/database';
+import {
+  permissionDefinition,
+  type ControlledRoleCode,
+} from '@ipoint/database';
 import type { AuthenticatedRequest } from '../auth/auth.guard.js';
 import { RbacService } from './rbac.service.js';
 
 interface PermissionRequirement {
   permission: string;
+  roleCode?: ControlledRoleCode;
   marketScoped?: boolean;
   stepUpRequired?: boolean;
   sensitiveReasonRequired?: boolean;
@@ -62,6 +66,7 @@ export class RbacGuard implements CanActivate {
     const allowed = await this.rbac.isAllowed({
       adminUserId,
       permission: requirement.permission,
+      roleCode: requirement.roleCode,
     });
     if (!allowed) return this.deny();
     let marketId: string | undefined;

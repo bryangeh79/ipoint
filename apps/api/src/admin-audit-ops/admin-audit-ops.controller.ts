@@ -25,7 +25,10 @@ import type { RequestActor } from '../auth/auth.types.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import { RbacGuard, RequirePermission } from '../platform-access/rbac.guard.js';
 import type { AuditListQueryDto } from './admin-audit-ops.dto.js';
-import { auditListQuerySchema } from './admin-audit-ops.dto.js';
+import {
+  auditListQuerySchema,
+  receiptNumberSchema,
+} from './admin-audit-ops.dto.js';
 import { AdminAuditOpsService } from './admin-audit-ops.service.js';
 import {
   AuditViewerError,
@@ -100,6 +103,35 @@ export class AdminAuditOpsController {
   ): Promise<AuditEntryView> {
     return this.handle(() =>
       this.audit.getEntry(this.actor(actor, request), marketId, entryId),
+    );
+  }
+
+  @Get('markets/:marketId/receipts/:number')
+  @RequirePermission('audit.read', {
+    marketScoped: true,
+    roleCode: 'FINANCE_OPERATOR',
+  })
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary:
+      'Find one authorized sale summary by its full iPoint transaction number.',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'No unique readable confirmation for this receipt.',
+  })
+  getReceiptSummary(
+    @Param('marketId', new ParseUUIDPipe()) marketId: string,
+    @Param('number', new ZodValidationPipe(receiptNumberSchema)) number: string,
+    @CurrentActor() actor: RequestActor | undefined,
+    @Req() request: Request,
+  ) {
+    return this.handle(() =>
+      this.audit.getReceiptSummary(
+        this.actor(actor, request),
+        marketId,
+        number,
+      ),
     );
   }
 
