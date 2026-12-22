@@ -1244,3 +1244,15 @@
   max-height: 18rem;
   object-fit: contain;
 }
+
+.admin-refund-note {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.admin-refund-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ip-space-3, 0.75rem);
+  margin-top: var(--ip-space-3, 0.75rem);
+}

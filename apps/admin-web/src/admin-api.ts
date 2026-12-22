@@ -13,6 +13,7 @@ import {
   AdminRedemptionOpsApiClient,
   AdminReportOpsApiClient,
   AdminRewardOpsApiClient,
+  AdminSaleRefundApiClient,
   ApiClient,
 } from '@ipoint/api-client';
 
@@ -148,3 +149,6 @@ export const adminReportOpsApi = new AdminReportOpsApiClient(operationsApi);
 
 /** P8-S1 selected-market Ads & Content Operations client. */
 export const adminAdsContentApi = new AdminAdsContentApiClient(operationsApi);
+
+/** Finance Approver queue and decisions for merchant sale refunds. */
+export const adminSaleRefundApi = new AdminSaleRefundApiClient(operationsApi);

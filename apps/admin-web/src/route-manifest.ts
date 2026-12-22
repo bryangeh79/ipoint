@@ -361,7 +361,7 @@ export const adminRouteManifest = [
     'Finance',
     'transaction.refund.review',
     'selected',
-    'full',
+    'read-only',
     'bootstrap',
   ),
   route(

@@ -30,6 +30,7 @@ const reads: Record<keyof typeof clients, () => Promise<unknown>> = {
   adminAuditOpsApi: () => clients.adminAuditOpsApi.listEntries(marketId),
   adminReportOpsApi: () => clients.adminReportOpsApi.listReports(marketId),
   adminAdsContentApi: () => clients.adminAdsContentApi.placements(marketId),
+  adminSaleRefundApi: () => clients.adminSaleRefundApi.pending(marketId),
 };
 
 const fetchMock = vi.fn<typeof fetch>();
