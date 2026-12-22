@@ -233,6 +233,55 @@ describe.skipIf(!databaseUrl || !destructiveTestOptIn(process.env))(
           await expect(limiter.consume(keyB, 2, 300)).resolves.toBe(true);
         });
 
+        it('rate limiter gives back only the named use (parity with InMemoryRateLimiter)', async () => {
+          expect(client).not.toBeNull();
+          const provider: RedisClientProvider = {
+            getClient: () => client as Redis,
+          };
+          for (const limiter of [
+            new RedisRateLimiter(provider, {
+              namespace: `p8s7:test:${randomUUID()}`,
+            }),
+            new InMemoryRateLimiter(),
+          ]) {
+            await expect(limiter.reserve(['a'], '1', 2, 300)).resolves.toBe(
+              true,
+            );
+            await expect(
+              limiter.reserve(['a', 'b'], '2', 2, 300),
+            ).resolves.toBe(true);
+            // A full bucket refuses and leaves the other bucket unchanged.
+            await expect(
+              limiter.reserve(['b', 'a'], '3', 2, 300),
+            ).resolves.toBe(false);
+            await expect(limiter.reserve(['b'], '4', 2, 300)).resolves.toBe(
+              true,
+            );
+            await limiter.release(['a', 'b'], 'unknown');
+            await expect(limiter.reserve(['a'], '5', 2, 300)).resolves.toBe(
+              false,
+            );
+            await limiter.release(['a'], '1');
+            await limiter.release(['a'], '1');
+            await expect(limiter.reserve(['a'], '6', 2, 300)).resolves.toBe(
+              true,
+            );
+            await expect(limiter.reserve(['a'], '7', 2, 300)).resolves.toBe(
+              false,
+            );
+            // A use from a window that has ended frees nothing in the next one.
+            await limiter.reserve(['c'], 'old', 1, 1);
+            await new Promise((resolve) => setTimeout(resolve, 1_100));
+            await expect(limiter.reserve(['c'], 'new', 1, 1)).resolves.toBe(
+              true,
+            );
+            await limiter.release(['c'], 'old');
+            await expect(limiter.reserve(['c'], 'more', 1, 1)).resolves.toBe(
+              false,
+            );
+          }
+        });
+
         it('rate limiter window expires and re-allows', async () => {
           expect(client).not.toBeNull();
           const provider: RedisClientProvider = {

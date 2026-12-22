@@ -59,6 +59,7 @@ interface ChallengeFactorRow {
   maxAttempts: number;
   expiresAt: Date;
   sessionId: string | null;
+  ipAddress: string | null;
   requestContext: Record<string, unknown>;
   ciphertext: string;
   nonce: string;
@@ -182,7 +183,7 @@ export class AdminAuthService {
     metadata: RequestMetadata = {},
   ): Promise<{ recoveryCodes: string[] }> {
     const pending = await this.getChallenge(challenge, 'ENROLLMENT');
-    await this.enforceChallengeRateLimit(
+    const acceptAttempt = await this.reserveCodeAttempt(
       challenge,
       pending.adminUserId,
       metadata,
@@ -230,6 +231,7 @@ export class AdminAuthService {
     } finally {
       client.release();
     }
+    await acceptAttempt();
     await this.securityEvent(
       verified.accountId,
       'ADMIN_MFA_ENROLLMENT_CONFIRMED',
@@ -305,7 +307,7 @@ export class AdminAuthService {
     metadata: RequestMetadata = {},
   ): Promise<AuthTokens> {
     const pending = await this.getChallenge(challenge, 'LOGIN');
-    await this.enforceChallengeRateLimit(
+    const acceptAttempt = await this.reserveCodeAttempt(
       challenge,
       pending.adminUserId,
       metadata,
@@ -321,6 +323,7 @@ export class AdminAuthService {
       verified.adminUserId,
       metadata,
     );
+    await acceptAttempt();
     await this.securityEvent(
       verified.accountId,
       'ADMIN_MFA_LOGIN_SUCCEEDED',
@@ -414,9 +417,18 @@ export class AdminAuthService {
         'Re-enroll multi-factor authentication before sensitive actions.',
       );
     }
-    await this.enforceMfaRateLimit('step-up', adminUserId, metadata);
-    const factor = await this.activeFactor(adminUserId);
     const token = createOpaqueToken();
+    // Counted until the check is completed, see verifyStepUp.
+    if (
+      !(await this.rateLimiter.reserve(
+        this.mfaRateLimitKeys('step-up', adminUserId, metadata.ipAddress),
+        hashOpaqueToken(token),
+        5,
+        15 * 60,
+      ))
+    )
+      await this.denyMfaRateLimit('step-up', metadata);
+    const factor = await this.activeFactor(adminUserId);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
     // Single source of truth for the step-up action class: the value stored
     // in the challenge context (and later copied into
@@ -463,7 +475,11 @@ export class AdminAuthService {
     metadata: RequestMetadata = {},
   ): Promise<{ stepUpToken: string; expiresAt: Date }> {
     const adminUserId = this.requireAdminActor(actor);
-    await this.enforceChallengeRateLimit(challenge, adminUserId, metadata);
+    const acceptAttempt = await this.reserveCodeAttempt(
+      challenge,
+      adminUserId,
+      metadata,
+    );
     const verified = await this.verifyChallenge(
       challenge,
       code,
@@ -505,6 +521,12 @@ export class AdminAuthService {
     const expiresAt = granted.rows[0]?.expires_at;
     if (!expiresAt)
       throw new AuthError('SESSION_REVOKED', 'The session has been revoked.');
+    await acceptAttempt();
+    // The check may have been started from another address.
+    await this.rateLimiter.release(
+      this.mfaRateLimitKeys('step-up', adminUserId, verified.ipAddress),
+      hashOpaqueToken(challenge),
+    );
     await this.securityEvent(
       actor.accountId,
       'ADMIN_MFA_STEP_UP_VERIFIED',
@@ -764,6 +786,7 @@ export class AdminAuthService {
               c.purpose, c.status, c.attempts, c.max_attempts AS "maxAttempts",
               c.expires_at AS "expiresAt", c.session_id AS "sessionId",
               c.request_context AS "requestContext",
+              c.ip_address AS "ipAddress",
               f.secret_ciphertext AS ciphertext, f.secret_nonce AS nonce,
               f.secret_auth_tag AS "authTag", f.status AS "factorStatus",
               f.last_accepted_counter AS "lastAcceptedCounter",
@@ -1040,45 +1063,68 @@ export class AdminAuthService {
     adminUserId: string,
     metadata: RequestMetadata,
   ): Promise<void> {
-    const keys = [
-      `admin-mfa:${purpose}:admin:${adminUserId}`,
-      `admin-mfa:${purpose}:ip:${metadata.ipAddress ?? 'unknown'}`,
-    ];
-    for (const key of keys) {
-      if (!(await this.rateLimiter.consume(key, 5, 15 * 60))) {
-        await this.securityEvent(
-          undefined,
-          'ADMIN_MFA_RATE_LIMITED',
-          'DENIED',
-          metadata,
-          { purpose },
-        );
-        throw new AuthError('AUTH_RATE_LIMITED', 'Too many requests.');
-      }
+    for (const key of this.mfaRateLimitKeys(
+      purpose,
+      adminUserId,
+      metadata.ipAddress,
+    )) {
+      if (!(await this.rateLimiter.consume(key, 5, 15 * 60)))
+        await this.denyMfaRateLimit(purpose, metadata);
     }
   }
 
-  private async enforceChallengeRateLimit(
+  private mfaRateLimitKeys(
+    purpose: string,
+    adminUserId: string,
+    ipAddress: string | null | undefined,
+  ): string[] {
+    return [
+      `admin-mfa:${purpose}:admin:${adminUserId}`,
+      `admin-mfa:${purpose}:ip:${ipAddress ?? 'unknown'}`,
+    ];
+  }
+
+  private async denyMfaRateLimit(
+    purpose: string,
+    metadata: RequestMetadata,
+  ): Promise<never> {
+    await this.securityEvent(
+      undefined,
+      'ADMIN_MFA_RATE_LIMITED',
+      'DENIED',
+      metadata,
+      { purpose },
+    );
+    throw new AuthError('AUTH_RATE_LIMITED', 'Too many requests.');
+  }
+
+  /**
+   * Count one attempt before the code is checked, so that simultaneous guesses
+   * cannot pass the limit. Call the result once the right code has been fully
+   * accepted: it gives back this attempt only. Wrong codes, errors and
+   * interrupted requests stay counted.
+   */
+  private async reserveCodeAttempt(
     challenge: string,
     adminUserId: string,
     metadata: RequestMetadata,
-  ): Promise<void> {
+  ): Promise<() => Promise<void>> {
     const keys = [
       `admin-mfa:challenge:id:${hashOpaqueToken(challenge)}`,
       `admin-mfa:challenge:admin:${adminUserId}`,
       `admin-mfa:challenge:ip:${metadata.ipAddress ?? 'unknown'}`,
     ];
-    for (const key of keys) {
-      if (!(await this.rateLimiter.consume(key, 5, 15 * 60))) {
-        await this.securityEvent(
-          undefined,
-          'ADMIN_MFA_CHALLENGE_RATE_LIMITED',
-          'DENIED',
-          metadata,
-        );
-        throw new AuthError('AUTH_RATE_LIMITED', 'Too many requests.');
-      }
+    const attempt = randomUUID();
+    if (!(await this.rateLimiter.reserve(keys, attempt, 5, 15 * 60))) {
+      await this.securityEvent(
+        undefined,
+        'ADMIN_MFA_CHALLENGE_RATE_LIMITED',
+        'DENIED',
+        metadata,
+      );
+      throw new AuthError('AUTH_RATE_LIMITED', 'Too many requests.');
     }
+    return () => this.rateLimiter.release(keys, attempt);
   }
 
   private async securityEvent(

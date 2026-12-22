@@ -18,6 +18,25 @@ end
 return current
 `;
 
+/**
+ * Each bucket is a set of named uses, so that one use can be given back
+ * without touching the others. All buckets are checked before any is changed.
+ */
+const RESERVE_SCRIPT = `
+for _, key in ipairs(KEYS) do
+  if redis.call('SCARD', key) >= tonumber(ARGV[2]) then
+    return 0
+  end
+end
+for _, key in ipairs(KEYS) do
+  redis.call('SADD', key, ARGV[1])
+  if redis.call('TTL', key) < 0 then
+    redis.call('EXPIRE', key, ARGV[3])
+  end
+end
+return 1
+`;
+
 export interface RedisRateLimiterOptions {
   /** Key namespace; isolate test runs to avoid cross-suite interference. */
   namespace?: string;
@@ -69,6 +88,47 @@ export class RedisRateLimiter implements RateLimitPort {
       // Graceful degradation: per-instance in-memory limiting, same ceiling.
       return this.memoryLimiter.consume(key, limit, windowSeconds);
     }
+  }
+
+  async reserve(
+    keys: readonly string[],
+    id: string,
+    limit: number,
+    windowSeconds: number,
+  ): Promise<boolean> {
+    try {
+      const result: unknown = await this.clientProvider
+        .getClient()
+        .eval(
+          RESERVE_SCRIPT,
+          keys.length,
+          ...this.reservationKeys(keys),
+          id,
+          limit,
+          windowSeconds,
+        );
+      return result === 1;
+    } catch {
+      // Graceful degradation: per-instance in-memory limiting, same ceiling.
+      return this.memoryLimiter.reserve(keys, id, limit, windowSeconds);
+    }
+  }
+
+  /** A failure leaves the use counted: the limit may only err on the safe side. */
+  async release(keys: readonly string[], id: string): Promise<void> {
+    await this.memoryLimiter.release(keys, id);
+    try {
+      const pipeline = this.clientProvider.getClient().multi();
+      for (const key of this.reservationKeys(keys)) pipeline.srem(key, id);
+      await pipeline.exec();
+    } catch {
+      // Redis unreachable: the use expires with its window.
+    }
+  }
+
+  /** Kept apart from the plain counters, which hold another Redis type. */
+  private reservationKeys(keys: readonly string[]): string[] {
+    return keys.map((key) => `${this.namespace}:reserved:${key}`);
   }
 
   /**
