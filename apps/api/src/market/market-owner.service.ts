@@ -4,6 +4,7 @@ import {
   adminUsers,
   commissionRateVersions,
   marketAccess,
+  marketTransactionSettings,
   markets,
   memberMarketPreferences,
   merchantApiIdempotencyKeys,
@@ -13,11 +14,13 @@ import {
   type Database,
 } from '@ipoint/database';
 import { and, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import { Decimal } from 'decimal.js';
 import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from '../platform-access/audit.service.js';
 import { RbacService } from '../platform-access/rbac.service.js';
 import {
   marketAccessDeniedError,
+  marketCurrencyInUseError,
   marketContextMismatchError,
   marketDeactivationConfirmationRequiredError,
   marketDeactivationDependencyError,
@@ -82,7 +85,8 @@ export const MARKET_LOCALE_PATTERN = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/u;
  *    reachable transition is ACTIVE → INACTIVE because the guard and the
  *    owner both require an ACTIVE market), name (trim 1..200),
  *    currencyCode (3 uppercase letters), timezone (valid IANA),
- *    defaultLocale (BCP-47-style). No batch, no cross-market replication,
+ *    defaultLocale (BCP-47-style), and the checkout sale limits stored in
+ *    `market_transaction_settings`. No batch, no cross-market replication,
  *    no silent defaults. Unknown fields are rejected by the strict
  *    transport DTO AND by the owner's field allowlist.
  * 6. Deactivation (ACTIVE → INACTIVE) requires the explicit
@@ -128,7 +132,8 @@ export class MarketOwnerService {
   async getMarketDetail(marketId: string): Promise<MarketDetailResponse> {
     const row = await this.marketRow(marketId);
     if (!row) throw marketNotFoundError();
-    return this.toDetailResponse(row);
+    const settings = await this.saleSettings(this.database.db, marketId);
+    return this.toDetailResponse(row, settings);
   }
 
   // ─── Secured update owner command ─────────────────────────────────
@@ -180,7 +185,8 @@ export class MarketOwnerService {
 
     // ── 5. Controlled change surface (field allowlist + formats) ─────
     const requested = this.pickControlledFields(command);
-    if (requested.length === 0) throw marketNoChangesError();
+    const saleLimits = validateSaleLimits(command);
+    if (requested.length === 0 && !saleLimits) throw marketNoChangesError();
     const normalized = this.validateFields(requested);
 
     // ── 8. Canonical payload hash (sorted keys + sha256). The digest is
@@ -193,6 +199,7 @@ export class MarketOwnerService {
       ...Object.fromEntries(
         normalized.map((change) => [change.field, change.after]),
       ),
+      ...saleLimits,
       reason,
     });
 
@@ -263,7 +270,16 @@ export class MarketOwnerService {
             ...change,
             before: this.marketValue(lockedMarket, change.field),
           }));
-        if (lockedChanges.length === 0) throw marketNoChangesError();
+        const limitChanges = await this.saveSaleLimits(
+          tx,
+          marketId,
+          lockedMarket.currencyCode,
+          lockedChanges.find((change) => change.field === 'currencyCode')
+            ?.after as string | undefined,
+          saleLimits,
+        );
+        const allChanges = [...lockedChanges, ...limitChanges];
+        if (allChanges.length === 0) throw marketNoChangesError();
         const lockedStatusChange = lockedChanges.find(
           (change) => change.field === 'status',
         );
@@ -309,16 +325,16 @@ export class MarketOwnerService {
           entity: { type: 'market', id: marketId },
           marketId,
           before: Object.fromEntries(
-            lockedChanges.map((change) => [change.field, change.before]),
+            allChanges.map((change) => [change.field, change.before]),
           ),
           after: Object.fromEntries(
-            lockedChanges.map((change) => [change.field, change.after]),
+            allChanges.map((change) => [change.field, change.after]),
           ),
           reason,
           result: 'SUCCESS',
           requestId: actor.requestId ?? idempotencyKey,
           ipAddress: actor.ipAddress,
-          summary: `Administrator updated market ${lockedMarket.code}: ${lockedChanges.map((change) => `${change.field} ${String(change.before)} → ${String(change.after)}`).join(', ')}.`,
+          summary: `Administrator updated market ${lockedMarket.code}: ${allChanges.map((change) => `${change.field} ${String(change.before)} → ${String(change.after)}`).join(', ')}.`,
         });
 
         const response: UpdateMarketResponse = {
@@ -330,7 +346,7 @@ export class MarketOwnerService {
           timezone: updatedRow.timezone,
           defaultLocale: updatedRow.defaultLocale,
           updatedAt: updatedRow.updatedAt.toISOString(),
-          changed: lockedChanges.map((change) => ({
+          changed: allChanges.map((change) => ({
             field: change.field,
             before: change.before,
             after: change.after,
@@ -354,6 +370,87 @@ export class MarketOwnerService {
       }
       throw marketUpdateFailedError();
     }
+  }
+
+  // ─── Sale limits (market_transaction_settings) ────────────────────
+
+  private async saleSettings(
+    db: DbExecutor,
+    marketId: string,
+  ): Promise<typeof marketTransactionSettings.$inferSelect | undefined> {
+    const rows = await db
+      .select()
+      .from(marketTransactionSettings)
+      .where(eq(marketTransactionSettings.marketId, marketId))
+      .limit(1);
+    return rows[0];
+  }
+
+  /**
+   * Create or change the checkout limits inside the caller's transaction.
+   * Previews and sales reference the settings row by market and currency,
+   * so its currency and decimal places never change here. Only new previews
+   * and sales are checked against the limits; existing sales keep theirs.
+   */
+  private async saveSaleLimits(
+    tx: DbTransaction,
+    marketId: string,
+    marketCurrency: string,
+    requestedCurrency: string | undefined,
+    limits: SaleLimits | undefined,
+  ): Promise<Array<{ field: string; before: unknown; after: unknown }>> {
+    if (!limits && !requestedCurrency) return [];
+    const settings = await this.saleSettings(tx, marketId);
+    const currencyCode = requestedCurrency ?? marketCurrency;
+    if (settings && settings.currencyCode !== currencyCode) {
+      throw marketCurrencyInUseError(settings.currencyCode);
+    }
+    if (!limits) return [];
+
+    const currencyScale =
+      settings?.currencyScale ?? standardCurrencyScale(currencyCode);
+    const tooPrecise = (
+      ['minimumSaleAmount', 'maximumSaleAmount'] as const
+    ).filter(
+      (field) => new Decimal(limits[field]).decimalPlaces() > currencyScale,
+    );
+    if (tooPrecise.length > 0) {
+      throw marketInvalidFieldError({
+        fields: tooPrecise.map((field) => ({
+          field,
+          message: `${currencyCode} amounts have at most ${currencyScale} decimal places.`,
+        })),
+      });
+    }
+
+    const before = {
+      minimumSaleAmount: settings
+        ? plainAmount(settings.minimumTransactionAmount)
+        : null,
+      maximumSaleAmount: settings
+        ? plainAmount(settings.maximumTransactionAmount)
+        : null,
+    };
+    const changes = (['minimumSaleAmount', 'maximumSaleAmount'] as const)
+      .filter((field) => before[field] !== limits[field])
+      .map((field) => ({ field, before: before[field], after: limits[field] }));
+    if (changes.length === 0) return [];
+
+    const amounts = {
+      minimumTransactionAmount: limits.minimumSaleAmount,
+      maximumTransactionAmount: limits.maximumSaleAmount,
+    };
+    if (settings) {
+      await tx
+        .update(marketTransactionSettings)
+        .set({ ...amounts, updatedAt: new Date() })
+        .where(eq(marketTransactionSettings.marketId, marketId));
+    } else {
+      await tx
+        .insert(marketTransactionSettings)
+        .values({ marketId, currencyCode, currencyScale, ...amounts });
+    }
+    return changes;
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────
@@ -653,6 +750,7 @@ export class MarketOwnerService {
 
   private toDetailResponse(
     row: NonNullable<Awaited<ReturnType<MarketOwnerService['marketRow']>>>,
+    settings: typeof marketTransactionSettings.$inferSelect | undefined,
   ): MarketDetailResponse {
     return {
       market_id: row.id,
@@ -664,9 +762,75 @@ export class MarketOwnerService {
       default_locale: row.defaultLocale,
       created_at: row.createdAt.toISOString(),
       updated_at: row.updatedAt.toISOString(),
+      currency_scale:
+        settings?.currencyScale ?? standardCurrencyScale(row.currencyCode),
+      sale_limits: settings
+        ? {
+            currency_code: settings.currencyCode,
+            minimum_amount: plainAmount(settings.minimumTransactionAmount),
+            maximum_amount: plainAmount(settings.maximumTransactionAmount),
+          }
+        : null,
       configured: row.status === 'ACTIVE',
     };
   }
+}
+
+// ─── Sale limit validators ──────────────────────────────────────────
+
+interface SaleLimits {
+  minimumSaleAmount: string;
+  maximumSaleAmount: string;
+}
+
+/** "1.50" and "1.5000000000" are the same amount: compare one spelling. */
+function plainAmount(value: string): string {
+  return new Decimal(value).toFixed();
+}
+
+/** Standard decimal places of an ISO 4217 currency (MYR 2, JPY 0). */
+export function standardCurrencyScale(currencyCode: string): number {
+  return (
+    new Intl.NumberFormat('en', {
+      style: 'currency',
+      currency: currencyCode,
+    }).resolvedOptions().maximumFractionDigits ?? 2
+  );
+}
+
+/** Both limits or neither; minimum above zero, maximum not below it. */
+function validateSaleLimits(
+  command: UpdateMarketCommand,
+): SaleLimits | undefined {
+  const { minimumSaleAmount: minimum, maximumSaleAmount: maximum } = command;
+  if (minimum === undefined && maximum === undefined) return undefined;
+  const invalid = (field: string, message: string) =>
+    marketInvalidFieldError({ fields: [{ field, message }] });
+  for (const [field, value] of [
+    ['minimumSaleAmount', minimum],
+    ['maximumSaleAmount', maximum],
+  ] as const) {
+    if (value === undefined) {
+      throw invalid(field, 'Set the minimum and maximum together.');
+    }
+    if (!/^\d{1,28}(\.\d{1,10})?$/u.test(value.trim())) {
+      throw invalid(field, 'Must be a positive decimal amount.');
+    }
+  }
+  const limits = {
+    minimumSaleAmount: plainAmount((minimum ?? '').trim()),
+    maximumSaleAmount: plainAmount((maximum ?? '').trim()),
+  };
+  if (!new Decimal(limits.minimumSaleAmount).gt(0)) {
+    throw invalid('minimumSaleAmount', 'The minimum must be above zero.');
+  }
+  if (new Decimal(limits.maximumSaleAmount).lt(limits.minimumSaleAmount)) {
+    throw invalid(
+      'maximumSaleAmount',
+      'The maximum cannot be below the minimum.',
+    );
+  }
+  return limits;
 }
 
 // ─── Field validators ───────────────────────────────────────────────

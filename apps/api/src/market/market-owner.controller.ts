@@ -104,7 +104,7 @@ export class MarketOwnerController {
     summary:
       'Controlled update of the selected market (Super Admin; step-up required).',
     description:
-      'Secured market owner command (market.manage, SUPER_ADMIN only, marketScoped, step-up required): controlled fields only — status (ACTIVE → INACTIVE requires explicit deactivationConfirmed plus dependency validation), name (1..200), currencyCode (3 uppercase letters), timezone (valid IANA), defaultLocale (BCP-47-style). The Idempotency-Key header is mandatory: same key + same payload replays the original result; same key + different payload returns 409. The reason is mandatory. The owner commits the row update + idempotency claim + privileged audit in one transaction.',
+      'Secured market owner command (market.manage, SUPER_ADMIN only, marketScoped, step-up required): controlled fields only — status (ACTIVE → INACTIVE requires explicit deactivationConfirmed plus dependency validation), name (1..200), currencyCode (3 uppercase letters), timezone (valid IANA), defaultLocale (BCP-47-style), and minimumSaleAmount with maximumSaleAmount (sent together: minimum above zero, maximum not below it, no more decimals than the currency has; created on first save, new sales only). The currency cannot change once sale limits exist. The Idempotency-Key header is mandatory: same key + same payload replays the original result; same key + different payload returns 409. The reason is mandatory. The owner commits the row update + idempotency claim + privileged audit in one transaction.',
   })
   @ApiResponse({ status: 200, description: 'Market updated.' })
   @ApiResponse({
@@ -119,7 +119,7 @@ export class MarketOwnerController {
   @ApiResponse({
     status: 409,
     description:
-      'Market selection/context mismatch, idempotency conflict, or deactivation dependency.',
+      'Market selection/context mismatch, idempotency conflict, deactivation dependency, or currency already in use.',
   })
   updateMarket(
     @Param('marketId', new ParseUUIDPipe()) marketId: string,
@@ -208,6 +208,7 @@ export class MarketOwnerController {
         case 'MARKET_CONTEXT_MISMATCH':
         case 'MARKET_IDEMPOTENCY_CONFLICT':
         case 'MARKET_DEACTIVATION_DEPENDENCY':
+        case 'MARKET_CURRENCY_IN_USE':
           throw new ConflictException(body);
         case 'MARKET_REASON_REQUIRED':
         case 'MARKET_IDEMPOTENCY_KEY_REQUIRED':

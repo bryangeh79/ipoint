@@ -86,6 +86,17 @@ export function marketInvalidFieldError(
   );
 }
 
+/** Saved sale limits (and the sales made under them) fix the currency. */
+export function marketCurrencyInUseError(
+  currencyCode: string,
+): MarketOwnerError {
+  return new MarketOwnerError(
+    'MARKET_CURRENCY_IN_USE',
+    `Sale limits for this market are in ${currencyCode}, so its currency cannot be changed.`,
+    { currencyCode },
+  );
+}
+
 /** ACTIVE → INACTIVE requires the explicit deactivation confirmation. */
 export function marketDeactivationConfirmationRequiredError(): MarketOwnerError {
   return new MarketOwnerError(

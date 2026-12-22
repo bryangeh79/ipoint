@@ -1,9 +1,5 @@
+import type { AdminMarketDetailDto } from '@ipoint/api-client';
 import {
-  createIdempotencyKey,
-  type AdminMarketDetailDto,
-} from '@ipoint/api-client';
-import {
-  Alert,
   Button,
   Card,
   Checkbox,
@@ -20,7 +16,6 @@ import {
   canManageMarket,
   canViewMarket,
   describeMarketReadError,
-  describeMarketWriteError,
   marketCurrencyValid,
   marketLocaleValid,
   marketNameValid,
@@ -35,6 +30,8 @@ import {
   MarketStatusBadge,
   MarketConfigSkeleton,
 } from './market-config-states.js';
+import { MarketSaleLimitsForm } from './market-sale-limits.js';
+import { MarketSaveStatus, useMarketSave } from './market-save.js';
 import {
   canPerformSensitiveAdminWrite,
   useAdminWriteEnvironment,
@@ -48,13 +45,13 @@ import {
  *   default locale and timestamps. A market that is not ACTIVE is
  *   blocked (`configured: false`, no fallback).
  * - Controlled update (`market.manage`, SUPER_ADMIN only, marketScoped,
- *   step-up required server-side): name (1..200), currencyCode (3
+ *   fresh authenticator check): name (1..200), currencyCode (3
  *   uppercase letters), timezone (valid IANA), defaultLocale
  *   (BCP-47-style), and status ACTIVE → INACTIVE with an explicit
  *   deactivation confirmation and the server's dependency gate. The
- *   reason is mandatory and the Idempotency-Key is generated
- *   automatically per submit (same key + same payload replays the
- *   original result server-side).
+ *   reason is mandatory; `useMarketSave` verifies the identity and keeps
+ *   one Idempotency-Key per change.
+ * - Sale limits: the smallest and largest purchase checkout accepts.
  *
  * UI affordances are never authorization — the server enforces
  * permission, market scope, step-up, reason, idempotency and the
@@ -65,11 +62,6 @@ type ConfigLoad =
   | { status: 'loading' }
   | { status: 'ready'; config: AdminMarketDetailDto }
   | ({ status: 'error' } & MarketPageErrorCopy);
-
-interface ActionMessage {
-  tone: 'success' | 'error';
-  text: string;
-}
 
 export function useMarketConfig(marketId: string | undefined): {
   load: ConfigLoad;
@@ -98,6 +90,14 @@ export function useMarketConfig(marketId: string | undefined): {
   return { load, retry };
 }
 
+const marketFieldLabels: Readonly<Record<string, string>> = {
+  name: 'name',
+  currencyCode: 'currency',
+  timezone: 'timezone',
+  defaultLocale: 'locale',
+  status: 'status',
+};
+
 export function MarketConfigPage() {
   const { marketId } = useParams<{ marketId: string }>();
   const session = useAdminSession();
@@ -117,7 +117,14 @@ export function MarketConfigPage() {
     reason: '',
     deactivationConfirmed: false,
   });
-  const [message, setMessage] = useState<ActionMessage | null>(null);
+  const save = useMarketSave(marketId, () => {
+    setDraft((previous) => ({
+      ...previous,
+      reason: '',
+      deactivationConfirmed: false,
+    }));
+    retryConfig();
+  });
 
   // Seed the draft from the server row once it loads.
   useEffect(() => {
@@ -154,6 +161,8 @@ export function MarketConfigPage() {
     return fields;
   }, [current, draft]);
 
+  const currencyLocked =
+    current?.sale_limits?.currency_code === current?.currency_code;
   const deactivating =
     current?.status === 'ACTIVE' && draft.status === 'INACTIVE';
   const hasChanges = Object.keys(changedFields).length > 0;
@@ -173,31 +182,23 @@ export function MarketConfigPage() {
     draft.reason.trim().length > 0 &&
     (!deactivating || draft.deactivationConfirmed);
 
-  async function submitUpdate() {
-    if (!marketId || !current || !canWrite) return;
-    if (!formValid) return;
-    try {
-      const key = createIdempotencyKey();
-      await adminMarketOpsApi.updateMarket(
-        marketId,
-        {
-          ...changedFields,
-          reason: draft.reason.trim(),
-          ...(deactivating ? { deactivationConfirmed: true } : {}),
-        },
-        key,
-      );
-      setMessage({
-        tone: 'success',
-        text: deactivating
-          ? `Market ${current.market_code} deactivated.`
-          : `Market ${current.market_code} updated.`,
-      });
-      setDraft((previous) => ({ ...previous, reason: '' }));
-      retryConfig();
-    } catch (error: unknown) {
-      setMessage({ tone: 'error', text: describeMarketWriteError(error) });
-    }
+  function submitUpdate() {
+    if (!current || !canWrite || !formValid || save.pending) return;
+    save.start({
+      input: {
+        ...changedFields,
+        reason: draft.reason.trim(),
+        ...(deactivating ? { deactivationConfirmed: true } : {}),
+      },
+      summary: deactivating
+        ? `Deactivate market ${current.market_code}.`
+        : `Change ${Object.keys(changedFields)
+            .map((field) => marketFieldLabels[field] ?? field)
+            .join(', ')} of market ${current.market_code}.`,
+      success: deactivating
+        ? `Market ${current.market_code} deactivated.`
+        : `Market ${current.market_code} updated.`,
+    });
   }
 
   return (
@@ -207,11 +208,7 @@ export function MarketConfigPage() {
         description="Selected-market registry (market.read, all Admin roles). Managed only by Super Admin (market.manage, step-up required): name, currency code, IANA timezone, default locale and the ACTIVE ↔ INACTIVE status with explicit confirmation and a dependency gate. Markets that are not ACTIVE stay blocked — no fallback."
       />
 
-      {message ? (
-        <Alert tone={message.tone} title="Market configuration" role="status">
-          {message.text}
-        </Alert>
-      ) : null}
+      <MarketSaveStatus save={save} />
 
       {configLoad.status === 'loading' ? <MarketConfigSkeleton /> : null}
       {configLoad.status === 'error' ? (
@@ -229,181 +226,211 @@ export function MarketConfigPage() {
       ) : null}
 
       {configLoad.status === 'ready' && canView && current?.configured ? (
-        <Card>
-          <div className="admin-market-meta">
-            <p>
-              <strong>Market code:</strong> {current.market_code}
-            </p>
-            <p>
-              <strong>Status:</strong>{' '}
-              <MarketStatusBadge status={current.status} />
-            </p>
-            <p>
-              <strong>Created:</strong>{' '}
-              {new Date(current.created_at).toISOString()}
-            </p>
-            <p>
-              <strong>Last updated:</strong>{' '}
-              {new Date(current.updated_at).toISOString()}
-            </p>
-          </div>
-
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submitUpdate();
-            }}
-            aria-label="Market configuration form"
-          >
-            <FormField
-              label="Market name"
-              hint="Trimmed, 1..200 characters."
-              htmlFor="market-name"
-            >
-              <Input
-                id="market-name"
-                value={draft.name}
-                onChange={(event) =>
-                  setDraft((previous) => ({
-                    ...previous,
-                    name: event.target.value,
-                  }))
-                }
-                data-testid="market-name-input"
-              />
-            </FormField>
-
-            <FormField
-              label="Currency code"
-              hint="ISO 4217, exactly 3 uppercase letters."
-              htmlFor="market-currency"
-            >
-              <Input
-                id="market-currency"
-                value={draft.currencyCode}
-                maxLength={3}
-                onChange={(event) =>
-                  setDraft((previous) => ({
-                    ...previous,
-                    currencyCode: event.target.value.toUpperCase(),
-                  }))
-                }
-                data-testid="market-currency-input"
-              />
-            </FormField>
-
-            <FormField
-              label="Timezone"
-              hint="Valid IANA timezone identifier."
-              htmlFor="market-timezone"
-            >
-              <Input
-                id="market-timezone"
-                value={draft.timezone}
-                onChange={(event) =>
-                  setDraft((previous) => ({
-                    ...previous,
-                    timezone: event.target.value,
-                  }))
-                }
-                data-testid="market-timezone-input"
-              />
-            </FormField>
-
-            <FormField
-              label="Default locale"
-              hint="BCP-47-style locale, e.g. en-MY."
-              htmlFor="market-locale"
-            >
-              <Input
-                id="market-locale"
-                value={draft.defaultLocale}
-                onChange={(event) =>
-                  setDraft((previous) => ({
-                    ...previous,
-                    defaultLocale: event.target.value,
-                  }))
-                }
-                data-testid="market-locale-input"
-              />
-            </FormField>
-
-            <FormField label="Status" htmlFor="market-status">
-              <Select
-                id="market-status"
-                value={draft.status}
-                onChange={(event) =>
-                  setDraft((previous) => ({
-                    ...previous,
-                    status: event.target.value as 'ACTIVE' | 'INACTIVE',
-                    ...(event.target.value === 'ACTIVE'
-                      ? { deactivationConfirmed: false }
-                      : {}),
-                  }))
-                }
-                data-testid="market-status-select"
-              >
-                <option value="ACTIVE">ACTIVE</option>
-                <option value="INACTIVE">INACTIVE</option>
-              </Select>
-            </FormField>
-
-            {deactivating ? (
-              <div className="admin-market-deactivation" role="note">
-                <p className="admin-market-deactivation__copy">
-                  Deactivating the market is a one-way transition on this
-                  surface: while INACTIVE the market can no longer be a Current
-                  Admin Market, and the owner blocks the transition while active
-                  merchants, members or configuration references depend on it.
-                </p>
-                <Checkbox
-                  label="I confirm the deactivation of this market."
-                  checked={draft.deactivationConfirmed}
-                  onChange={(event) =>
-                    setDraft((previous) => ({
-                      ...previous,
-                      deactivationConfirmed: event.target.checked,
-                    }))
-                  }
-                  data-testid="market-deactivation-confirm"
-                />
-              </div>
-            ) : null}
-
-            <FormField
-              label="Reason"
-              hint="Mandatory for every update (1..500 characters)."
-              htmlFor="market-reason"
-            >
-              <Input
-                id="market-reason"
-                value={draft.reason}
-                onChange={(event) =>
-                  setDraft((previous) => ({
-                    ...previous,
-                    reason: event.target.value,
-                  }))
-                }
-                data-testid="market-reason-input"
-              />
-            </FormField>
-
-            {!canWriteEnvironment && (
-              <p className="admin-reward-muted">
-                Sensitive market writes require the full online desktop web
-                flow.
+        <div className="admin-market-cards">
+          <Card>
+            <div className="admin-market-meta">
+              <p>
+                <strong>Market code:</strong> {current.market_code}
               </p>
-            )}
+              <p>
+                <strong>Status:</strong>{' '}
+                <MarketStatusBadge status={current.status} />
+              </p>
+              <p>
+                <strong>Created:</strong>{' '}
+                {new Date(current.created_at).toISOString()}
+              </p>
+              <p>
+                <strong>Last updated:</strong>{' '}
+                {new Date(current.updated_at).toISOString()}
+              </p>
+            </div>
 
-            <Button
-              type="submit"
-              disabled={!canWrite || !formValid}
-              data-testid="market-submit-button"
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitUpdate();
+              }}
+              aria-label="Market configuration form"
             >
-              {deactivating ? 'Deactivate market' : 'Save market'}
-            </Button>
-          </form>
-        </Card>
+              <fieldset
+                className="admin-market-fields"
+                disabled={save.pending !== null}
+              >
+                <FormField
+                  label="Market name"
+                  hint="Trimmed, 1..200 characters."
+                  htmlFor="market-name"
+                >
+                  <Input
+                    id="market-name"
+                    value={draft.name}
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        name: event.target.value,
+                      }))
+                    }
+                    data-testid="market-name-input"
+                  />
+                </FormField>
+
+                <FormField
+                  label="Currency code"
+                  hint={
+                    currencyLocked
+                      ? 'Fixed, because the sale limits use this currency.'
+                      : 'ISO 4217, exactly 3 uppercase letters.'
+                  }
+                  htmlFor="market-currency"
+                >
+                  <Input
+                    id="market-currency"
+                    value={draft.currencyCode}
+                    maxLength={3}
+                    disabled={currencyLocked}
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        currencyCode: event.target.value.toUpperCase(),
+                      }))
+                    }
+                    data-testid="market-currency-input"
+                  />
+                </FormField>
+
+                <FormField
+                  label="Timezone"
+                  hint="Valid IANA timezone identifier."
+                  htmlFor="market-timezone"
+                >
+                  <Input
+                    id="market-timezone"
+                    value={draft.timezone}
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        timezone: event.target.value,
+                      }))
+                    }
+                    data-testid="market-timezone-input"
+                  />
+                </FormField>
+
+                <FormField
+                  label="Default locale"
+                  hint="BCP-47-style locale, e.g. en-MY."
+                  htmlFor="market-locale"
+                >
+                  <Input
+                    id="market-locale"
+                    value={draft.defaultLocale}
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        defaultLocale: event.target.value,
+                      }))
+                    }
+                    data-testid="market-locale-input"
+                  />
+                </FormField>
+
+                <FormField label="Status" htmlFor="market-status">
+                  <Select
+                    id="market-status"
+                    value={draft.status}
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        status: event.target.value as 'ACTIVE' | 'INACTIVE',
+                        ...(event.target.value === 'ACTIVE'
+                          ? { deactivationConfirmed: false }
+                          : {}),
+                      }))
+                    }
+                    data-testid="market-status-select"
+                  >
+                    <option value="ACTIVE">ACTIVE</option>
+                    <option value="INACTIVE">INACTIVE</option>
+                  </Select>
+                </FormField>
+
+                {deactivating ? (
+                  <div className="admin-market-deactivation" role="note">
+                    <p className="admin-market-deactivation__copy">
+                      Deactivating the market is a one-way transition on this
+                      surface: while INACTIVE the market can no longer be a
+                      Current Admin Market, and the owner blocks the transition
+                      while active merchants, members or configuration
+                      references depend on it.
+                    </p>
+                    <Checkbox
+                      label="I confirm the deactivation of this market."
+                      checked={draft.deactivationConfirmed}
+                      onChange={(event) =>
+                        setDraft((previous) => ({
+                          ...previous,
+                          deactivationConfirmed: event.target.checked,
+                        }))
+                      }
+                      data-testid="market-deactivation-confirm"
+                    />
+                  </div>
+                ) : null}
+
+                <FormField
+                  label="Reason"
+                  hint="Mandatory for every update (1..500 characters)."
+                  htmlFor="market-reason"
+                >
+                  <Input
+                    id="market-reason"
+                    value={draft.reason}
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        reason: event.target.value,
+                      }))
+                    }
+                    data-testid="market-reason-input"
+                  />
+                </FormField>
+
+                {!canWriteEnvironment && (
+                  <p className="admin-reward-muted">
+                    Sensitive market writes require the full online desktop web
+                    flow.
+                  </p>
+                )}
+
+                <Button
+                  type="submit"
+                  disabled={!canWrite || !formValid}
+                  data-testid="market-submit-button"
+                >
+                  {deactivating ? 'Deactivate market' : 'Save market'}
+                </Button>
+              </fieldset>
+            </form>
+          </Card>
+          {canManageMarket(permissions) ? (
+            <MarketSaleLimitsForm
+              key={current.updated_at}
+              market={current}
+              disabled={!canWrite || save.pending !== null}
+              onSave={save.start}
+            />
+          ) : (
+            <Card>
+              <h2 className="admin-reward-section">Sale limits</h2>
+              <p>
+                {current.sale_limits
+                  ? `${current.sale_limits.currency_code} ${current.sale_limits.minimum_amount} to ${current.sale_limits.currency_code} ${current.sale_limits.maximum_amount} per purchase.`
+                  : 'Not set. Merchants in this market cannot check out yet.'}
+              </p>
+            </Card>
+          )}
+        </div>
       ) : null}
     </div>
   );

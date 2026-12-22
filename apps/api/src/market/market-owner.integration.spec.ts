@@ -10,6 +10,7 @@ import {
   auditLogs,
   commissionRateVersions,
   marketAccess,
+  marketTransactionSettings,
   markets,
   memberMarketPreferences,
   members,
@@ -906,6 +907,140 @@ describe.skipIf(!databaseUrl)(
         'Integration test market configuration',
       );
       expect(auditRows[auditsBefore]?.marketId).toBe(marketA);
+    });
+
+    // ─── Sale limits (D-094) ────────────────────────────────────────
+
+    it('sale limits: created once, changed later, isolated per market and audited', async () => {
+      const [target, other] = [await freshMarket(), await freshMarket()];
+      const admin = await createAdmin({
+        marketIds: [target, other],
+        permissionCodes: ['market.read', 'market.manage'],
+      });
+      await setCurrentMarket(admin.accountId, target);
+      const save = async (
+        body: Record<string, unknown>,
+        key = `key-${randomUUID()}`,
+      ) =>
+        supertest(server)
+          .patch(marketUrl(target))
+          .set(authorized(admin.token))
+          .set('idempotency-key', key)
+          .set(
+            'x-step-up-token',
+            await seedStepUpGrant(admin, 'market.manage', target),
+          )
+          .send({ reason: 'Set checkout limits', ...body });
+      const settings = (marketId: string) =>
+        database.db
+          .select()
+          .from(marketTransactionSettings)
+          .where(eq(marketTransactionSettings.marketId, marketId));
+
+      expect(await owner.getMarketDetail(target)).toMatchObject({
+        currency_scale: 2,
+        sale_limits: null,
+      });
+
+      // More decimals than MYR has: refused, nothing stored.
+      const precise = await save({
+        minimumSaleAmount: '1.001',
+        maximumSaleAmount: '10000',
+      });
+      expect(precise.status).toBe(400);
+      expect(await settings(target)).toHaveLength(0);
+
+      // First save creates the row; the same key replays the same result.
+      const first = { minimumSaleAmount: '1.00', maximumSaleAmount: '10000' };
+      const created = await save(first, 'key-first-limits');
+      expect(created.status).toBe(200);
+      expect(created.body.changed).toEqual([
+        { field: 'minimumSaleAmount', before: null, after: '1' },
+        { field: 'maximumSaleAmount', before: null, after: '10000' },
+      ]);
+      const replay = await save(first, 'key-first-limits');
+      expect(replay.body).toEqual(created.body);
+      expect(await auditRowsFor(target)).toBe(1);
+      expect(await settings(target)).toMatchObject([
+        {
+          currencyCode: 'MYR',
+          currencyScale: 2,
+          minimumTransactionAmount: '1.0000000000',
+          maximumTransactionAmount: '10000.0000000000',
+        },
+      ]);
+
+      // Only the amount that changed is recorded; same values are no change.
+      const changed = await save({
+        minimumSaleAmount: '1',
+        maximumSaleAmount: '2500.50',
+      });
+      expect(changed.body.changed).toEqual([
+        { field: 'maximumSaleAmount', before: '10000', after: '2500.5' },
+      ]);
+      const same = await save({
+        minimumSaleAmount: '1',
+        maximumSaleAmount: '2500.5',
+      });
+      expect((same.body as ErrorBody).error.code).toBe('MARKET_NO_CHANGES');
+      expect(await auditRowsFor(target)).toBe(2);
+
+      // The currency is fixed once limits exist; other fields still save.
+      const currency = await save({ currencyCode: 'SGD' });
+      expect(currency.status).toBe(409);
+      expect((currency.body as ErrorBody).error.code).toBe(
+        'MARKET_CURRENCY_IN_USE',
+      );
+      expect((await marketRow(target))?.currencyCode).toBe('MYR');
+      expect((await save({ timezone: 'Asia/Singapore' })).status).toBe(200);
+
+      const detail = await supertest(server)
+        .get(marketUrl(target))
+        .set(authorized(admin.token))
+        .expect(200);
+      expect(detail.body.sale_limits).toEqual({
+        currency_code: 'MYR',
+        minimum_amount: '1',
+        maximum_amount: '2500.5',
+      });
+      expect(await settings(other)).toHaveLength(0);
+    });
+
+    it('sale limits: need a fresh step-up grant and roll back with a failed audit', async () => {
+      const target = await freshMarket();
+      const admin = await createAdmin({
+        marketIds: [target],
+        permissionCodes: ['market.manage'],
+      });
+      await setCurrentMarket(admin.accountId, target);
+      const body = {
+        minimumSaleAmount: '1',
+        maximumSaleAmount: '10000',
+        reason: 'Set checkout limits',
+      };
+      const denied = await supertest(server)
+        .patch(marketUrl(target))
+        .set(authorized(admin.token))
+        .set('idempotency-key', `key-${randomUUID()}`)
+        .send(body)
+        .expect(403);
+      expect((denied.body as ErrorBody).error.code).toBe(
+        'MFA_STEP_UP_REQUIRED',
+      );
+      vi.spyOn(auditService, 'appendWithinTransaction').mockRejectedValueOnce(
+        new Error('audit unavailable'),
+      );
+      await supertest(server)
+        .patch(marketUrl(target))
+        .set(authorized(admin.token))
+        .set('idempotency-key', `key-${randomUUID()}`)
+        .set(
+          'x-step-up-token',
+          await seedStepUpGrant(admin, 'market.manage', target),
+        )
+        .send(body)
+        .expect(500);
+      expect((await owner.getMarketDetail(target)).sale_limits).toBeNull();
     });
 
     // ─── Idempotency ────────────────────────────────────────────────

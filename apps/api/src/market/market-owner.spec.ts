@@ -8,6 +8,7 @@ import {
   isValidIanaTimezone,
   MARKET_LOCALE_PATTERN,
   marketOwnerLockKey,
+  standardCurrencyScale,
 } from './market-owner.service.js';
 import type {
   MarketOwnerActor,
@@ -395,6 +396,36 @@ describe('MarketOwnerService (P7-S6E)', () => {
         ),
         'MARKET_INVALID_FIELD',
       );
+    });
+  });
+
+  describe('sale limits', () => {
+    it.each([
+      ['only one amount', { minimumSaleAmount: '1' }],
+      ['zero minimum', { minimumSaleAmount: '0.00', maximumSaleAmount: '5' }],
+      ['negative', { minimumSaleAmount: '-1', maximumSaleAmount: '5' }],
+      ['not a decimal', { minimumSaleAmount: '1e2', maximumSaleAmount: '500' }],
+      [
+        'maximum below minimum',
+        { minimumSaleAmount: '10', maximumSaleAmount: '9.99' },
+      ],
+    ])('rejects %s before any write', async (_case, limits) => {
+      makeService();
+      await expectOwnerError(
+        service.updateMarket(ACTOR, MARKET_ID, {
+          ...limits,
+          reason: 'Limits',
+          idempotencyKey: 'key-limits',
+        }),
+        'MARKET_INVALID_FIELD',
+      );
+      expect(database.runTransaction).not.toHaveBeenCalled();
+    });
+
+    it('uses the standard decimal places of the market currency', () => {
+      expect(standardCurrencyScale('MYR')).toBe(2);
+      expect(standardCurrencyScale('JPY')).toBe(0);
+      expect(standardCurrencyScale('BHD')).toBe(3);
     });
   });
 

@@ -1,10 +1,19 @@
 import axe from 'axe-core';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { AdminApp, createAdminMemoryRouter } from './admin-app.js';
 import { adminApi } from './admin-api.js';
-import { marketConfigMarketA } from './test/market-config-fixtures.js';
+import {
+  marketConfigMarketA,
+  marketDetailFixture,
+} from './test/market-config-fixtures.js';
 import { mockMarketConfigApi } from './test/market-config-mock.js';
 import { contentLoaded } from './test/content-loaded.js';
 
@@ -34,6 +43,19 @@ async function signIn() {
   );
   await screen.findByText('Bryan Admin');
 }
+
+async function verifyIdentity() {
+  fireEvent.change(await screen.findByLabelText('Authentication code'), {
+    target: { value: '654321' },
+  });
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Confirm and save' }),
+  );
+}
+
+const patches = (
+  fetchSpy: ReturnType<typeof mockMarketConfigApi>['fetchSpy'],
+) => fetchSpy.mock.calls.filter(([, init]) => init?.method === 'PATCH');
 
 describe('P7-S6E market configuration page', () => {
   it('renders the registry projection with the current market values', async () => {
@@ -103,6 +125,8 @@ describe('P7-S6E market configuration page', () => {
         default_locale: 'en-MY',
         created_at: '2026-01-01T00:00:00.000Z',
         updated_at: '2026-08-01T00:00:00.000Z',
+        currency_scale: 2,
+        sale_limits: null,
         configured: false,
       },
     });
@@ -129,6 +153,7 @@ describe('P7-S6E market configuration page', () => {
       target: { value: 'Rebranding' },
     });
     await userEvent.click(screen.getByTestId('market-submit-button'));
+    await verifyIdentity();
 
     expect(await screen.findByText(/Market MY updated/)).toBeInTheDocument();
 
@@ -142,6 +167,7 @@ describe('P7-S6E market configuration page', () => {
     );
     const headers = new Headers(init.headers);
     expect(headers.get('idempotency-key')).toBeTruthy();
+    expect(headers.get('x-step-up-token')).toBe('market-step-up');
     // Only the changed name + the mandatory reason are sent (currency,
     // timezone, locale untouched).
     expect(JSON.parse(String(init.body))).toEqual({
@@ -179,6 +205,7 @@ describe('P7-S6E market configuration page', () => {
     ).toBe(false);
 
     await userEvent.click(screen.getByTestId('market-submit-button'));
+    await verifyIdentity();
     expect(
       await screen.findByText(/Market MY deactivated/),
     ).toBeInTheDocument();
@@ -215,10 +242,100 @@ describe('P7-S6E market configuration page', () => {
     });
     fireEvent.click(screen.getByTestId('market-deactivation-confirm'));
     await userEvent.click(screen.getByTestId('market-submit-button'));
+    await verifyIdentity();
 
     expect(
       await screen.findByText(/cannot be deactivated while active resources/),
     ).toBeInTheDocument();
+  });
+
+  it('suggests limits for a market without any and saves them after verification', async () => {
+    const { fetchSpy } = mockMarketConfigApi({
+      configBody: { ...marketDetailFixture, sale_limits: null },
+    });
+    await signIn();
+    expect(
+      await screen.findByText('Sale limits are not set'),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('market-currency-input')).toBeEnabled();
+    const minimum = screen.getByLabelText('Minimum sale (MYR)');
+    const maximum = screen.getByLabelText('Maximum sale (MYR)');
+    expect(minimum).toHaveValue('1');
+    expect(maximum).toHaveValue('10000');
+    const saveButton = () =>
+      screen.getByRole('button', { name: 'Save sale limits' });
+    expect(saveButton()).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('Reason for the sale limits'), {
+      target: { value: 'Opening limits' },
+    });
+    for (const [value, problem] of [
+      ['0', 'The minimum must be above zero.'],
+      ['1.005', 'Use at most 2 decimal places.'],
+      ['10001', 'The maximum cannot be below the minimum.'],
+    ] as const) {
+      fireEvent.change(minimum, { target: { value } });
+      expect(screen.getByText(problem)).toBeInTheDocument();
+      expect(saveButton()).toBeDisabled();
+    }
+    fireEvent.change(minimum, { target: { value: '2.50' } });
+    await userEvent.click(saveButton());
+    expect(patches(fetchSpy)).toHaveLength(0);
+    await verifyIdentity();
+
+    expect(
+      await screen.findByText('Sale limits for MY saved.'),
+    ).toBeInTheDocument();
+    // Only the reloaded page locks the currency.
+    await waitFor(() =>
+      expect(screen.getByTestId('market-currency-input')).toBeDisabled(),
+    );
+    expect(screen.getByLabelText('Minimum sale (MYR)')).toHaveValue('2.50');
+    const [, init] = patches(fetchSpy)[0] ?? [];
+    expect(JSON.parse(String(init?.body))).toEqual({
+      minimumSaleAmount: '2.50',
+      maximumSaleAmount: '10000',
+      reason: 'Opening limits',
+    });
+  });
+
+  it('retries an unconfirmed save with the same Idempotency-Key', async () => {
+    const { fetchSpy } = mockMarketConfigApi({
+      updateFails: { status: 503, code: 'SERVICE_UNAVAILABLE' },
+    });
+    await signIn();
+    fireEvent.change(await screen.findByLabelText('Maximum sale (MYR)'), {
+      target: { value: '5000' },
+    });
+    fireEvent.change(screen.getByLabelText('Reason for the sale limits'), {
+      target: { value: 'Lower limit' },
+    });
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Save sale limits' }),
+    );
+    await verifyIdentity();
+    expect(
+      await screen.findByText(/save is not confirmed/iu),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Verify again' }));
+    await verifyIdentity();
+    await waitFor(() => expect(patches(fetchSpy)).toHaveLength(2));
+    const keys = patches(fetchSpy).map(([, init]) =>
+      new Headers(init?.headers).get('idempotency-key'),
+    );
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it('shows the limits without a form to roles that cannot manage the market', async () => {
+    mockMarketConfigApi({ permissions: ['market.read'] });
+    await signIn();
+    expect(
+      await screen.findByText('MYR 1 to MYR 10000 per purchase.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Save sale limits' }),
+    ).not.toBeInTheDocument();
   });
 
   it('has no accessibility violations on the loaded form', async () => {

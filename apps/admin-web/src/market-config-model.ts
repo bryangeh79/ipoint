@@ -38,6 +38,35 @@ export function marketTimezoneValid(timezone: string): boolean {
   }
 }
 
+/** Form suggestions for a market without limits; never applied by checkout. */
+export const suggestedSaleLimits = { minimum: '1', maximum: '10000' };
+
+/** What is wrong with the sale limits, or null (mirrors the server checks). */
+export function saleLimitsProblem(
+  minimum: string,
+  maximum: string,
+  currencyScale: number,
+): string | null {
+  const scaled: bigint[] = [];
+  for (const amount of [minimum.trim(), maximum.trim()]) {
+    const match = /^(\d{1,28})(?:\.(\d+))?$/u.exec(amount);
+    if (!match) return 'Enter both amounts as plain numbers, without commas.';
+    const fraction = match[2] ?? '';
+    if (fraction.length > currencyScale) {
+      return currencyScale === 0
+        ? 'This currency has no decimal places.'
+        : `Use at most ${currencyScale} decimal places.`;
+    }
+    scaled.push(
+      BigInt((match[1] ?? '0') + fraction.padEnd(currencyScale, '0')),
+    );
+  }
+  const [low = 0n, high = 0n] = scaled;
+  if (low <= 0n) return 'The minimum must be above zero.';
+  if (high < low) return 'The maximum cannot be below the minimum.';
+  return null;
+}
+
 /**
  * Controlled-field draft for the update form. Only fields the operator
  * explicitly edits are sent (the server ignores nothing — a strict DTO
@@ -125,7 +154,9 @@ export function describeMarketWriteError(error: unknown): string {
       case 'MARKET_NO_CHANGES':
         return 'No market fields changed.';
       case 'MARKET_INVALID_FIELD':
-        return 'One or more fields are invalid — check the name, currency code, timezone and locale formats.';
+        return 'One or more fields are invalid — check the name, currency code, timezone, locale and sale limits.';
+      case 'MARKET_CURRENCY_IN_USE':
+        return 'The currency cannot be changed because the sale limits of this market use it.';
       case 'MARKET_IDEMPOTENCY_CONFLICT':
         return 'The request was retried with a different payload. Refresh and retry.';
       case 'MARKET_REASON_REQUIRED':
@@ -139,6 +170,8 @@ export function describeMarketWriteError(error: unknown): string {
         return 'The administrator does not have access to this market, or the market is not active.';
       case 'MARKET_CONTEXT_MISMATCH':
         return 'The selected market changed. Refresh and retry.';
+      case 'MARKET_SELECTION_REQUIRED':
+        return 'Your session no longer has a market selected, so nothing was saved. Sign in again, select the market and repeat the change.';
       case 'MFA_STEP_UP_REQUIRED':
         return 'Verify your identity again to manage the market.';
       case 'NETWORK_OFFLINE':

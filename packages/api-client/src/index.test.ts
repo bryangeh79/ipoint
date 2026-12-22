@@ -2513,6 +2513,8 @@ describe('AdminMarketOpsApiClient (P7-S6E market configuration)', () => {
       default_locale: 'en-MY',
       created_at: '2026-01-01T00:00:00.000Z',
       updated_at: '2026-01-01T00:00:00.000Z',
+      currency_scale: 2,
+      sale_limits: null,
       configured: true,
     };
     const fetchSpy = mockFetch(200, detail);
@@ -2549,6 +2551,7 @@ describe('AdminMarketOpsApiClient (P7-S6E market configuration)', () => {
       MARKET,
       { name: 'Malaysia Renamed', reason: 'Rebranding' },
       'idem-market-update',
+      'step-up-token',
     );
 
     expect(updated.name).toBe('Malaysia Renamed');
@@ -2562,6 +2565,7 @@ describe('AdminMarketOpsApiClient (P7-S6E market configuration)', () => {
     expect((init as RequestInit | undefined)?.method).toBe('PATCH');
     const headers = new Headers((init as RequestInit | undefined)?.headers);
     expect(headers.get('idempotency-key')).toBe('idem-market-update');
+    expect(headers.get('x-step-up-token')).toBe('step-up-token');
     expect(JSON.parse(String((init as RequestInit | undefined)?.body))).toEqual(
       { name: 'Malaysia Renamed', reason: 'Rebranding' },
     );
@@ -2587,6 +2591,7 @@ describe('AdminMarketOpsApiClient (P7-S6E market configuration)', () => {
       MARKET,
       { status: 'INACTIVE', deactivationConfirmed: true, reason: 'Wind-down' },
       'idem-market-deactivate',
+      'step-up-token',
     );
 
     expect(updated.status).toBe('INACTIVE');

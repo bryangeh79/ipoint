@@ -153,6 +153,19 @@
   padding-block: var(--ip-space-0-5);
 }
 
+.admin-market-cards,
+.admin-market-fields {
+  display: grid;
+  gap: var(--ip-space-4, 1rem);
+}
+
+.admin-market-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .admin-market-unavailable {
   color: var(--ip-color-warning);
   font-size: var(--ip-font-size-body-sm);

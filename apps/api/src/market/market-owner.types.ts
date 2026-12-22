@@ -65,6 +65,12 @@ export interface MarketUpdateFields {
   timezone?: string;
   /** BCP-47-style locale (validated). */
   defaultLocale?: string;
+  /**
+   * Smallest and largest purchase checkout accepts, as exact decimal
+   * strings in the market currency. Always set together (D-094).
+   */
+  minimumSaleAmount?: string;
+  maximumSaleAmount?: string;
 }
 
 /**
@@ -123,6 +129,18 @@ export interface MarketDetailResponse {
   default_locale: string;
   created_at: string;
   updated_at: string;
+  /** Decimal places of the market currency at checkout. */
+  currency_scale: number;
+  /**
+   * Checkout limits; null until first saved, and checkout stays blocked
+   * while they are missing.
+   */
+  sale_limits: {
+    /** The currency can no longer change once limits are saved. */
+    currency_code: string;
+    minimum_amount: string;
+    maximum_amount: string;
+  } | null;
   /** `true` when the market is ACTIVE (managed); `false` = blocked. */
   configured: boolean;
 }
@@ -139,6 +157,7 @@ export type MarketOwnerErrorCode =
   | 'MARKET_IDEMPOTENCY_CONFLICT'
   | 'MARKET_NO_CHANGES'
   | 'MARKET_INVALID_FIELD'
+  | 'MARKET_CURRENCY_IN_USE'
   | 'MARKET_DEACTIVATION_CONFIRMATION_REQUIRED'
   | 'MARKET_DEACTIVATION_DEPENDENCY'
   | 'MARKET_UPDATE_FAILED';

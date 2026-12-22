@@ -13,6 +13,12 @@ import { z } from 'zod';
  * atomic audit) so an in-process caller can never bypass enforcement.
  */
 
+/** Exact decimal string; the owner checks sign, range and currency scale. */
+const saleAmount = z
+  .string()
+  .trim()
+  .regex(/^\d{1,28}(\.\d{1,10})?$/u, 'Must be a positive decimal amount.');
+
 const controlledField = z
   .object({
     status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
@@ -41,6 +47,8 @@ const controlledField = z
         'Locale must be a BCP-47-style locale (e.g. en-MY).',
       )
       .optional(),
+    minimumSaleAmount: saleAmount.optional(),
+    maximumSaleAmount: saleAmount.optional(),
   })
   .strict();
 
@@ -62,7 +70,9 @@ export const updateMarketSchema = controlledField
       value.name !== undefined ||
       value.currencyCode !== undefined ||
       value.timezone !== undefined ||
-      value.defaultLocale !== undefined,
+      value.defaultLocale !== undefined ||
+      value.minimumSaleAmount !== undefined ||
+      value.maximumSaleAmount !== undefined,
     { message: 'At least one controlled market field is required.' },
   );
 

@@ -3119,6 +3119,14 @@ export interface AdminMarketDetailDto {
   default_locale: string;
   created_at: string;
   updated_at: string;
+  /** Decimal places of the market currency at checkout. */
+  currency_scale: number;
+  /** Checkout limits; null until first saved (checkout is then blocked). */
+  sale_limits: {
+    currency_code: string;
+    minimum_amount: string;
+    maximum_amount: string;
+  } | null;
   /**
    * `true` when the market is present and ACTIVE; `false` means the
    * market is blocked for configuration (explicit state, no fallback).
@@ -3140,6 +3148,9 @@ export interface AdminMarketUpdateInput {
   currencyCode?: string;
   timezone?: string;
   defaultLocale?: string;
+  /** Checkout limits in the market currency; always send both. */
+  minimumSaleAmount?: string;
+  maximumSaleAmount?: string;
   /** Mandatory privileged-write reason (1..500 chars). */
   reason: string;
   /** Explicit confirmation for the ACTIVE → INACTIVE transition. */
@@ -3174,21 +3185,22 @@ export class AdminMarketOpsApiClient {
   }
 
   /**
-   * Controlled update of the selected market (Super Admin; step-up
-   * required server-side). The Idempotency-Key is mandatory and passed
-   * through untouched: same key + same payload replays the original
+   * Controlled update of the selected market (Super Admin). The server
+   * refuses it without a fresh `market.manage` step-up token. The
+   * Idempotency-Key is mandatory and passed through untouched: same key + same payload replays the original
    * result; same key + different payload returns 409.
    */
   async updateMarket(
     marketId: string,
     input: AdminMarketUpdateInput,
     idempotencyKey: string,
+    stepUpToken: string,
   ): Promise<AdminMarketUpdateResultDto> {
     return (
       await this.client.patch<AdminMarketUpdateResultDto>(
         `/admin/market-ops/markets/${encodeURIComponent(marketId)}`,
         input,
-        { idempotencyKey },
+        { idempotencyKey, headers: { 'x-step-up-token': stepUpToken } },
       )
     ).data;
   }

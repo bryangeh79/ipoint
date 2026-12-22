@@ -115,6 +115,19 @@ export function mockMarketConfigApi(
       if (url.endsWith('/admin/sessions')) return json({ sessions: [] });
 
       // ── Market-ops surface ─────────────────────────────────────────
+      if (url.endsWith('/auth/admin/mfa/step-up/challenge')) {
+        return json({
+          step_up_challenge_id: 'market-challenge',
+          expires_at: '2026-08-01T12:15:00.000Z',
+        });
+      }
+      if (url.endsWith('/auth/admin/mfa/step-up/verify')) {
+        return json({
+          step_up_token: 'market-step-up',
+          expires_at: '2026-08-01T12:15:00.000Z',
+        });
+      }
+
       const marketMatch = /\/admin\/market-ops\/markets\/[^/]+$/u.exec(url);
       if (marketMatch && method === 'GET') {
         if (resolved.configFails) {
@@ -147,6 +160,9 @@ export function mockMarketConfigApi(
         if (!permissions.includes('market.manage')) {
           return json({ code: 'PERMISSION_DENIED' }, 403);
         }
+        if (headers.get('x-step-up-token') !== 'market-step-up') {
+          return json({ code: 'MFA_STEP_UP_REQUIRED' }, 403);
+        }
         if (!headers.get('idempotency-key')) {
           return json({ code: 'MARKET_IDEMPOTENCY_KEY_REQUIRED' }, 400);
         }
@@ -160,6 +176,15 @@ export function mockMarketConfigApi(
         if (resolved.applyUpdate !== false) {
           config = {
             ...config,
+            sale_limits:
+              typeof body.minimumSaleAmount === 'string' &&
+              typeof body.maximumSaleAmount === 'string'
+                ? {
+                    currency_code: config.currency_code,
+                    minimum_amount: body.minimumSaleAmount,
+                    maximum_amount: body.maximumSaleAmount,
+                  }
+                : config.sale_limits,
             name: typeof body.name === 'string' ? body.name : config.name,
             currency_code:
               typeof body.currencyCode === 'string'

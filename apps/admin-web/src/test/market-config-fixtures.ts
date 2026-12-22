@@ -19,6 +19,12 @@ export const marketDetailFixture: AdminMarketDetailDto = {
   default_locale: 'en-MY',
   created_at: '2026-01-01T00:00:00.000Z',
   updated_at: '2026-08-01T00:00:00.000Z',
+  currency_scale: 2,
+  sale_limits: {
+    currency_code: 'MYR',
+    minimum_amount: '1',
+    maximum_amount: '10000',
+  },
   configured: true,
 };
 
