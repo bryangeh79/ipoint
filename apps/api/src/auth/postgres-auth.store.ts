@@ -9,6 +9,7 @@ import {
   sessions,
 } from '@ipoint/database';
 import { and, eq, isNull } from 'drizzle-orm';
+import type { PoolClient } from 'pg';
 import { DatabaseService } from '../database/database.service.js';
 import type {
   AuthStorePort,
@@ -185,12 +186,17 @@ export class PostgresAuthStore implements AuthStorePort {
         family_created_at: Date | null;
         family_max_expires_at: Date | null;
         mfa_recovery_used: boolean;
+        current_admin_market_id: string | null;
+        current_admin_market_selected_at: Date | null;
+        market_context_version: number;
       }>(
         `SELECT s.id, s.account_id, s.family_id, s.expires_at, s.revoked_at, a.status,
                 s.actor_purpose, s.admin_user_id, au.status AS admin_status,
                 au.archived_at AS admin_archived_at, s.idle_expires_at,
                 s.absolute_expires_at, s.family_created_at,
                 s.family_max_expires_at, s.mfa_recovery_used,
+                s.current_admin_market_id, s.current_admin_market_selected_at,
+                s.market_context_version,
                 EXISTS (
                   SELECT 1 FROM role_assignments ra
                   JOIN roles r ON r.id = ra.role_id AND r.archived_at IS NULL
@@ -309,14 +315,17 @@ export class PostgresAuthStore implements AuthStorePort {
             ),
           )
         : replacement.refreshExpiresAt;
+      const market = await this.renewedMarketContext(client, session);
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO sessions
           (account_id, family_id, access_token_hash, refresh_token_hash,
            access_expires_at, expires_at, ip_address, user_agent, actor_purpose,
            admin_user_id, idle_expires_at, absolute_expires_at,
-           family_created_at, family_max_expires_at, mfa_recovery_used)
+           family_created_at, family_max_expires_at, mfa_recovery_used,
+           current_admin_market_id, current_admin_market_selected_at,
+           market_context_version)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                 $11, $12, $13, $14, $15) RETURNING id`,
+                 $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
         [
           session.account_id,
           session.family_id,
@@ -333,6 +342,9 @@ export class PostgresAuthStore implements AuthStorePort {
           session.family_created_at,
           session.family_max_expires_at,
           session.mfa_recovery_used,
+          market.id,
+          market.selectedAt,
+          market.version,
         ],
       );
       const replacementId = inserted.rows[0]?.id;
@@ -356,6 +368,46 @@ export class PostgresAuthStore implements AuthStorePort {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * The market a renewed session starts with. An Admin keeps the selected one
+   * only while its grant and the market are active; otherwise the version moves
+   * on, as it does for a revocation, and the Admin must select again.
+   */
+  private async renewedMarketContext(
+    client: PoolClient,
+    session: {
+      actor_purpose: 'ACCOUNT' | 'ADMIN';
+      admin_user_id: string | null;
+      current_admin_market_id: string | null;
+      current_admin_market_selected_at: Date | null;
+      market_context_version: number;
+    },
+  ): Promise<{ id: string | null; selectedAt: Date | null; version: number }> {
+    if (session.actor_purpose !== 'ADMIN')
+      return { id: null, selectedAt: null, version: 1 };
+    const version = session.market_context_version;
+    if (!session.current_admin_market_id)
+      return { id: null, selectedAt: null, version };
+    // The share lock makes a revocation wait until the new session is visible
+    // to its cleanup. A grant already being changed is skipped, not awaited:
+    // the revocation goes on to lock the session row held here.
+    const granted = await client.query(
+      `SELECT 1 FROM market_access ma
+         JOIN markets m ON m.id = ma.market_id AND m.status = 'ACTIVE'
+        WHERE ma.admin_user_id = $1 AND ma.market_id = $2
+          AND ma.revoked_at IS NULL
+        FOR SHARE OF ma SKIP LOCKED`,
+      [session.admin_user_id, session.current_admin_market_id],
+    );
+    return granted.rowCount
+      ? {
+          id: session.current_admin_market_id,
+          selectedAt: session.current_admin_market_selected_at,
+          version,
+        }
+      : { id: null, selectedAt: null, version: version + 1 };
   }
 
   async revokeSession(

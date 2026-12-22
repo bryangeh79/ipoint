@@ -376,6 +376,181 @@ describe('ApiClient', () => {
       expect(onExpired).toHaveBeenCalled();
     });
 
+    describe('refreshes only when the sign-in itself has ended', () => {
+      beforeEach(() => {
+        vi.useRealTimers();
+      });
+
+      const reply = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        });
+      const refused = (code: string) =>
+        reply(401, { error: { code, message: 'Refused.' } });
+
+      /** Answers each call in order and records the path and token used. */
+      function script(
+        answer: (path: string, token: string | null) => Response | null,
+      ) {
+        const calls: string[] = [];
+        vi.spyOn(globalThis, 'fetch').mockImplementation(
+          async (url: RequestInfo | URL, init?: RequestInit) => {
+            const path = String(url).replace(BASE_URL, '');
+            const token = new Headers(init?.headers).get('authorization');
+            calls.push(path);
+            if (path === '/auth/refresh') {
+              await new Promise((resolve) => setTimeout(resolve, 5));
+              return reply(200, {
+                accessToken: 'new-token',
+                refreshToken: 'new-refresh',
+              });
+            }
+            return answer(path, token) ?? reply(200, { ok: true });
+          },
+        );
+        return calls;
+      }
+
+      function signedIn() {
+        const client = createClient();
+        client.setTokens({
+          accessToken: 'old-token',
+          refreshToken: 'old-refresh',
+          accessExpiresAt: '2026-08-01T12:15:00.000Z',
+        });
+        return client;
+      }
+
+      it.each([
+        'MFA_CHALLENGE_FAILED',
+        'MFA_RECOVERY_INVALID',
+        'MFA_REQUIRED',
+        'AUTH_INVALID_CREDENTIALS',
+        'AUTH_ACCOUNT_INACTIVE',
+      ])('reports %s once and stays signed in', async (code) => {
+        const client = signedIn();
+        const calls = script(() => refused(code));
+        await expect(
+          new AdminApiClient(client).verifyStepUp({
+            challenge_id: 'challenge',
+            code: '000000',
+          }),
+        ).rejects.toMatchObject({ status: 401, body: { code } });
+        expect(calls).toEqual(['/auth/admin/mfa/step-up/verify']);
+        expect(client.tokens?.accessToken).toBe('old-token');
+      });
+
+      it('renews an expired sign-in and sends the code once more', async () => {
+        const client = signedIn();
+        const renewed = vi.fn();
+        client.onSessionRenewed = renewed;
+        const calls = script((_path, token) =>
+          token === 'Bearer old-token' ? refused('AUTH_SESSION_INVALID') : null,
+        );
+        await new AdminApiClient(client).verifyStepUp({
+          challenge_id: 'challenge',
+          code: '123456',
+        });
+        expect(calls).toEqual([
+          '/auth/admin/mfa/step-up/verify',
+          '/auth/refresh',
+          '/auth/admin/mfa/step-up/verify',
+        ]);
+        expect(renewed).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not refresh again when the retried request is refused', async () => {
+        const client = signedIn();
+        const calls = script((_path, token) =>
+          refused(
+            token === 'Bearer old-token'
+              ? 'AUTH_SESSION_INVALID'
+              : 'MFA_CHALLENGE_FAILED',
+          ),
+        );
+        await expect(client.post('/verify', {})).rejects.toMatchObject({
+          body: { code: 'MFA_CHALLENGE_FAILED' },
+        });
+        expect(calls).toEqual(['/verify', '/auth/refresh', '/verify']);
+        expect(client.isAuthenticated).toBe(true);
+      });
+
+      it.each(['during', 'after'])(
+        'keeps the sign-in when a request with the old token is refused %s a renewal',
+        async (moment) => {
+          const client = signedIn();
+          const expired = vi.fn();
+          client.onSessionExpired = expired;
+          let release: (response: Response) => void = () => {};
+          const calls: string[] = [];
+          vi.spyOn(globalThis, 'fetch').mockImplementation(
+            async (url: RequestInfo | URL, init?: RequestInit) => {
+              const path = String(url).replace(BASE_URL, '');
+              const old =
+                new Headers(init?.headers).get('authorization') ===
+                'Bearer old-token';
+              calls.push(path);
+              if (path === '/auth/refresh') {
+                if (moment === 'during') release(refused('SESSION_REVOKED'));
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                return reply(200, {
+                  accessToken: 'new-token',
+                  refreshToken: 'new-refresh',
+                });
+              }
+              if (path === '/slow' && old)
+                return new Promise((resolve) => (release = resolve));
+              return old
+                ? refused('AUTH_SESSION_INVALID')
+                : reply(200, { ok: true });
+            },
+          );
+
+          const slow = client.get('/slow');
+          await client.get('/first');
+          if (moment === 'after') release(refused('SESSION_REVOKED'));
+          await expect(slow).resolves.toMatchObject({ data: { ok: true } });
+          expect(calls.filter((path) => path === '/auth/refresh')).toHaveLength(
+            1,
+          );
+          expect(expired).not.toHaveBeenCalled();
+          expect(client.tokens?.accessToken).toBe('new-token');
+        },
+      );
+
+      it('ends the sign-in when the renewed one was revoked too', async () => {
+        const client = signedIn();
+        const expired = vi.fn();
+        client.onSessionExpired = expired;
+        script((_path, token) =>
+          refused(
+            token === 'Bearer old-token'
+              ? 'AUTH_SESSION_INVALID'
+              : 'SESSION_REVOKED',
+          ),
+        );
+        await expect(client.get('/items')).rejects.toMatchObject({
+          body: { code: 'SESSION_REVOKED' },
+        });
+        expect(expired).toHaveBeenCalledWith('SESSION_REVOKED');
+        expect(client.isAuthenticated).toBe(false);
+      });
+
+      it('ends the sign-in when Admin access was removed', async () => {
+        const client = signedIn();
+        const expired = vi.fn();
+        client.onSessionExpired = expired;
+        const calls = script(() => refused('ADMIN_ACCESS_REMOVED'));
+        await expect(client.get('/admin/bootstrap')).rejects.toMatchObject({
+          body: { code: 'ADMIN_ACCESS_REMOVED' },
+        });
+        expect(calls).toEqual(['/admin/bootstrap']);
+        expect(expired).toHaveBeenCalledWith('ADMIN_ACCESS_REMOVED');
+        expect(client.isAuthenticated).toBe(false);
+      });
+    });
+
     it('does not attempt refresh on 401 with skipAuth', async () => {
       const client = createClient();
       client.setTokens({

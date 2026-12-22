@@ -7,6 +7,7 @@ import { Alert, Button, Card, FormField, Input } from '@ipoint/ui';
 import { useState } from 'react';
 import { adminApi, adminMarketOpsApi } from './admin-api.js';
 import { describeMarketWriteError } from './market-config-model.js';
+import { stepUpMustRestart } from './step-up-error.js';
 
 export interface MarketSaveRequest {
   input: AdminMarketUpdateInput;
@@ -107,9 +108,11 @@ export function useMarketSave(
           tone: 'error',
           text: rateLimited(error)
             ? 'Verification limit reached. Wait before trying again. Nothing was saved.'
-            : error instanceof ApiError && error.status === 401
-              ? 'The code was not accepted. Verify again. Nothing was saved.'
-              : 'Verification did not complete. Verify again. Nothing was saved.',
+            : stepUpMustRestart(error)
+              ? 'Your sign-in was renewed during this check. Verify again. Nothing was saved.'
+              : error instanceof ApiError && error.status === 401
+                ? 'The code was not accepted. Verify again. Nothing was saved.'
+                : 'Verification did not complete. Verify again. Nothing was saved.',
         });
       } else if (refused(error)) {
         setMessage({ tone: 'error', text: describeMarketWriteError(error) });

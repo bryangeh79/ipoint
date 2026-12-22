@@ -21,6 +21,7 @@ import {
   canPerformSensitiveAdminWrite,
   useAdminWriteEnvironment,
 } from './pwa-policy.js';
+import { stepUpMustRestart } from './step-up-error.js';
 
 function useReviewQueue<T>(path: string) {
   const [items, setItems] = useState<T[]>();
@@ -317,10 +318,12 @@ function BankTopupQueue({ marketId }: { marketId: string }) {
     const code = String(new FormData(event.currentTarget).get('code') ?? '');
     void queue.run(
       async () => {
-        const grant = await adminApi.verifyStepUp({
-          challenge_id: challenge.id,
-          code,
-        });
+        const grant = await adminApi
+          .verifyStepUp({ challenge_id: challenge.id, code })
+          .catch((error: unknown) => {
+            if (stepUpMustRestart(error)) setChallenge(undefined);
+            throw error;
+          });
         setChallenge(undefined);
         await operationsApi.post(
           `${path}/${current.id}/decision`,

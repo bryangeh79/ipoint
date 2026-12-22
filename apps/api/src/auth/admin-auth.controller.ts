@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Body,
   Controller,
   Delete,
@@ -275,6 +276,9 @@ async function handleAuthError<T>(operation: () => Promise<T>): Promise<T> {
         { code: error.code, message: error.message },
         HttpStatus.TOO_MANY_REQUESTS,
       );
+    }
+    if (error.code === 'MFA_CHALLENGE_SESSION_CHANGED') {
+      throw new ConflictException({ code: error.code, message: error.message });
     }
     if (error.code === 'SESSION_NOT_FOUND') {
       throw new NotFoundException({ code: error.code, message: error.message });

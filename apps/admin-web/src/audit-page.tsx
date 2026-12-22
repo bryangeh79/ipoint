@@ -36,6 +36,7 @@ import {
   AuditTransactionSummary,
   FinanceReceiptLookup,
 } from './audit-transaction-summary.js';
+import { describeStepUpError, stepUpMustRestart } from './step-up-error.js';
 
 /**
  * P7-S9 Audit viewer page (Command Center 2026-08-07 §7.1).
@@ -221,8 +222,14 @@ export function AuditPage() {
     } catch (error: unknown) {
       setRaw({
         ...raw,
+        ...(stepUpMustRestart(error)
+          ? { phase: 'idle' as const, challenge: null, code: '' }
+          : {}),
         verifying: false,
-        message: { tone: 'error', text: describeRawError(error) },
+        message: {
+          tone: 'error',
+          text: describeStepUpError(error) ?? describeRawError(error),
+        },
       });
     }
   }

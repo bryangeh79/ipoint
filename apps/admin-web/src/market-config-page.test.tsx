@@ -327,6 +327,52 @@ describe('P7-S6E market configuration page', () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
+  it('sends a refused code once and asks for a new check after a renewed sign-in', async () => {
+    const { fetchSpy } = mockMarketConfigApi();
+    await signIn();
+    fireEvent.change(await screen.findByLabelText('Maximum sale (MYR)'), {
+      target: { value: '5000' },
+    });
+    fireEvent.change(screen.getByLabelText('Reason for the sale limits'), {
+      target: { value: 'Lower limit' },
+    });
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Save sale limits' }),
+    );
+    const answer = fetchSpy.getMockImplementation()!;
+    for (const [status, code, text] of [
+      [401, 'MFA_CHALLENGE_FAILED', /code was not accepted/iu],
+      [409, 'MFA_CHALLENGE_SESSION_CHANGED', /sign-in was renewed/iu],
+    ] as const) {
+      const sent: string[] = [];
+      fetchSpy.mockImplementation((input, init) => {
+        const url = String(input);
+        if (!/step-up\/verify|auth\/refresh/u.test(url))
+          return answer(input, init);
+        sent.push(url);
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: { code, message: code } }), {
+            status,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      });
+      await verifyIdentity();
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(sent).toHaveLength(1);
+      expect(patches(fetchSpy)).toHaveLength(0);
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Verify again' }),
+      );
+    }
+    fetchSpy.mockImplementation(answer);
+    await verifyIdentity();
+    expect(
+      await screen.findByText('Sale limits for MY saved.'),
+    ).toBeInTheDocument();
+    expect(patches(fetchSpy)).toHaveLength(1);
+  });
+
   it('shows the limits without a form to roles that cannot manage the market', async () => {
     mockMarketConfigApi({ permissions: ['market.read'] });
     await signIn();

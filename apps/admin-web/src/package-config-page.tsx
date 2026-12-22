@@ -52,6 +52,7 @@ import {
   canPerformSensitiveAdminWrite,
   useAdminWriteEnvironment,
 } from './pwa-policy.js';
+import { describeStepUpError, stepUpMustRestart } from './step-up-error.js';
 
 /**
  * P7-S6A Merchant Package Configuration page (frozen contract §7.3).
@@ -217,7 +218,17 @@ export function PackageConfigPage() {
       setStepUpChallenge(null);
       setStepUpCode('');
     } catch (error: unknown) {
-      setSpecials({ status: 'error', ...describePackageReadError(error) });
+      if (stepUpMustRestart(error)) {
+        setStepUpChallenge(null);
+        setStepUpCode('');
+      }
+      const refused = describeStepUpError(error);
+      setSpecials({
+        status: 'error',
+        ...(refused
+          ? { title: 'Verification not completed', description: refused }
+          : describePackageReadError(error)),
+      });
     }
   }
 

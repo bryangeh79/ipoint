@@ -8,6 +8,7 @@ import { Alert, Button, FormField, Input, Textarea } from '@ipoint/ui';
 import { useId, useState } from 'react';
 import { adminApi, adminKycOpsApi } from './admin-api.js';
 import { evidenceReasonValid } from './kyc-model.js';
+import { describeStepUpError, stepUpMustRestart } from './step-up-error.js';
 
 /**
  * P7-S5C evidence panel — the only place raw KYC evidence is requested.
@@ -36,7 +37,9 @@ interface EvidencePanelProps<Evidence> {
   onLoaded: (evidence: Evidence) => void;
 }
 
-export function KycEvidencePanel<Evidence = AdminKycOpsCaseDetailDto | AdminKycOpsMerchantDetailDto>({
+export function KycEvidencePanel<
+  Evidence = AdminKycOpsCaseDetailDto | AdminKycOpsMerchantDetailDto,
+>({
   permission,
   marketId,
   target,
@@ -129,7 +132,15 @@ export function KycEvidencePanel<Evidence = AdminKycOpsCaseDetailDto | AdminKycO
       });
       await requestEvidence(verified.step_up_token);
     } catch (error: unknown) {
-      setMessage({ tone: 'error', text: describeEvidenceError(error) });
+      if (stepUpMustRestart(error)) {
+        setPhase('idle');
+        setChallenge(null);
+        setCode('');
+      }
+      setMessage({
+        tone: 'error',
+        text: describeStepUpError(error) ?? describeEvidenceError(error),
+      });
     } finally {
       setVerifying(false);
     }
@@ -166,10 +177,7 @@ export function KycEvidencePanel<Evidence = AdminKycOpsCaseDetailDto | AdminKycO
             void verifyAndRequest();
           }}
         >
-          <FormField
-            label="MFA verification code"
-            htmlFor={`${fieldId}-code`}
-          >
+          <FormField label="MFA verification code" htmlFor={`${fieldId}-code`}>
             <Input
               id={`${fieldId}-code`}
               value={code}

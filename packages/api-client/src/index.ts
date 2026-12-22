@@ -347,6 +347,12 @@ export class ApiClient {
   /** Callback invoked when the session is cleared (e.g. refresh failure). */
   public onSessionExpired: ((code?: string) => void) | null = null;
 
+  /** Callback invoked after an expired access token was renewed. */
+  public onSessionRenewed: (() => void) | null = null;
+
+  /** The access token that the current one replaced through a renewal. */
+  private _renewedToken: string | null = null;
+
   constructor(
     private readonly baseUrl: string,
     /** @deprecated Optional storage key — only kept for backward compatibility */
@@ -395,11 +401,13 @@ export class ApiClient {
   setTokens(tokens: AuthTokens): void {
     this._accessToken = tokens.accessToken;
     this._refreshToken = tokens.refreshToken ?? null;
+    this._renewedToken = null;
   }
 
   clearSession(code?: string): void {
     this._accessToken = null;
     this._refreshToken = null;
+    this._renewedToken = null;
     this.refreshPromise = null;
     dispatchSessionEvent('session-cleared');
     this.onSessionExpired?.(code);
@@ -554,8 +562,9 @@ export class ApiClient {
     }
 
     // Attach auth header unless skipAuth
-    if (!options?.skipAuth && this._accessToken) {
-      headers.set('authorization', `Bearer ${this._accessToken}`);
+    const sentToken = options?.skipAuth ? null : this._accessToken;
+    if (sentToken) {
+      headers.set('authorization', `Bearer ${sentToken}`);
     }
 
     const fetchInit: RequestInit = {
@@ -588,11 +597,22 @@ export class ApiClient {
     // ---- 401 handling with single-flight refresh ----
     if (response.status === 401 && !options?.skipAuth) {
       const originalError = await toApiError(response.clone());
-      if (isTerminalAdminSessionCode(originalError.body.code)) {
-        this.clearSession(originalError.body.code);
+      const code = originalError.body.code;
+      const expired = isExpiredSessionCode(code);
+      // Renewing revokes the old token, so a request already on its way with
+      // that token can be refused without the sign-in having ended.
+      const renewal =
+        sentToken !== null && (expired || code === 'SESSION_REVOKED')
+          ? this.renewalOf(sentToken)
+          : null;
+      if (!renewal && isTerminalAdminSessionCode(code)) {
+        this.clearSession(code);
         throw originalError;
       }
-      const refreshed = await this.singleFlightRefresh();
+      // Any other refusal, such as a wrong verification code, is the answer.
+      // Sending it again would count as a second attempt.
+      if (!renewal && !expired) throw originalError;
+      const refreshed = await (renewal ?? this.singleFlightRefresh());
       if (refreshed) {
         // Retry the original request exactly once with the new token
         const retryHeaders = new Headers(options?.headers);
@@ -644,7 +664,14 @@ export class ApiClient {
     }
 
     if (!response.ok) {
-      throw await toApiError(response);
+      const error = await toApiError(response);
+      if (
+        response.status === 401 &&
+        !options?.skipAuth &&
+        isTerminalAdminSessionCode(error.body.code)
+      )
+        this.clearSession(error.body.code);
+      throw error;
     }
 
     // Parse response body
@@ -670,6 +697,12 @@ export class ApiClient {
 
   /* ---- single-flight token refresh ---- */
 
+  /** The finished or running renewal that replaces this token, if any. */
+  private renewalOf(token: string): Promise<boolean> | null {
+    if (token === this._renewedToken) return Promise.resolve(true);
+    return token === this._accessToken ? this.refreshPromise : null;
+  }
+
   private singleFlightRefresh(): Promise<boolean> {
     if (this.refreshPromise) return this.refreshPromise;
     this.refreshPromise = this.doRefresh().finally(() => {
@@ -683,14 +716,17 @@ export class ApiClient {
       this.clearSession();
       return false;
     }
+    const replaced = this._accessToken;
     try {
       const tokens = await this.refreshRequest();
       this.setTokens(tokens);
-      return true;
+      this._renewedToken = replaced;
     } catch {
       this.clearSession();
       return false;
     }
+    this.onSessionRenewed?.();
+    return true;
   }
 
   /**
@@ -1014,6 +1050,10 @@ export class AdminApiClient {
     this.client.onSessionExpired = callback;
   }
 
+  set onSessionRenewed(callback: (() => void) | null) {
+    this.client.onSessionRenewed = callback;
+  }
+
   clearSession(code?: string): void {
     this.client.clearSession(code);
   }
@@ -1304,6 +1344,14 @@ export class AdminApiClient {
   }
 }
 
+/**
+ * Only the sign-in check answers with this code. A 401 without a code comes
+ * from outside the API and is treated the same way.
+ */
+function isExpiredSessionCode(code: string | undefined): boolean {
+  return code === undefined || code === 'AUTH_SESSION_INVALID';
+}
+
 function isTerminalAdminSessionCode(code: string | undefined): boolean {
   return Boolean(
     code &&
@@ -1313,6 +1361,7 @@ function isTerminalAdminSessionCode(code: string | undefined): boolean {
       'SESSION_FAMILY_EXPIRED',
       'SESSION_REUSE_DETECTED',
       'SESSION_REVOKED',
+      'ADMIN_ACCESS_REMOVED',
     ].includes(code),
   );
 }

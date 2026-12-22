@@ -11,6 +11,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -58,6 +59,8 @@ export function AdminSessionProvider({ children }: { children: ReactNode }) {
   const [pendingChallenge, setPendingChallenge] =
     useState<PendingMfaChallenge>();
   const [terminalCode, setTerminalCode] = useState<string>();
+  const shownMarket = useRef<string | null | undefined>(undefined);
+  shownMarket.current = markets?.currentMarketId;
 
   const resetState = useCallback((code?: string) => {
     setStatus('anonymous');
@@ -120,10 +123,23 @@ export function AdminSessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     adminApi.onSessionExpired = (code) => resetState(code ?? 'SESSION_REVOKED');
+    // A renewed sign-in loses its market when access to it has ended. Reload
+    // only then, so that a routine renewal does not disturb an open form.
+    adminApi.onSessionRenewed = () => {
+      const shown = shownMarket.current;
+      if (shown === undefined) return;
+      void adminApi
+        .markets()
+        .then((next) =>
+          next.currentMarketId === shown ? undefined : loadServerContext(),
+        )
+        .catch(() => undefined);
+    };
     if (adminApi.isAuthenticated)
       void loadServerContext().catch(handleLoadError);
     return () => {
       adminApi.onSessionExpired = null;
+      adminApi.onSessionRenewed = null;
     };
 
     function handleLoadError(error: unknown) {

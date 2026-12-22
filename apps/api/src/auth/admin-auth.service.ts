@@ -469,16 +469,8 @@ export class AdminAuthService {
       code,
       'STEP_UP',
       metadata,
+      { adminUserId, sessionId: actor.sessionId },
     );
-    if (
-      verified.adminUserId !== adminUserId ||
-      verified.sessionId !== actor.sessionId
-    ) {
-      throw new AuthError(
-        'MFA_CHALLENGE_FAILED',
-        'The step-up challenge was not accepted.',
-      );
-    }
     const context = verified.requestContext;
     // Normalize again defensively: the challenge context is written by
     // `beginStepUp`, which already stores the canonical form, but the grant
@@ -828,6 +820,7 @@ export class AdminAuthService {
     code: string,
     purpose: ChallengeFactorRow['purpose'],
     metadata: RequestMetadata,
+    owner?: { adminUserId: string; sessionId: string },
   ): Promise<ChallengeFactorRow> {
     const client = await this.database.pool.connect();
     let row: ChallengeFactorRow;
@@ -837,6 +830,18 @@ export class AdminAuthService {
       row = await this.getChallenge(token, purpose, client);
       const now = new Date();
       this.assertChallengeUsable(row, now);
+      // Refuse before the code is checked, so that it is neither spent nor
+      // counted. A renewed sign-in is a new session and needs a new check.
+      if (owner && row.adminUserId !== owner.adminUserId)
+        throw new AuthError(
+          'MFA_CHALLENGE_FAILED',
+          'The step-up challenge was not accepted.',
+        );
+      if (owner && row.sessionId !== owner.sessionId)
+        throw new AuthError(
+          'MFA_CHALLENGE_SESSION_CHANGED',
+          'Your sign-in was renewed after this check started. Start the check again.',
+        );
       const secret = decryptTotpSecret(
         { ciphertext: row.ciphertext, nonce: row.nonce, authTag: row.authTag },
         this.settings.otpPepper,

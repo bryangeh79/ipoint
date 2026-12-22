@@ -29,6 +29,7 @@ import {
   canPerformSensitiveAdminWrite,
   useAdminWriteEnvironment,
 } from './pwa-policy.js';
+import { describeStepUpError, stepUpMustRestart } from './step-up-error.js';
 
 /**
  * P7-S7B Manual iPoint Adjustment — request detail + Checker actions
@@ -192,9 +193,16 @@ export function IpointAdjustDetailPage() {
         await submitExecute(verified.step_up_token);
       setPendingAction(null);
     } catch (error: unknown) {
+      if (stepUpMustRestart(error)) {
+        setStepUpChallenge(null);
+        setStepUpCode('');
+        setPendingAction(null);
+      }
       setMessage({
         tone: 'error',
-        text: describeIpointAdjustmentWriteError(error),
+        text:
+          describeStepUpError(error) ??
+          describeIpointAdjustmentWriteError(error),
       });
     }
   }
