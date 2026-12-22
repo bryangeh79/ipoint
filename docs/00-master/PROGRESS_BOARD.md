@@ -8,32 +8,67 @@
 
 ## Workstreams (分工)
 
-| Workstream        | Scope                                                                   | Status | Now                                                   |
-| ----------------- | ----------------------------------------------------------------------- | ------ | ----------------------------------------------------- |
-| 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Waiting for the four reviews, then one combined plan  |
-| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 规划中 | Read-only review of gaps, email OTP options           |
-| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 规划中 | Read-only review of gaps, first-store trial checklist |
-| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 规划中 | Read-only review of pages, roles and refund approval  |
-| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 规划中 | Read-only review of formulas and refund rules         |
+| Workstream        | Scope                                                                   | Status | Now                                                             |
+| ----------------- | ----------------------------------------------------------------------- | ------ | --------------------------------------------------------------- |
+| 总控 Control room | Assignment, shared packages, combined plan                              | 待决定 | Four reviews combined below; waiting for Bryan to start batch 1 |
+| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 待决定 | Review done, no code changed                                    |
+| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 待决定 | Review done, no code changed                                    |
+| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 待决定 | Review done, no code changed                                    |
+| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 待决定 | Review done, no code changed                                    |
 
 ## Open items before launch (上线前待办)
 
-| Item                                                                        | Owner | Status |
-| --------------------------------------------------------------------------- | ----- | ------ |
-| Sale refund approval: add automated backend tests for the approval decision | ④     | 待测试 |
-| Reversal requests have no approval path and stay pending                    | ② ③ ④ | 待决定 |
-| A declined refund cannot be requested again                                 | ② ④   | 待决定 |
-| Refund fails when the member has already spent the awarded iPoint           | ④     | 待决定 |
-| Registration and password-reset codes are not delivered (no email provider) | ①     | 待决定 |
-| Merchant KYC upload and shipping payment use development adapters           | ① ②   | 待决定 |
-| Member KYC originals never leave the pending scan state                     | ① ③   | 规划中 |
-| Three-app simulation, physical phone, scanner and first store sale          | 总控  | 规划中 |
-| Deployment, backup, monitoring and security re-review                       | 总控  | 规划中 |
+Findings come from the December 22, 2026 code reviews. Batch 1 needs no business decision. ✔ marks findings the control room rechecked in code.
+
+### Batch 1: repair (先修好)
+
+| Item                                                                                   | Owner | Status |
+| -------------------------------------------------------------------------------------- | ----- | ------ |
+| Twelve admin addresses fail after sign-in because their API clients carry no session ✔ | ③     | 规划中 |
+| Sale refund approval: add automated backend tests for the approval decision ✔          | ④     | 待测试 |
+| Reconciliation flags normal two-generation commissions as mismatched ✔                 | ④     | 规划中 |
+| Member app icons and offline page are configured but missing                           | ①     | 规划中 |
+| Member country-change page calls an address the API does not serve ✔                   | ①     | 规划中 |
+| Desktop checkout cannot choose between several merchant packages                       | ②     | 规划中 |
+
+### Batch 2: rules (需要 Bryan 定规则)
+
+| Item                                                                                 | Owner | Status |
+| ------------------------------------------------------------------------------------ | ----- | ------ |
+| Total reward cap: Admin always saves "no cap", which checkout rejects ✔              | ③ ④   | 待决定 |
+| Packages without their own rate, and special-fee merchants, use the market-wide rate | ③ ④   | 待决定 |
+| Minimum and maximum sale amounts have no way to be set in the product ✔              | ③ ④   | 待决定 |
+| Reversal requests have no approval path and stay pending ✔                           | ② ③ ④ | 待决定 |
+| A declined refund cannot be requested again ✔                                        | ② ④   | 待决定 |
+| Refund fails when the member has already spent the awarded iPoint ✔                  | ④     | 待决定 |
+
+### Batch 3: open for real users (让真人能用)
+
+| Item                                                                          | Owner    | Status |
+| ----------------------------------------------------------------------------- | -------- | ------ |
+| Registration and password-reset codes are not delivered (no email provider) ✔ | ①        | 待决定 |
+| Sign-in is lost on reload in the member and merchant apps ✔                   | 总控 ① ② | 待决定 |
+| Merchant sign-in asks for internal store and market identifiers               | ②        | 规划中 |
+| New stores stay hidden from members and nothing can list them                 | ② ③      | 规划中 |
+| First Super Admin and market setup, plus working staff and role pages         | ③ ④      | 规划中 |
+| Recovery when a staff member loses the MFA device                             | ③        | 规划中 |
+| Merchant KYC upload uses a development adapter ✔                              | ②        | 待决定 |
+| Member KYC originals never leave the pending scan state ✔                     | ① ③      | 规划中 |
+| Terms, privacy and disclaimer text                                            | ① ②      | 待决定 |
+
+### Batch 4: trial and launch (试跑与上线)
+
+| Item                                                                                | Owner | Status |
+| ----------------------------------------------------------------------------------- | ----- | ------ |
+| Three-app simulation, physical phone, scanner and first store sale                  | 总控  | 规划中 |
+| Deployment, backup, monitoring and security re-review                               | 总控  | 规划中 |
+| Redemption, shipping payment and agent activation, if included in the first release | 总控  | 待决定 |
 
 ## Recent changes (最近更改)
 
 | Date       | Workstream | Change                                                                                                                                                                                                               |
 | ---------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-22 | 总控       | Four read-only workstream reviews finished and combined into four batches. No product code changed and no test suites were rerun by the control room.                                                                |
 | 2026-12-22 | 总控       | Work moved from Codex to Claude Code. The previously uncommitted sale refund approval and Finance receipt lookup are committed. Backend approval tests, full API suite and browser regression are still outstanding. |
 
 ## Update rules (更新规则)
