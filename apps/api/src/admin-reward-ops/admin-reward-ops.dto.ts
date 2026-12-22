@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { REWARD_RATE_MAX_DECIMALS } from './admin-reward-ops.types.js';
+import {
+  REWARD_CAP_DEFAULT_PERCENT,
+  REWARD_RATE_MAX_DECIMALS,
+} from './admin-reward-ops.types.js';
 
 /**
  * P7-S6B Admin Reward Configuration DTOs (frozen contract §7.1).
@@ -31,6 +34,21 @@ export const createRewardRuleSchema = z
         /^\d+(\.\d{1,6})?$/u,
         `Must be a non-negative decimal string with at most ${REWARD_RATE_MAX_DECIMALS} decimal places.`,
       ),
+    /**
+     * Most iPoint one purchase can earn, as a percent of its amount (D-094).
+     * Must be above zero. There is no fixed ceiling; a value above 100 needs
+     * `cap_above_100_confirmed`.
+     */
+    cap_percent: z
+      .string()
+      .trim()
+      .regex(
+        /^\d{1,12}(\.\d{1,6})?$/u,
+        'Must be a positive decimal string with at most 6 decimal places.',
+      )
+      .refine((value) => /[1-9]/u.test(value), 'Must be greater than zero.')
+      .default(REWARD_CAP_DEFAULT_PERCENT),
+    cap_above_100_confirmed: z.boolean().optional(),
     /** Market-local calendar date (YYYY-MM-DD) of the activation 00:00. */
     effective_date: z
       .string()

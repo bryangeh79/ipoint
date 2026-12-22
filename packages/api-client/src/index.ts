@@ -2557,6 +2557,8 @@ export interface AdminRewardRuleVersionDto {
   reward_rate: string;
   cap_type: string;
   cap_value: string;
+  /** Cap as a percent of the purchase amount; null when not a ratio cap. */
+  cap_percent: string | null;
   minimum_reward: string;
   /** `A`–`F` when explicitly scoped to a package. */
   package_reference: string | null;
@@ -2588,6 +2590,13 @@ export interface AdminRewardRuleCreateInput {
   package_reference: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
   /** Exact decimal string (%/day), 0%–0.05%, at most 6 decimals. */
   rate: string;
+  /**
+   * Most iPoint one purchase can earn, as a percent of its amount. Above
+   * zero, at most 6 decimals; the server uses 100 when omitted.
+   */
+  cap_percent?: string;
+  /** Required by the server for a cap above 100%. */
+  cap_above_100_confirmed?: boolean;
   /** Market-local calendar date (YYYY-MM-DD) of the activation 00:00. */
   effective_date: string;
   /** Mandatory privileged-write reason (§7 / §15). */
@@ -2600,6 +2609,8 @@ export interface AdminRewardRuleCreateResultDto {
   package_reference: string;
   /** Exact decimal string (%/day). */
   reward_rate: string;
+  /** Cap as a percent of the purchase amount. */
+  cap_percent: string;
   effective_date: string;
   effective_from_utc: string;
   effective_from_local: string;

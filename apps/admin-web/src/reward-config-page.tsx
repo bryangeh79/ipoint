@@ -4,8 +4,10 @@ import {
 } from '@ipoint/api-client';
 import {
   Alert,
+  Badge,
   Button,
   Card,
+  Checkbox,
   FormField,
   Input,
   PageHeader,
@@ -21,11 +23,15 @@ import {
   canViewRewardRules,
   describeRewardReadError,
   describeRewardWriteError,
+  formatRewardCap,
   formatRewardUtc,
   formatRewardWindow,
   marketLocalTomorrow,
   orderRewardRules,
   resolveLocalMidnightUtc,
+  rewardCapAbove100,
+  rewardCapDefaultPercent,
+  rewardCapValid,
   rewardEffectiveDateFuture,
   rewardRateGrammarValid,
   rewardRateWithinGovernance,
@@ -107,9 +113,20 @@ export function useRewardSchedule(marketId: string | undefined): {
 interface ScheduleDraft {
   package_reference: string;
   rate: string;
+  cap_percent: string;
+  cap_confirmed: boolean;
   effective_date: string;
   reason: string;
 }
+
+const emptyDraft: ScheduleDraft = {
+  package_reference: 'C',
+  rate: '',
+  cap_percent: rewardCapDefaultPercent,
+  cap_confirmed: false,
+  effective_date: '',
+  reason: '',
+};
 
 export function RewardConfigPage() {
   const { marketId } = useParams<{ marketId: string }>();
@@ -120,12 +137,7 @@ export function RewardConfigPage() {
   const { load: scheduleLoad, retry: retrySchedule } =
     useRewardSchedule(marketId);
 
-  const [draft, setDraft] = useState<ScheduleDraft>({
-    package_reference: 'C',
-    rate: '',
-    effective_date: '',
-    reason: '',
-  });
+  const [draft, setDraft] = useState<ScheduleDraft>(emptyDraft);
   const [message, setMessage] = useState<ActionMessage | null>(null);
   const canSchedule = canScheduleRewardRules(permissions) && canWrite;
 
@@ -148,6 +160,8 @@ export function RewardConfigPage() {
           (entry) => entry.code === draft.package_reference,
         )?.max_rate_per_day
       : undefined;
+
+  const capAbove100 = rewardCapAbove100(draft.cap_percent);
 
   const rules = useMemo(() => {
     if (scheduleLoad.status !== 'ready') return [];
@@ -180,6 +194,20 @@ export function RewardConfigPage() {
       });
       return;
     }
+    if (!rewardCapValid(draft.cap_percent)) {
+      setMessage({
+        tone: 'error',
+        text: 'The cap must be above 0% with at most 6 decimal places.',
+      });
+      return;
+    }
+    if (capAbove100 && !draft.cap_confirmed) {
+      setMessage({
+        tone: 'error',
+        text: 'Confirm the cap above 100% before scheduling.',
+      });
+      return;
+    }
     if (!rewardEffectiveDateFuture(draft.effective_date, timezone)) {
       setMessage({
         tone: 'error',
@@ -207,6 +235,8 @@ export function RewardConfigPage() {
             | 'E'
             | 'F',
           rate: draft.rate.trim(),
+          cap_percent: draft.cap_percent.trim(),
+          ...(capAbove100 ? { cap_above_100_confirmed: true } : {}),
           effective_date: draft.effective_date,
           reason: draft.reason.trim(),
         },
@@ -216,12 +246,7 @@ export function RewardConfigPage() {
         tone: 'success',
         text: `Reward rate scheduled for package ${draft.package_reference}.`,
       });
-      setDraft({
-        package_reference: 'C',
-        rate: '',
-        effective_date: '',
-        reason: '',
-      });
+      setDraft(emptyDraft);
       retrySchedule();
     } catch (error: unknown) {
       setMessage({ tone: 'error', text: describeRewardWriteError(error) });
@@ -259,11 +284,18 @@ export function RewardConfigPage() {
         ) : null}
         {scheduleLoad.status === 'ready' && rules.length > 0 ? (
           <Card>
+            {rules.some((rule) => rule.cap_type === 'NONE') ? (
+              <p className="admin-reward-muted">
+                Checkout needs a cap. To replace a rate that has none, schedule
+                a new rate for the same package.
+              </p>
+            ) : null}
             <Table aria-label="Reward schedule">
               <thead>
                 <tr>
                   <th scope="col">Rule scope</th>
                   <th scope="col">Rate (%/day)</th>
+                  <th scope="col">Cap per purchase</th>
                   <th scope="col">Window status</th>
                   <th scope="col">Effective window (market-local)</th>
                   <th scope="col">Resolved UTC</th>
@@ -279,6 +311,15 @@ export function RewardConfigPage() {
                     </td>
                     <td data-testid={`reward-rate-${rule.id}`}>
                       {rule.reward_rate}
+                    </td>
+                    <td data-testid={`reward-cap-${rule.id}`}>
+                      {formatRewardCap(rule)}
+                      {rule.cap_type === 'NONE' ? (
+                        <>
+                          {' '}
+                          <Badge tone="error">Not usable at checkout</Badge>
+                        </>
+                      ) : null}
                     </td>
                     <td>
                       <RewardWindowStatusBadge status={rule.window_status} />
@@ -384,6 +425,37 @@ export function RewardConfigPage() {
                     }
                   />
                 </FormField>
+                <FormField
+                  label="Cap per purchase (% of purchase amount)"
+                  htmlFor="reward-cap"
+                  hint="The most iPoint one purchase can earn. Applies to new sales only."
+                >
+                  <Input
+                    id="reward-cap"
+                    aria-label="Cap percent of purchase amount"
+                    inputMode="decimal"
+                    value={draft.cap_percent}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        cap_percent: event.target.value,
+                        cap_confirmed: false,
+                      }))
+                    }
+                  />
+                </FormField>
+                {capAbove100 ? (
+                  <Checkbox
+                    label={`I confirm a cap of ${draft.cap_percent.trim()}%. A member can earn more iPoint than the purchase amount.`}
+                    checked={draft.cap_confirmed}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        cap_confirmed: event.target.checked,
+                      }))
+                    }
+                  />
+                ) : null}
                 <FormField
                   label="Activation date (market-local)"
                   htmlFor="reward-effective-date"

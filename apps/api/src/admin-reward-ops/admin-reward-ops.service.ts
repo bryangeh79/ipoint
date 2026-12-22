@@ -16,6 +16,7 @@ import { DatabaseService } from '../database/database.service.js';
 import type { CreateRewardRuleDto } from './admin-reward-ops.dto.js';
 import {
   rewardActivationNotFutureError,
+  rewardCapConfirmationRequiredError,
   rewardEffectiveWindowOverlapError,
   rewardIdempotencyConflictError,
   rewardIdempotencyKeyRequiredError,
@@ -197,6 +198,8 @@ export class AdminRewardOpsService {
         reward_rate: normalizeRateString(String(row.rewardRate)),
         cap_type: row.capType,
         cap_value: String(row.capValue),
+        cap_percent:
+          row.capType === 'RATIO' ? ratioToPercent(String(row.capValue)) : null,
         minimum_reward: String(row.minimumReward),
         package_reference: row.packageReference,
         ...(row.merchantBranchId
@@ -269,6 +272,15 @@ export class AdminRewardOpsService {
       );
     }
 
+    // A cap above the purchase amount is allowed (D-094 sets no ceiling) but
+    // must be confirmed, so an extra zero is never saved by accident.
+    if (
+      scaledDecimal(input.cap_percent) > scaledDecimal('100') &&
+      input.cap_above_100_confirmed !== true
+    ) {
+      throw rewardCapConfirmationRequiredError();
+    }
+
     // ── Market row for the surface's market-local resolution (the owner
     //    re-validates the market server-side and returns the authoritative
     //    timezone/activation in its response) ────────────────────────────
@@ -299,8 +311,8 @@ export class AdminRewardOpsService {
         description: input.description ?? undefined,
         effectiveFrom: effectiveFrom.toISOString(),
         rewardRate: input.rate,
-        capType: 'NONE',
-        capValue: '0',
+        capType: 'RATIO',
+        capValue: percentToRatio(input.cap_percent),
         minimumReward: '0',
         marketId,
         packageReference: input.package_reference,
@@ -321,6 +333,7 @@ export class AdminRewardOpsService {
       id: version.id,
       package_reference: input.package_reference,
       reward_rate: normalizeRateString(input.rate),
+      cap_percent: ratioToPercent(percentToRatio(input.cap_percent)),
       effective_date: input.effective_date,
       effective_from_utc: version.effectiveFrom,
       effective_from_local: version.effectiveFromLocal,
@@ -419,4 +432,24 @@ export function scaledDecimal(value: string): bigint {
     BigInt(whole) * BigInt(REWARD_RATE_SCALE) +
     BigInt(fraction.padEnd(6, '0') || '0')
   );
+}
+
+/** Convert a cap percent to the stored purchase-amount ratio ("100" → "1"). */
+export function percentToRatio(percent: string): string {
+  return shiftDecimal(percent, -2);
+}
+
+/** Convert a stored purchase-amount ratio to a cap percent ("1" → "100"). */
+export function ratioToPercent(ratio: string): string {
+  return shiftDecimal(ratio, 2);
+}
+
+/** Move the decimal point exactly, dropping redundant zeros. */
+function shiftDecimal(value: string, places: -2 | 2): string {
+  const [whole = '0', fraction = ''] = value.trim().split('.');
+  const padded = `00${whole}${fraction}00`;
+  const point = 2 + whole.length + places;
+  const integer = padded.slice(0, point).replace(/^0+(?=\d)/u, '') || '0';
+  const decimals = padded.slice(point).replace(/0+$/u, '');
+  return decimals ? `${integer}.${decimals}` : integer;
 }

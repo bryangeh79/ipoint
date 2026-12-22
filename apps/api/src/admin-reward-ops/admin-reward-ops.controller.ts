@@ -102,7 +102,7 @@ export class AdminRewardOpsController {
     summary:
       'Schedule a reward rule version (Super Admin; future market-local 00:00 only).',
     description:
-      'Phase 7 orchestration over the secured canonical Phase 3 owner command (D-050): the adapter classifies the §7.1 package maxima and converts the market-local activation date to the exact UTC instant, then delegates the entire create (RBAC, selected market, exact 0%–0.05%/day rate bounds, future market-local 00:00 activation, append-only strictly-increasing windows, operation-scoped idempotency, mandatory reason, atomic owner audit) to AdminRewardService.createRuleVersion. The Idempotency-Key header is mandatory: same key + same payload replays the original result; same key + different payload returns 409. The reason is mandatory and stored durably on the version row by the owner.',
+      'Phase 7 orchestration over the secured canonical Phase 3 owner command (D-050): the adapter classifies the §7.1 package maxima and converts the market-local activation date to the exact UTC instant, then delegates the entire create (RBAC, selected market, exact 0%–0.05%/day rate bounds, future market-local 00:00 activation, append-only strictly-increasing windows, operation-scoped idempotency, mandatory reason, atomic owner audit) to AdminRewardService.createRuleVersion. The Idempotency-Key header is mandatory: same key + same payload replays the original result; same key + different payload returns 409. The reason is mandatory and stored durably on the version row by the owner. `cap_percent` limits the iPoint one purchase can earn as a percent of its amount (default 100, must be above zero); above 100 also needs `cap_above_100_confirmed`. A change applies to new sales only.',
   })
   @ApiResponse({ status: 201, description: 'Rule version scheduled.' })
   @ApiResponse({ status: 400, description: 'Invalid body or missing key.' })
@@ -204,6 +204,7 @@ export class AdminRewardOpsController {
         case 'REWARD_RATE_PRECISION_EXCEEDED':
         case 'REWARD_RATE_EXCEEDS_GOVERNANCE_LIMIT':
         case 'REWARD_RATE_EXCEEDS_PACKAGE_MAX':
+        case 'REWARD_CAP_CONFIRMATION_REQUIRED':
         case 'REWARD_ACTIVATION_NOT_FUTURE':
           throw new UnprocessableEntityException(body);
         case 'REWARD_EFFECTIVE_WINDOW_OVERLAP':

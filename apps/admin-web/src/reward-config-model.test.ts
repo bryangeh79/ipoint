@@ -5,11 +5,14 @@ import {
   canViewRewardRules,
   describeRewardReadError,
   describeRewardWriteError,
+  formatRewardCap,
   formatRewardWindow,
   marketLocalToday,
   marketLocalTomorrow,
   orderRewardRules,
   resolveLocalMidnightUtc,
+  rewardCapAbove100,
+  rewardCapValid,
   rewardEffectiveDateFuture,
   rewardRateGrammarValid,
   rewardRateWithinGovernance,
@@ -54,6 +57,21 @@ describe('P7-S6B reward configuration model', () => {
     expect(rewardRateWithinPackageMax('0.025001', '0.025')).toBe(false);
     expect(rewardRateWithinPackageMax('0.05', '0.05')).toBe(true);
     expect(rewardRateWithinPackageMax('0.050001', '0.05')).toBe(false);
+  });
+
+  it('checks and labels the purchase cap exactly', () => {
+    for (const cap of ['100', '0.000001', ' 250 '])
+      expect(rewardCapValid(cap)).toBe(true);
+    for (const cap of ['', '0', '0.0', '-1', '1e2', '1.0000001'])
+      expect(rewardCapValid(cap)).toBe(false);
+    expect(rewardCapAbove100('100')).toBe(false);
+    expect(rewardCapAbove100('100.000001')).toBe(true);
+    expect(
+      formatRewardCap({ cap_type: 'NONE', cap_value: '0', cap_percent: null }),
+    ).toBe('No cap');
+    expect(
+      formatRewardCap({ cap_type: 'FLAT', cap_value: '50', cap_percent: null }),
+    ).toBe('50 iPoint per purchase');
   });
 
   it('accepts only strictly future market-local dates', () => {

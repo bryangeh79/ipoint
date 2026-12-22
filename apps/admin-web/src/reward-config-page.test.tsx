@@ -53,6 +53,13 @@ describe('P7-S6B reward configuration page', () => {
     // the A rate 0.0125 also appear in the maxima table, so use getAllBy).
     expect((await screen.findAllByText('0.025')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('0.0125').length).toBeGreaterThan(0);
+    // Every rule shows its cap; one without a cap is marked.
+    expect(
+      screen.getByTestId('reward-cap-22222222-2222-4222-8222-222222222222'),
+    ).toHaveTextContent(/^100% of purchase$/u);
+    expect(
+      screen.getByTestId('reward-cap-22222222-2222-4222-8222-222222222223'),
+    ).toHaveTextContent('No cap Not usable at checkout');
     // Window statuses as badges.
     expect(screen.getByText('Scheduled')).toBeInTheDocument();
     expect(screen.getByText('Superseded')).toBeInTheDocument();
@@ -154,6 +161,7 @@ describe('P7-S6B reward configuration page', () => {
       {
         package_reference: 'C',
         rate: '0.0125',
+        cap_percent: '100',
         effective_date: '2026-10-01',
         reason: 'Q4 rate review',
       },
@@ -161,6 +169,53 @@ describe('P7-S6B reward configuration page', () => {
     expect(
       await screen.findByText(/Reward rate scheduled for package C/iu),
     ).toBeInTheDocument();
+  });
+
+  it('asks for confirmation before sending a cap above 100%', async () => {
+    const mock = mockRewardConfigApi();
+    await signIn();
+    const cap = await screen.findByLabelText('Cap percent of purchase amount');
+    expect(cap).toHaveValue('100');
+    fireEvent.change(screen.getByLabelText('Rate percent per day'), {
+      target: { value: '0.02' },
+    });
+    fireEvent.change(screen.getByLabelText('Activation date'), {
+      target: { value: '2026-10-01' },
+    });
+    fireEvent.change(screen.getByLabelText('Reason'), {
+      target: { value: 'Promotion' },
+    });
+    const submit = () =>
+      userEvent.click(
+        screen.getByRole('button', {
+          name: 'Schedule reward rate (Super Admin, audited)',
+        }),
+      );
+    const posts = () =>
+      mock.fetchSpy.mock.calls.filter(
+        ([url, init]) =>
+          init?.method === 'POST' && String(url).endsWith('/rules'),
+      );
+
+    fireEvent.change(cap, { target: { value: '0' } });
+    await submit();
+    expect(screen.getByText(/cap must be above 0%/iu)).toBeInTheDocument();
+
+    fireEvent.change(cap, { target: { value: '150' } });
+    await submit();
+    expect(
+      screen.getByText('Confirm the cap above 100% before scheduling.'),
+    ).toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+
+    await userEvent.click(screen.getByLabelText(/I confirm a cap of 150%/u));
+    await submit();
+    await screen.findByText(/Reward rate scheduled for package C/iu);
+    expect(posts()).toHaveLength(1);
+    expect(JSON.parse(String(posts()[0]?.[1]?.body))).toMatchObject({
+      cap_percent: '150',
+      cap_above_100_confirmed: true,
+    });
   });
 
   it('rejects an invalid rate locally before any server call', async () => {

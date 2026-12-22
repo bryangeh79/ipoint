@@ -50,6 +50,14 @@ export function rewardRateExceedsPackageMaxError(
   );
 }
 
+/** A cap above the purchase amount must be confirmed explicitly (D-094). */
+export function rewardCapConfirmationRequiredError(): AdminRewardOpsError {
+  return new AdminRewardOpsError(
+    'REWARD_CAP_CONFIRMATION_REQUIRED',
+    'Confirm the cap: above 100%, a member can earn more iPoint than the purchase amount.',
+  );
+}
+
 /** Activation must be at a strictly future market-local 00:00. */
 export function rewardActivationNotFutureError(): AdminRewardOpsError {
   return new AdminRewardOpsError(

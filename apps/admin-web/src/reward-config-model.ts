@@ -72,6 +72,35 @@ export function rewardRateWithinPackageMax(
   return scaled <= maxScaled;
 }
 
+/** Approved starting cap: 100% of the purchase amount (D-094). */
+export const rewardCapDefaultPercent = '100';
+
+/** Cap input: above zero, at most six decimals (mirrors the server). */
+export function rewardCapValid(percent: string): boolean {
+  const trimmed = percent.trim();
+  return /^\d{1,12}(?:\.\d{1,6})?$/u.test(trimmed) && /[1-9]/u.test(trimmed);
+}
+
+/** Above 100% a member can earn more iPoint than the purchase amount. */
+export function rewardCapAbove100(percent: string): boolean {
+  if (!rewardCapValid(percent)) return false;
+  const [whole = '0', fraction = ''] = percent.trim().split('.');
+  const scaled = BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, '0'));
+  return scaled > 100_000_000n;
+}
+
+/** Cap cell copy from the server values. */
+export function formatRewardCap(
+  rule: Pick<
+    AdminRewardRuleVersionDto,
+    'cap_type' | 'cap_value' | 'cap_percent'
+  >,
+): string {
+  if (rule.cap_type === 'NONE') return 'No cap';
+  if (rule.cap_percent !== null) return `${rule.cap_percent}% of purchase`;
+  return `${rule.cap_value} iPoint per purchase`;
+}
+
 /** Market-local "today" for the given IANA timezone, as a YYYY-MM-DD string. */
 export function marketLocalToday(timeZone: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -282,6 +311,8 @@ export function describeRewardWriteError(error: unknown): string {
         return 'A reward rate above 0.05% per day requires a new governance decision.';
       case 'REWARD_RATE_EXCEEDS_PACKAGE_MAX':
         return 'The reward rate exceeds the maximum for the selected package.';
+      case 'REWARD_CAP_CONFIRMATION_REQUIRED':
+        return 'Confirm the cap above 100% before scheduling.';
       case 'REWARD_ACTIVATION_NOT_FUTURE':
         return 'Reward rates activate only at a future market-local 00:00.';
       case 'REWARD_EFFECTIVE_WINDOW_OVERLAP':

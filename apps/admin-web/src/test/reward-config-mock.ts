@@ -155,6 +155,7 @@ export function mockRewardConfigApi(
         const body = JSON.parse(String(init?.body ?? '{}')) as {
           package_reference?: string;
           rate?: string;
+          cap_percent?: string;
           effective_date?: string;
           reason?: string;
         };
@@ -163,6 +164,7 @@ export function mockRewardConfigApi(
           id: `new-rule-${Date.now()}`,
           package_reference: body.package_reference ?? 'C',
           reward_rate: String(body.rate ?? '0.05'),
+          cap_percent: body.cap_percent ?? '100',
           effective_date: String(body.effective_date ?? '2026-10-01'),
         };
         schedule = {
@@ -173,8 +175,9 @@ export function mockRewardConfigApi(
               name: `Package ${created.package_reference} Reward Rate`,
               description: null,
               reward_rate: created.reward_rate,
-              cap_type: 'NONE',
-              cap_value: '0',
+              cap_type: 'RATIO',
+              cap_value: '1',
+              cap_percent: created.cap_percent,
               minimum_reward: '0',
               package_reference: created.package_reference,
               effective_from_utc: created.effective_from_utc,

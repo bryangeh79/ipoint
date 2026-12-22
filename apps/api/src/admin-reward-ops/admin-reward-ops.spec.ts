@@ -5,6 +5,7 @@ import {
 } from '../admin-reward/admin-reward.errors.js';
 import type { AdminRewardService } from '../admin-reward/admin-reward.service.js';
 import type { DatabaseService } from '../database/database.service.js';
+import { createRewardRuleSchema } from './admin-reward-ops.dto.js';
 import { AdminRewardOpsService } from './admin-reward-ops.service.js';
 import { AdminRewardOpsError } from './admin-reward-ops.types.js';
 import {
@@ -17,6 +18,7 @@ import {
   canonicalPayloadHash,
   localWallString,
   normalizeRateString,
+  ratioToPercent,
   resolveLocalMidnight,
   scaledDecimal,
 } from './admin-reward-ops.service.js';
@@ -181,6 +183,7 @@ describe('createRule validation ordering (P7-S6B)', () => {
   const base = {
     package_reference: 'C' as const,
     rate: '0.05',
+    cap_percent: '100',
     effective_date: '2099-01-01',
     reason: 'Ops review',
   };
@@ -309,6 +312,67 @@ describe('createRule validation ordering (P7-S6B)', () => {
     expect(result.effective_from_local).toBe(version.effectiveFromLocal);
     expect(result.timezone).toBe(version.timezone);
     expect(result.created_at).toBe(version.createdAt);
+  });
+
+  it('stores the cap as a purchase ratio and confirms a cap above 100%', async () => {
+    const limit = vi
+      .fn()
+      .mockResolvedValue([{ id: marketId, timezone: 'Asia/Kuala_Lumpur' }]);
+    const where = vi.fn().mockReturnValue({ limit });
+    const from = vi.fn().mockReturnValue({ where });
+    database.db = {
+      select: vi.fn().mockReturnValue({ from }),
+    } as unknown as DatabaseService['db'];
+    const create = owner.createRuleVersion as ReturnType<typeof vi.fn>;
+    create.mockResolvedValue({ id: 'v' });
+
+    for (const [percent, ratio, shown] of [
+      ['100', '1', '100'],
+      ['100.00', '1', '100'],
+      ['12.5', '0.125', '12.5'],
+      ['0.000001', '0.00000001', '0.000001'],
+    ] as const) {
+      const result = await service.createRule(
+        actor,
+        marketId,
+        { ...base, cap_percent: percent },
+        'k-cap',
+      );
+      expect(create).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ capType: 'RATIO', capValue: ratio }),
+      );
+      expect(result.cap_percent).toBe(shown);
+    }
+
+    create.mockClear();
+    const above = { ...base, cap_percent: '100.000001' };
+    await expect(
+      service.createRule(actor, marketId, above, 'k-above'),
+    ).rejects.toMatchObject({ code: 'REWARD_CAP_CONFIRMATION_REQUIRED' });
+    expect(create).not.toHaveBeenCalled();
+    await service.createRule(
+      actor,
+      marketId,
+      { ...above, cap_above_100_confirmed: true },
+      'k-above',
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ capValue: '1.00000001' }),
+    );
+    expect(ratioToPercent('1.0000000000')).toBe('100');
+    expect(ratioToPercent('0.0050000000')).toBe('0.5');
+  });
+
+  it('defaults the cap to 100% and rejects zero or malformed caps', () => {
+    const { cap_percent: _cap, ...withoutCap } = base;
+    expect(createRewardRuleSchema.parse(withoutCap).cap_percent).toBe('100');
+    for (const cap of ['0', '0.00', '-1', '', '1e3', '1.0000001']) {
+      expect(
+        createRewardRuleSchema.safeParse({ ...base, cap_percent: cap }).success,
+      ).toBe(false);
+    }
   });
 
   it('maps the owner idempotency-conflict rejection to the S6B 409 code', async () => {

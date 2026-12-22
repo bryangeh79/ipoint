@@ -32,6 +32,9 @@ export const REWARD_RATE_MAX_DECIMALS = 6;
 /** Exact-decimal scale used for string comparisons (10^6). */
 export const REWARD_RATE_SCALE = 1_000_000;
 
+/** Approved starting cap: 100% of the purchase amount (D-094). */
+export const REWARD_CAP_DEFAULT_PERCENT = '100';
+
 /** Deterministic surface name prefix for versions created through this surface. */
 export const REWARD_RULE_SURFACE_NAME_PREFIX = 'Package ';
 
@@ -44,6 +47,7 @@ export type AdminRewardOpsErrorCode =
   | 'REWARD_RATE_PRECISION_EXCEEDED'
   | 'REWARD_RATE_EXCEEDS_GOVERNANCE_LIMIT'
   | 'REWARD_RATE_EXCEEDS_PACKAGE_MAX'
+  | 'REWARD_CAP_CONFIRMATION_REQUIRED'
   | 'REWARD_ACTIVATION_NOT_FUTURE'
   | 'REWARD_EFFECTIVE_WINDOW_OVERLAP'
   | 'REWARD_IDEMPOTENCY_CONFLICT'
@@ -114,6 +118,8 @@ export interface AdminRewardRuleVersionDto {
   reward_rate: string;
   cap_type: string;
   cap_value: string;
+  /** `RATIO` caps as a percent of the purchase amount; otherwise null. */
+  cap_percent: string | null;
   minimum_reward: string;
   /** `A`–`F` when the version is explicitly scoped to a package. */
   package_reference: string | null;
@@ -155,6 +161,8 @@ export interface AdminRewardRuleCreateResponse {
   package_reference: string;
   /** Exact decimal string (`%/day`). */
   reward_rate: string;
+  /** Cap as a percent of the purchase amount. */
+  cap_percent: string;
   effective_date: string;
   effective_from_utc: string;
   effective_from_local: string;

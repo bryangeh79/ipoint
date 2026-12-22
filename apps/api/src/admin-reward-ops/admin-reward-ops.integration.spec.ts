@@ -576,6 +576,7 @@ describe.skipIf(!databaseUrl)(
         id: string;
         package_reference: string;
         reward_rate: string;
+        cap_percent: string;
         effective_date: string;
         effective_from_utc: string;
         effective_from_local: string;
@@ -584,6 +585,7 @@ describe.skipIf(!databaseUrl)(
       };
       expect(result.package_reference).toBe('A');
       expect(result.reward_rate).toBe('0.0125');
+      expect(result.cap_percent).toBe('100');
       expect(result.effective_date).toBe(effectiveDate);
       expect(result.timezone).toBe('Asia/Kuala_Lumpur');
       expect(result.market_id).toBe(market);
@@ -601,6 +603,9 @@ describe.skipIf(!databaseUrl)(
       expect(rows[0]?.marketId).toBe(market);
       expect(rows[0]?.effectiveTo).toBeNull();
       expect(rows[0]?.rewardRate).toBe('0.0125000000');
+      // Without a cap in the request, the approved 100% cap is stored (D-094).
+      expect(rows[0]?.capType).toBe('RATIO');
+      expect(rows[0]?.capValue).toBe('1.0000000000');
     });
 
     it('accepts the §7.1 range boundaries: 0, 0.05, 0.000001', async () => {
