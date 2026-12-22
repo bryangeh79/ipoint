@@ -9,7 +9,7 @@ export default defineConfig({
     webBuild('member'),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'robots.txt', 'apple-touch-icon.png'],
+      includeManifestIcons: false,
       manifest: {
         name: 'iPoint Member',
         short_name: 'iPoint',
@@ -31,7 +31,7 @@ export default defineConfig({
             type: 'image/png',
           },
           {
-            src: '/icons/icon-512x512.png',
+            src: '/icons/icon-maskable-512x512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
@@ -39,18 +39,27 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        // The app entry stays out of the precache, so an offline launch reaches
+        // offline.html instead of a sign-in screen that cannot work.
+        globPatterns: ['offline.html', '**/*.{js,css,ico,png,svg,woff2}'],
         // NEVER cache POST responses, auth responses, KYC data, QR payloads, or profile/account data
         runtimeCaching: [
           {
             urlPattern: /^https?:\/\/.*\/api\/.*/,
             handler: 'NetworkOnly',
           },
+          {
+            urlPattern: ({ sameOrigin, request, url }) =>
+              sameOrigin &&
+              request.mode === 'navigate' &&
+              !url.pathname.startsWith('/api/'),
+            handler: 'NetworkOnly',
+            options: { precacheFallback: { fallbackURL: '/offline.html' } },
+          },
         ],
         // Cleanup on logout — handled by a simple navigation re-fetch
         cleanupOutdatedCaches: true,
-        navigateFallback: '/offline.html',
-        navigateFallbackDenylist: [/\/api\//],
+        navigateFallback: null,
       },
     }),
   ],

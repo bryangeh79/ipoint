@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#20b366" />
+    <title>iPoint · 离线 Offline</title>
+    <style>
+      body {
+        background: #f4faf6;
+        color: #18291f;
+        font-family: system-ui, sans-serif;
+        line-height: 1.5;
+        margin: 0;
+      }
+
+      main {
+        margin: 10vh auto 2rem;
+        max-width: 26rem;
+        padding: 0 1.25rem;
+      }
+
+      img {
+        border-radius: 1rem;
+      }
+
+      h1 {
+        font-size: 1.5rem;
+        margin: 1.25rem 0 0.25rem;
+      }
+
+      a {
+        align-items: center;
+        background: #146239;
+        border-radius: 0.75rem;
+        color: #fff;
+        display: flex;
+        font-weight: 600;
+        justify-content: center;
+        margin-top: 2rem;
+        min-height: 3rem;
+        padding: 0 1rem;
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="/icons/icon-192x192.png" alt="iPoint" width="72" height="72" />
+      <h1>您已离线</h1>
+      <p>
+        请检查网络后重试。出示会员码和查看余额都需要网络，恢复后此页会自动重新载入。
+      </p>
+      <section lang="en">
+        <h1>You're offline</h1>
+        <p>
+          Check your connection and try again. Your member QR and balance need a
+          connection. This page reloads once you're back online.
+        </p>
+      </section>
+      <!-- An empty href requests the page the member originally opened. -->
+      <a href="">重试 · Try again</a>
+    </main>
+    <script>
+      window.addEventListener('online', () => window.location.reload());
+    </script>
+  </body>
+</html>
