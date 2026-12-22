@@ -831,24 +831,24 @@ export async function runU30(ctx: UatContext): Promise<JourneyResult> {
     `duplicate groups=${dupes.rows[0]?.count ?? 0}`,
   );
 
-  // OBS-03 expected outcome: a transaction reversed before drain is a
+  // OBS-03 expected outcome: a transaction refunded before drain is a
   // bounded expected rejection, not a defect.
-  const reversed = await confirmFreshTransaction(ctx);
-  const reversal = await httpCall(ctx.baseUrl, {
+  const refunded = await confirmFreshTransaction(ctx);
+  const refund = await httpCall(ctx.baseUrl, {
     method: 'POST',
-    path: `/api/v1/merchant/transactions/${reversed.transactionNumber}/reversal-requests`,
+    path: `/api/v1/merchant/transactions/${refunded.transactionNumber}/refund-requests`,
     token: world.merchant.merchantToken,
-    idempotencyKey: `uat30-reversal-${randomSuffix()}`,
+    idempotencyKey: `uat30-refund-${randomSuffix()}`,
     body: { reasonCode: 'CUSTOMER_REQUEST' },
   });
   assertStatus(
     result,
-    'U-30 reversal-request for the OBS-03 probe returns 201',
-    reversal,
+    'U-30 refund-request for the OBS-03 probe returns 201',
+    refund,
     CREATED,
   );
   await ctx.outboxWorker.processBatchOnce();
-  const reversedRows = await ctx.pool.query<{
+  const refundedRows = await ctx.pool.query<{
     count: string;
     attempts: string;
   }>(
@@ -857,14 +857,14 @@ export async function runU30(ctx: UatContext): Promise<JourneyResult> {
       WHERE transaction_id = (
         SELECT id FROM transactions WHERE transaction_number = $1
       )`,
-    [reversed.transactionNumber],
+    [refunded.transactionNumber],
   );
   recordAssertion(
     result,
     'U-30 reversed-before-drain stays bounded (OBS-03 expected, no runaway retries)',
-    Number(reversedRows.rows[0]?.attempts ?? 0) <=
+    Number(refundedRows.rows[0]?.attempts ?? 0) <=
       Number(process.env['OUTBOX_MAX_ATTEMPTS'] ?? 10),
-    JSON.stringify(reversedRows.rows[0]),
+    JSON.stringify(refundedRows.rows[0]),
   );
 
   return finishUatResult(result);
@@ -1068,38 +1068,38 @@ export async function runU32(ctx: UatContext): Promise<JourneyResult> {
     `statuses ${decisionA.status},${decisionB.status}; final=${finalState.rows[0]?.state}`,
   );
 
-  // (b) Same-key concurrent refund reversals -> exactly one row.
+  // (b) Same-key concurrent refund requests -> exactly one row.
   const { transactionNumber } = await confirmFreshTransaction(ctx);
-  const reversalKey = `uat32-reversal-${randomSuffix()}`;
-  const [revA, revB] = await Promise.all([
+  const refundKey = `uat32-refund-${randomSuffix()}`;
+  const [refundA, refundB] = await Promise.all([
     httpCall(ctx.baseUrl, {
       method: 'POST',
-      path: `/api/v1/merchant/transactions/${transactionNumber}/reversal-requests`,
+      path: `/api/v1/merchant/transactions/${transactionNumber}/refund-requests`,
       token: world.merchant.merchantToken,
-      idempotencyKey: reversalKey,
+      idempotencyKey: refundKey,
       body: { reasonCode: 'CUSTOMER_REQUEST' },
     }),
     httpCall(ctx.baseUrl, {
       method: 'POST',
-      path: `/api/v1/merchant/transactions/${transactionNumber}/reversal-requests`,
+      path: `/api/v1/merchant/transactions/${transactionNumber}/refund-requests`,
       token: world.merchant.merchantToken,
-      idempotencyKey: reversalKey,
+      idempotencyKey: refundKey,
       body: { reasonCode: 'CUSTOMER_REQUEST' },
     }),
   ]);
-  const reversalRows = await ctx.pool.query<{ count: string }>(
+  const refundRows = await ctx.pool.query<{ count: string }>(
     `SELECT count(*)::text AS count FROM correction_requests
       WHERE transaction_id = (SELECT id FROM transactions WHERE transaction_number = $1)
-        AND request_type = 'REVERSAL'`,
+        AND request_type = 'REFUND'`,
     [transactionNumber],
   );
   recordAssertion(
     result,
-    'U-32 concurrent same-key reversals -> exactly one request row',
-    revA.status === 201 &&
-      revB.status === 201 &&
-      Number(reversalRows.rows[0]?.count ?? 0) === 1,
-    `statuses ${revA.status},${revB.status}; rows=${reversalRows.rows[0]?.count}`,
+    'U-32 concurrent same-key refunds -> exactly one request row',
+    refundA.status === 201 &&
+      refundB.status === 201 &&
+      Number(refundRows.rows[0]?.count ?? 0) === 1,
+    `statuses ${refundA.status},${refundB.status}; rows=${refundRows.rows[0]?.count}`,
   );
 
   // (c) Quote race: 2 concurrent orders on ONE quote -> 1x201 + 1x409 (OBS-01).

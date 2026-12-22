@@ -47,6 +47,7 @@ import type { InMemoryRateLimiter } from '../../auth/rate-limit.port.js';
 import { DatabaseService } from '../../database/database.service.js';
 import { JobService } from '../../daily-job/job.service.js';
 import { JobSchedulerService } from '../../daily-job/job-scheduler.service.js';
+import { recordHistoricalReversal } from './historical-reversal.js';
 import { TransactionCorrectionService } from '../transaction-correction.service.js';
 
 const databaseUrl = process.env['DATABASE_URL'];
@@ -115,23 +116,17 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
     vi.unstubAllEnvs();
   });
 
-  it('1. allows Merchant Owner to request reversal', async () => {
-    const response = await request('REVERSAL', fixture.ownerToken).expect(201);
-    expect(response.body).toMatchObject({
-      transactionNumber: fixture.transactionNumber,
-      requestType: 'REVERSAL',
-      status: 'REQUESTED',
-    });
-  });
-
-  it('2. allows Merchant Admin to request reversal', async () => {
-    await request('REVERSAL', fixture.adminToken).expect(201);
+  it('1. refuses every new reversal request', async () => {
+    for (const token of [fixture.ownerToken, fixture.adminToken]) {
+      const response = await request('REVERSAL', token).expect(409);
+      expectCode(response.body, 'TRANSACTION_REVERSAL_CLOSED');
+    }
+    expect(await correctionCount()).toBe(0);
+    expect((await financialState()).transactionStatus).toBe('CONFIRMED');
   });
 
   it('3. denies Cashier correction requests', async () => {
-    const response = await request('REVERSAL', fixture.cashierToken).expect(
-      403,
-    );
+    const response = await request('REFUND', fixture.cashierToken).expect(403);
     expectCode(response.body, 'TRANSACTION_CORRECTION_ACCESS_DENIED');
   });
 
@@ -149,7 +144,7 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
   });
 
   it('7. rejects an invalid reason code', async () => {
-    const response = await request('REVERSAL', fixture.ownerToken, {
+    const response = await request('REFUND', fixture.ownerToken, {
       reasonCode: '',
     }).expect(400);
     expectCode(response.body, 'TRANSACTION_CORRECTION_REASON_INVALID');
@@ -169,19 +164,6 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
       amount: '1.00',
     }).expect(400);
     expectCode(response.body, 'TRANSACTION_CORRECTION_REASON_INVALID');
-  });
-
-  it('10. replays duplicate reversal with the same key and payload', async () => {
-    const key = randomUUID();
-    const first = await request('REVERSAL', fixture.ownerToken, undefined, key);
-    const replay = await request(
-      'REVERSAL',
-      fixture.ownerToken,
-      undefined,
-      key,
-    );
-    expect(replay.status).toBe(201);
-    expect(replay.body).toEqual(first.body);
   });
 
   it('11. replays duplicate refund with the same key and payload', async () => {
@@ -204,14 +186,15 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
     expectCode(response.body, 'TRANSACTION_CORRECTION_CONFLICT');
   });
 
-  it('13. rejects reversal after a refund request', async () => {
+  it('13. refuses a reversal while a refund is open', async () => {
     await request('REFUND', fixture.ownerToken).expect(201);
     const response = await request('REVERSAL', fixture.ownerToken).expect(409);
-    expectCode(response.body, 'TRANSACTION_CORRECTION_CONFLICT');
+    expectCode(response.body, 'TRANSACTION_REVERSAL_CLOSED');
+    expect(await correctionCount()).toBe(1);
   });
 
   it('14. rejects refund after a reversal request', async () => {
-    await request('REVERSAL', fixture.ownerToken).expect(201);
+    await recordHistoricalReversal(database.pool, fixture.transactionNumber);
     const response = await request('REFUND', fixture.ownerToken).expect(409);
     expectCode(response.body, 'TRANSACTION_CORRECTION_CONFLICT');
   });
@@ -223,7 +206,7 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
   });
 
   it('16. rejects an already REVERSED transaction', async () => {
-    await request('REVERSAL', fixture.ownerToken).expect(201);
+    await recordHistoricalReversal(database.pool, fixture.transactionNumber);
     await corrections.executeCorrection(await correctionId(), randomUUID());
     const response = await request('REFUND', fixture.ownerToken).expect(409);
     expectCode(response.body, 'TRANSACTION_REFUND_NOT_ALLOWED');
@@ -232,19 +215,8 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
   it('17. rejects an already REFUNDED transaction', async () => {
     await request('REFUND', fixture.ownerToken).expect(201);
     await corrections.executeCorrection(await correctionId(), randomUUID());
-    const response = await request('REVERSAL', fixture.ownerToken).expect(409);
-    expectCode(response.body, 'TRANSACTION_REVERSAL_NOT_ALLOWED');
-  });
-
-  it('18. serializes simultaneous reversal requests', async () => {
-    const responses = await Promise.all([
-      request('REVERSAL', fixture.ownerToken),
-      request('REVERSAL', fixture.ownerToken),
-    ]);
-    expect(
-      responses.filter((response) => response.status === 201),
-    ).toHaveLength(1);
-    expect(await correctionCount()).toBe(1);
+    const response = await request('REFUND', fixture.ownerToken).expect(409);
+    expectCode(response.body, 'TRANSACTION_REFUND_NOT_ALLOWED');
   });
 
   it('19. serializes simultaneous refund requests', async () => {
@@ -258,19 +230,17 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
     expect(await correctionCount()).toBe(1);
   });
 
-  it('20. prevents simultaneous reversal and refund conflict', async () => {
-    const responses = await Promise.all([
+  it('20. accepts only the refund when both kinds arrive together', async () => {
+    const [reversal, refund] = await Promise.all([
       request('REVERSAL', fixture.ownerToken),
       request('REFUND', fixture.ownerToken),
     ]);
-    expect(
-      responses.filter((response) => response.status === 201),
-    ).toHaveLength(1);
+    expect([reversal.status, refund.status]).toEqual([409, 201]);
     expect(await correctionCount()).toBe(1);
   });
 
   it('21. reads the merchant own correction request', async () => {
-    await request('REVERSAL', fixture.ownerToken).expect(201);
+    await recordHistoricalReversal(database.pool, fixture.transactionNumber);
     const response = await read('REVERSAL', fixture.ownerToken).expect(200);
     expect((response.body as Record<string, unknown>)['requestType']).toBe(
       'REVERSAL',
@@ -284,20 +254,20 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
   });
 
   it('23. does not expose internal UUIDs in correction responses', async () => {
-    await request('REVERSAL', fixture.ownerToken).expect(201);
-    const response = await read('REVERSAL', fixture.ownerToken).expect(200);
+    await request('REFUND', fixture.ownerToken).expect(201);
+    const response = await read('REFUND', fixture.ownerToken).expect(200);
     expect(JSON.stringify(response.body)).not.toMatch(
       /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/iu,
     );
   });
 
   it('24. gives members no correction workflow', async () => {
-    const response = await request('REVERSAL', fixture.memberToken).expect(403);
+    const response = await request('REFUND', fixture.memberToken).expect(403);
     expectCode(response.body, 'TRANSACTION_CORRECTION_ACCESS_DENIED');
   });
 
   it('25. restores MCP exactly once with a compensating entry', async () => {
-    await request('REVERSAL', fixture.ownerToken).expect(201);
+    await recordHistoricalReversal(database.pool, fixture.transactionNumber);
     await corrections.executeCorrection(await correctionId(), randomUUID());
     const state = await financialState();
     expect(state.mcpBalance).toBe('500.0000000000');
@@ -498,6 +468,24 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
     });
   });
 
+  it('D2 reports the latest refund request after an earlier one was declined', async () => {
+    const readSummary = await supportSaleSummary();
+    const decline = async () => {
+      await database.pool.query(
+        "UPDATE correction_requests SET status = 'REJECTED', rejected_at = now() WHERE transaction_id = $1 AND status = 'REQUESTED'",
+        [fixture.transactionId],
+      );
+      await setTransactionStatus('CONFIRMED');
+    };
+    await request('REFUND', fixture.ownerToken).expect(201);
+    await decline();
+    expect(await readSummary()).toMatchObject({ refundStatus: 'REJECTED' });
+    await request('REFUND', fixture.ownerToken).expect(201);
+    expect(await readSummary()).toMatchObject({ refundStatus: 'REQUESTED' });
+    await decline();
+    expect(await readSummary()).toMatchObject({ refundStatus: 'REJECTED' });
+  });
+
   it('D2 reports a completed zero-credit settlement as zero without a refund', async () => {
     const localDate = (offset: number) =>
       new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
@@ -584,25 +572,25 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
 
   it('28. leaves transaction, package, fee and reward snapshots unchanged', async () => {
     const before = await immutableSnapshot();
-    await request('REVERSAL', fixture.ownerToken).expect(201);
+    await recordHistoricalReversal(database.pool, fixture.transactionNumber);
     await corrections.executeCorrection(await correctionId(), randomUUID());
     const after = await immutableSnapshot();
     expect(after).toEqual(before);
   });
 
   it('29. records request and execution audit trail', async () => {
-    await request('REVERSAL', fixture.ownerToken).expect(201);
+    await request('REFUND', fixture.ownerToken).expect(201);
     await corrections.executeCorrection(await correctionId(), randomUUID());
     const result = await database.pool.query<{ action: string }>(
       `SELECT action FROM audit_logs
        WHERE entity_type = 'transaction_correction'
-         AND action IN ('TRANSACTION_REVERSAL_REQUESTED', 'TRANSACTION_REVERSED')
+         AND action IN ('TRANSACTION_REFUND_REQUESTED', 'TRANSACTION_REFUNDED')
        ORDER BY occurred_at`,
     );
     expect(result.rows.map((row) => row.action)).toEqual(
       expect.arrayContaining([
-        'TRANSACTION_REVERSAL_REQUESTED',
-        'TRANSACTION_REVERSED',
+        'TRANSACTION_REFUND_REQUESTED',
+        'TRANSACTION_REFUNDED',
       ]),
     );
   });
@@ -623,7 +611,7 @@ describe.skipIf(!databaseUrl)('P4-S6 transaction correction acceptance', () => {
   });
 
   it('31. replays repeated execution with the same key', async () => {
-    await request('REVERSAL', fixture.ownerToken).expect(201);
+    await recordHistoricalReversal(database.pool, fixture.transactionNumber);
     const id = await correctionId();
     const key = randomUUID();
     const first = await corrections.executeCorrection(id, key);

@@ -52,6 +52,7 @@ import { AgentUpgradeCommissionService } from '../domain/commission/agent-upgrad
 import { CompensationService } from '../domain/commission/compensation.service.js';
 import { MerchantService } from '../merchant/merchant.service.js';
 import { RbacGuard } from '../platform-access/rbac.guard.js';
+import { recordHistoricalReversal } from '../transaction/__tests__/historical-reversal.js';
 import { TransactionCorrectionService } from '../transaction/transaction-correction.service.js';
 import { TransactionCommissionOutboxWorker } from '../transaction/transaction-commission-outbox.worker.js';
 import { TransactionService } from '../transaction/transaction.service.js';
@@ -1007,11 +1008,14 @@ describe('D: Correction Compensation Integration', () => {
     fixture: TransactionFixture,
     type: CorrectionKind,
   ): Promise<string> {
-    const suffix =
-      type === 'REVERSAL' ? 'reversal-requests' : 'refund-requests';
+    if (type === 'REVERSAL')
+      return recordHistoricalReversal(
+        app.get(DatabaseService).pool,
+        fixture.transactionNumber,
+      );
     await supertest(server)
       .post(
-        `/api/v1/merchant/transactions/${fixture.transactionNumber}/${suffix}`,
+        `/api/v1/merchant/transactions/${fixture.transactionNumber}/refund-requests`,
       )
       .set('authorization', `Bearer ${fixture.merchant.token}`)
       .set('idempotency-key', randomUUID())

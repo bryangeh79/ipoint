@@ -91,9 +91,14 @@ export async function readAuditTransactionSummary(
            WHERE accrual.reward_plan_id = p.id AND accrual.market_id = t.market_id
              AND accrual.member_id = t.member_id
         ) history
-        LEFT JOIN correction_requests refund ON refund.transaction_id = t.id
-         AND refund.market_id = t.market_id AND refund.merchant_branch_id = t.merchant_branch_id
-         AND refund.request_type = 'REFUND'
+        LEFT JOIN LATERAL (
+          -- A declined refund may be requested again; the latest one counts.
+          SELECT request.status FROM correction_requests request
+           WHERE request.transaction_id = t.id
+             AND request.market_id = t.market_id AND request.merchant_branch_id = t.merchant_branch_id
+             AND request.request_type = 'REFUND'
+           ORDER BY request.created_at DESC, request.id DESC LIMIT 1
+        ) refund ON true
         LEFT JOIN correction_requests correction ON correction.transaction_id = t.id
          AND correction.market_id = t.market_id AND correction.merchant_branch_id = t.merchant_branch_id
          AND correction.status = 'EXECUTED'

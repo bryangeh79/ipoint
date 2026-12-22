@@ -142,7 +142,8 @@ export async function startSaleTestbed() {
       randomUUID(),
     );
     const [request] = await rows<{ id: string }>(
-      `SELECT id FROM correction_requests WHERE transaction_id = $1`,
+      `SELECT id FROM correction_requests
+        WHERE transaction_id = $1 AND status = 'REQUESTED'`,
       [sale.id],
     );
     return request!.id;

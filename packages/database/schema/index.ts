@@ -3871,10 +3871,6 @@ export const correctionRequests = pgTable(
     updatedAt: utcTimestamp('updated_at').notNull().defaultNow(),
   },
   (table) => [
-    unique('correction_requests_transaction_type_unique').on(
-      table.transactionId,
-      table.requestType,
-    ),
     unique('correction_requests_branch_type_key_unique').on(
       table.merchantBranchId,
       table.requestType,
@@ -3883,6 +3879,14 @@ export const correctionRequests = pgTable(
     uniqueIndex('correction_requests_active_transaction_unique')
       .on(table.transactionId)
       .where(sql`${table.status} = 'REQUESTED'`),
+    uniqueIndex('correction_requests_executed_transaction_unique')
+      .on(table.transactionId)
+      .where(sql`${table.status} = 'EXECUTED'`),
+    index('correction_requests_transaction_created_idx').on(
+      table.transactionId,
+      table.createdAt,
+      table.id,
+    ),
     index('correction_requests_branch_created_idx').on(
       table.merchantBranchId,
       table.createdAt,

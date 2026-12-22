@@ -31,7 +31,9 @@ import type { InMemoryRateLimiter } from '../../auth/rate-limit.port.js';
 import { DatabaseService } from '../../database/database.service.js';
 import { CompensationService } from '../../domain/commission/compensation.service.js';
 import { TransactionCommissionOutboxWorker } from '../transaction-commission-outbox.worker.js';
+import type { PendingRefundPage } from '../transaction-correction.dto.js';
 import { TransactionCorrectionService } from '../transaction-correction.service.js';
+import { recordHistoricalReversal } from './historical-reversal.js';
 import {
   sha256,
   startSaleTestbed,
@@ -217,11 +219,18 @@ describe('Sale refund decision (real PostgreSQL)', () => {
       });
 
       const failed = await decideExpecting(409, refundId, 'approve');
-      expectCode(failed.body, 'TRANSACTION_CORRECTION_EXECUTION_FAILED');
+      expectCode(failed.body, 'TRANSACTION_REFUND_MEMBER_POINTS_INSUFFICIENT');
       expect(await books(sale)).toEqual(before);
-      expect(await pendingIds()).toEqual([refundId]);
+      expect(await pendingBlocks()).toEqual({
+        [refundId]: 'TRANSACTION_REFUND_MEMBER_POINTS_INSUFFICIENT',
+      });
+      // The merchant learns only that the request is still open.
+      expect(JSON.stringify(await history(sale))).not.toMatch(
+        /INSUFFICIENT|0\.03|blocked/u,
+      );
 
       await moveAvailable('REDEMPTION_REFUND', '0.12');
+      expect(await pendingBlocks()).toEqual({ [refundId]: null });
       await decideExpecting(201, refundId, 'approve');
       expect(await books(sale)).toMatchObject({
         available: '0.0000000000',
@@ -229,6 +238,26 @@ describe('Sale refund decision (real PostgreSQL)', () => {
         mcp: '500.0000000000',
       });
     });
+  });
+
+  it('names a closed merchant MCP account and changes nothing', async () => {
+    const sale = await sell(0);
+    const refundId = await requestRefund(sale);
+    const before = await books(sale);
+    const setAccount = (status: string) =>
+      database.pool.query(
+        'UPDATE mcp_accounts SET status = $2 WHERE market_id = $1',
+        [shop.market.id, status],
+      );
+    await setAccount('CLOSED');
+    const failed = await decideExpecting(409, refundId, 'approve');
+    expectCode(failed.body, 'TRANSACTION_REFUND_MCP_ACCOUNT_CLOSED');
+    expect(await books(sale)).toEqual(before);
+    expect(await pendingBlocks()).toEqual({
+      [refundId]: 'TRANSACTION_REFUND_MCP_ACCOUNT_CLOSED',
+    });
+    await setAccount('ACTIVE');
+    await decideExpecting(201, refundId, 'approve');
   });
 
   describe('rejection', () => {
@@ -267,23 +296,148 @@ describe('Sale refund decision (real PostgreSQL)', () => {
       });
     });
 
-    // Current behaviour, pending a business decision on repeat requests.
-    it('currently blocks another refund or reversal request for the sale', async () => {
+    it('keeps every declined request and lets a later one refund the sale', async () => {
       const sale = await sell(0);
-      await decideExpecting(201, await requestRefund(sale), 'reject');
-      await expect(requestRefund(sale)).rejects.toMatchObject({
-        response: { code: 'TRANSACTION_REFUND_ALREADY_REQUESTED' },
-      });
-      await expect(
+      const firstKey = randomUUID();
+      const request = (key: string, reasonCode: string) =>
         corrections.requestCorrection(
           shop.ownerAccountId,
           sale.number,
-          'REVERSAL',
-          { reasonCode: 'CUSTOMER_REQUEST' },
-          randomUUID(),
-        ),
-      ).rejects.toMatchObject({
+          'REFUND',
+          { reasonCode },
+          key,
+        );
+      await request(firstKey, 'CUSTOMER_REQUEST');
+      const firstId = (await pendingIds())[0]!;
+      await decideExpecting(201, firstId, 'reject', {
+        reason: 'Receipt photo missing',
+      });
+
+      // The first submission's key still answers for the first request.
+      expect(await request(firstKey, 'CUSTOMER_REQUEST')).toMatchObject({
+        status: 'REJECTED',
+        rejectionReason: 'Receipt photo missing',
+      });
+      expect(await pendingIds()).toEqual([]);
+      await expect(request(firstKey, 'WRONG_AMOUNT')).rejects.toMatchObject({
         response: { code: 'TRANSACTION_CORRECTION_CONFLICT' },
+      });
+      expect(await history(sale)).toMatchObject({ canRequestRefund: true });
+
+      await request(randomUUID(), 'RECEIPT_ADDED');
+      const secondId = (await pendingIds())[0]!;
+      await decideExpecting(201, secondId, 'reject', {
+        reason: 'Outside the store policy',
+      });
+      await request(randomUUID(), 'MANAGER_APPROVED');
+      expect(await history(sale)).toMatchObject({ canRequestRefund: false });
+      // An old decision cannot be repeated against the new request.
+      await decideExpecting(409, firstId, 'approve');
+      const thirdId = (await pendingIds())[0]!;
+      await decideExpecting(201, thirdId, 'approve');
+
+      expect(await history(sale)).toMatchObject({
+        canRequestRefund: false,
+        items: [
+          {
+            requestType: 'REFUND',
+            status: 'EXECUTED',
+            reasonCode: 'MANAGER_APPROVED',
+            rejectionReason: null,
+          },
+          {
+            status: 'REJECTED',
+            reasonCode: 'RECEIPT_ADDED',
+            rejectionReason: 'Outside the store policy',
+          },
+          {
+            status: 'REJECTED',
+            reasonCode: 'CUSTOMER_REQUEST',
+            rejectionReason: 'Receipt photo missing',
+          },
+        ],
+      });
+      expect(
+        await corrections.getCorrection(
+          shop.ownerAccountId,
+          sale.number,
+          'REFUND',
+        ),
+      ).toMatchObject({ status: 'EXECUTED', reasonCode: 'MANAGER_APPROVED' });
+      const [totals] = await rows(
+        `SELECT t.status::text AS sale,
+                (SELECT count(*)::int FROM correction_executions
+                  WHERE transaction_id = t.id) AS executions,
+                m.available_balance::text AS mcp
+           FROM transactions t
+           JOIN mcp_accounts m ON m.merchant_branch_id = t.merchant_branch_id
+          WHERE t.id = $1`,
+        [sale.id],
+      );
+      expect(totals).toEqual({
+        sale: 'REFUNDED',
+        executions: 1,
+        mcp: '500.0000000000',
+      });
+      await expect(request(randomUUID(), 'AGAIN')).rejects.toMatchObject({
+        response: { code: 'TRANSACTION_REFUND_NOT_ALLOWED' },
+      });
+    });
+
+    it('accepts one of two simultaneous repeat requests', async () => {
+      const sale = await sell(0);
+      await decideExpecting(201, await requestRefund(sale), 'reject');
+      const attempts = await Promise.allSettled([
+        requestRefund(sale),
+        requestRefund(sale),
+      ]);
+      expect(attempts.map((attempt) => attempt.status).sort()).toEqual([
+        'fulfilled',
+        'rejected',
+      ]);
+      expect(attempts).toContainEqual({
+        status: 'rejected',
+        reason: expect.objectContaining({
+          response: expect.objectContaining({
+            code: 'TRANSACTION_REFUND_ALREADY_REQUESTED',
+          }) as unknown,
+        }) as unknown,
+      });
+      expect((await history(sale)).items.map((item) => item.status)).toEqual([
+        'REQUESTED',
+        'REJECTED',
+      ]);
+    });
+
+    it('enforces one open and one completed request in the database', async () => {
+      const sale = await sell(0);
+      await decideExpecting(201, await requestRefund(sale), 'reject');
+      const openId = await requestRefund(sale);
+      // An old rejection must not release a sale with a newer open request.
+      await expect(
+        database.pool.query(
+          "UPDATE transactions SET status = 'CONFIRMED' WHERE id = $1",
+          [sale.id],
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+      const copyAs = (status: string) =>
+        database.pool.query(
+          `INSERT INTO correction_requests (transaction_id, merchant_branch_id, market_id,
+             request_type, status, reason_code, requested_by_account_id, key_hash,
+             payload_hash, response, executed_at)
+           SELECT transaction_id, merchant_branch_id, market_id, request_type,
+                  $2::correction_request_status, reason_code, requested_by_account_id,
+                  $3, payload_hash, response,
+                  CASE WHEN $2 = 'EXECUTED' THEN now() END
+             FROM correction_requests WHERE id = $1`,
+          [openId, status, sha256(randomUUID())],
+        );
+      await expect(copyAs('REQUESTED')).rejects.toMatchObject({
+        constraint: 'correction_requests_active_transaction_unique',
+      });
+      await decideExpecting(201, openId, 'approve');
+      await expect(copyAs('EXECUTED')).rejects.toMatchObject({
+        constraint: 'correction_requests_executed_transaction_unique',
       });
     });
   });
@@ -427,7 +581,7 @@ describe('Sale refund decision (real PostgreSQL)', () => {
       });
       expectCode(byRefund.body, 'TRANSACTION_CORRECTION_NOT_FOUND');
       const list = await listPending(outsider, otherMarket).expect(200);
-      expect(list.body).toEqual([]);
+      expect(list.body).toEqual({ items: [], nextCursor: null });
       await expectServiceDenied(outsider);
     });
 
@@ -523,29 +677,96 @@ describe('Sale refund decision (real PostgreSQL)', () => {
     const firstId = await requestRefund(first);
     const declinedId = await requestRefund(declined);
     const secondId = await requestRefund(second);
-    await corrections.requestCorrection(
-      shop.ownerAccountId,
-      reversal.number,
-      'REVERSAL',
-      { reasonCode: 'CUSTOMER_REQUEST' },
-      randomUUID(),
-    );
+    await recordHistoricalReversal(database.pool, reversal.number);
     await decideExpecting(201, declinedId, 'reject');
 
     const response = await listPending(approver)
       .expect('cache-control', 'private, no-store')
       .expect(200);
-    const list = response.body as Record<string, unknown>[];
-    expect(list.map((item) => item['id'])).toEqual([firstId, secondId]);
-    expect(list[0]).toEqual({
+    const list = response.body as PendingRefundPage;
+    expect(list.items.map((item) => item.id)).toEqual([firstId, secondId]);
+    expect(list.nextCursor).toBeNull();
+    expect(list.items[0]).toEqual({
       id: firstId,
       transactionNumber: first.number,
       amount: '100.0000000000',
       currency: 'MYR',
       mcp: '10.0000000000',
+      merchantName: 'Refund Group',
+      branchName: 'Refund Store',
       reason: 'CUSTOMER_REQUEST',
-      requestedAt: expect.any(String) as string,
+      reasonNote: null,
+      requestedAt: expect.stringMatching(/^\d{4}-.*Z$/u) as string,
+      blockedBy: null,
     });
+  });
+
+  it(
+    'pages past the first 50 pending refunds without gaps or repeats',
+    { timeout: 60_000 },
+    async () => {
+      await database.pool.query(
+        `SELECT append_mcp_ledger_entry(id, 'RECHARGE', 'CREDIT', 100, 100, 100,
+         'RECHARGE_REQUEST', $2, $2, repeat('0', 64), 'SYSTEM', NULL, 'Test top-up', now())
+         FROM mcp_accounts WHERE market_id = $1`,
+        [shop.market.id, randomUUID()],
+      );
+      const ids: string[] = [];
+      for (let count = 0; count < 52; count++)
+        ids.push(await requestRefund(await sell(0)));
+      const first = await corrections.pendingRefunds(shop.market.id);
+      expect(first.items.map((item) => item.id)).toEqual(ids.slice(0, 50));
+      // Deciding the last row shown does not disturb the next page.
+      await decideExpecting(201, ids[49]!, 'reject');
+      const next = await supertest(server)
+        .get(
+          `/api/v1/admin/sale-refunds/markets/${shop.market.id}/pending?after=${first.nextCursor}`,
+        )
+        .set('authorization', `Bearer ${approver.token}`)
+        .expect(200);
+      const second = next.body as PendingRefundPage;
+      expect(second.items.map((item) => item.id)).toEqual(ids.slice(50));
+      expect(second.nextCursor).toBeNull();
+    },
+  );
+
+  it('shows a merchant its own requests only', async () => {
+    const sale = await sell(0);
+    await database.db.insert(merchantAccountAccess).values({
+      accountId: approver.accountId,
+      merchantGroupId: shop.groupId,
+      accessType: 'CASHIER',
+    });
+    expect(await history(sale)).toEqual({ canRequestRefund: true, items: [] });
+    const merchant = await signInAsMerchant();
+    await requestRefund(sale);
+    const response = await supertest(server)
+      .get(`/api/v1/merchant/transactions/${sale.number}/correction-requests`)
+      .set('authorization', `Bearer ${merchant}`)
+      .expect(200);
+    expect(response.body).toEqual({
+      canRequestRefund: false,
+      items: [
+        {
+          transactionNumber: sale.number,
+          requestType: 'REFUND',
+          status: 'REQUESTED',
+          reasonCode: 'CUSTOMER_REQUEST',
+          reasonNote: null,
+          requestedAt: expect.any(String) as string,
+          executedAt: null,
+          rejectedAt: null,
+          rejectionReason: null,
+        },
+      ],
+    });
+    const other = await bed.createShop();
+    for (const accountId of [other.ownerAccountId, approver.accountId])
+      await expect(
+        corrections.listCorrections(accountId, sale.number),
+      ).rejects.toMatchObject({
+        response: { code: 'TRANSACTION_CORRECTION_NOT_FOUND' },
+      });
   });
 
   // ─── Requests ─────────────────────────────────────────────────────────
@@ -629,7 +850,18 @@ describe('Sale refund decision (real PostgreSQL)', () => {
 
   async function pendingIds() {
     const list = await corrections.pendingRefunds(shop.market.id);
-    return list.map((item) => item.id);
+    return list.items.map((item) => item.id);
+  }
+
+  async function pendingBlocks() {
+    const list = await corrections.pendingRefunds(shop.market.id);
+    return Object.fromEntries(
+      list.items.map((item) => [item.id, item.blockedBy]),
+    );
+  }
+
+  function history(sale: Sale) {
+    return corrections.listCorrections(shop.ownerAccountId, sale.number);
   }
 
   /** Stores a completed step-up check bound to one refund and one decision. */

@@ -153,6 +153,19 @@ export class TransactionController {
     );
   }
 
+  @Get(':transactionNumber/correction-requests')
+  @UseGuards(AuthGuard)
+  listCorrectionRequests(
+    @CurrentActor() actor: RequestActor | undefined,
+    @Param('transactionNumber') transactionNumber: string,
+  ) {
+    this.assertCorrectionActor(actor);
+    return this.transactionCorrections.listCorrections(
+      actor.accountId,
+      transactionNumber,
+    );
+  }
+
   @Post('member-lookup')
   @HttpCode(200)
   @UseGuards(AuthGuard)

@@ -41,6 +41,7 @@ import {
 } from '@ipoint/database';
 import { AppModule } from '../app.module.js';
 import { TransactionService } from '../transaction/transaction.service.js';
+import { recordHistoricalReversal } from '../transaction/__tests__/historical-reversal.js';
 import { TransactionCorrectionService } from '../transaction/transaction-correction.service.js';
 import { TransactionCommissionOutboxWorker } from '../transaction/transaction-commission-outbox.worker.js';
 import { RbacGuard } from '../platform-access/rbac.guard.js';
@@ -1276,13 +1277,16 @@ describe('B: Transaction to Commission Integration', () => {
           ).rows;
         const before = await ledger();
         expect(before.count).toBe(postedFirst ? 3 : 0);
-        await correction.requestCorrection(
-          sc.staffAccountId,
-          receipt!.number,
-          type,
-          { reasonCode: 'TEST_RETURN' },
-          randomUUID(),
-        );
+        if (type === 'REVERSAL')
+          await recordHistoricalReversal(pool, receipt!.number);
+        else
+          await correction.requestCorrection(
+            sc.staffAccountId,
+            receipt!.number,
+            type,
+            { reasonCode: 'TEST_RETURN' },
+            randomUUID(),
+          );
         const waiting = await dispatches();
         for (let tick = 0; tick < 6; tick++)
           await outboxWorker.processBatchOnce();

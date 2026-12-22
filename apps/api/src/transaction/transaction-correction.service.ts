@@ -11,7 +11,7 @@ import {
   transactions,
 } from '@ipoint/database';
 import { Decimal } from 'decimal.js';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, ne, sql, type SQL } from 'drizzle-orm';
 import {
   DatabaseService,
   isRetryableTransactionError,
@@ -20,9 +20,13 @@ import {
 import { CompensationService } from '../domain/commission/compensation.service.js';
 import { AuditService } from '../platform-access/audit.service.js';
 import type {
+  PendingRefund,
+  PendingRefundPage,
   TransactionCorrectionExecutionResponse,
+  TransactionCorrectionHistory,
   TransactionCorrectionRequestDto,
   TransactionCorrectionResponse,
+  TransactionCorrectionStatus,
   TransactionCorrectionType,
 } from './transaction-correction.dto.js';
 import {
@@ -32,6 +36,8 @@ import {
   transactionNotFound,
 } from './transaction.errors.js';
 import { TRANSACTION_EXECUTION_OPTIONS } from './transaction-reliability.js';
+
+const PENDING_REFUND_PAGE_SIZE = 50;
 
 interface CorrectionTransactionRow {
   [key: string]: unknown;
@@ -47,12 +53,13 @@ interface CorrectionReadRow {
   [key: string]: unknown;
   transactionNumber: string;
   requestType: TransactionCorrectionType;
-  status: 'REQUESTED' | 'EXECUTED' | 'REJECTED';
+  status: TransactionCorrectionStatus;
   reasonCode: string;
   reasonNote: string | null;
   createdAt: Date | string;
   executedAt: Date | string | null;
   rejectedAt: Date | string | null;
+  rejectionReason: string | null;
 }
 
 interface ExecutionRow {
@@ -106,6 +113,12 @@ export class TransactionCorrectionService {
     idempotencyKey: string,
     requestContext: { requestId?: string; ipAddress?: string } = {},
   ): Promise<TransactionCorrectionResponse> {
+    // Existing reversals stay readable and executable, but none may be added.
+    if (requestType === 'REVERSAL')
+      transactionConflict(
+        transactionErrorCodes.reversalClosed,
+        'Reversal requests are closed. Request a full refund instead.',
+      );
     this.assertTransactionNumber(transactionNumber);
     const keyHash = sha256(idempotencyKey);
     const payloadHash = sha256(
@@ -149,8 +162,8 @@ export class TransactionCorrectionService {
 
       const priorByKey = await tx
         .select({
+          id: correctionRequests.id,
           payloadHash: correctionRequests.payloadHash,
-          response: correctionRequests.response,
         })
         .from(correctionRequests)
         .where(
@@ -172,7 +185,11 @@ export class TransactionCorrectionService {
             'The Idempotency-Key was already used with a different correction payload.',
           );
         }
-        return replay.response as TransactionCorrectionResponse;
+        const [current] = await this.readCorrections(
+          tx,
+          sql`correction.id = ${replay.id}`,
+        );
+        return current!;
       }
 
       if (
@@ -183,45 +200,34 @@ export class TransactionCorrectionService {
         transaction.status === 'EXPIRED'
       ) {
         transactionConflict(
-          requestType === 'REVERSAL'
-            ? transactionErrorCodes.reversalNotAllowed
-            : transactionErrorCodes.refundNotAllowed,
-          `A ${requestType.toLowerCase()} is not allowed for this transaction state.`,
+          transactionErrorCodes.refundNotAllowed,
+          'A refund is not allowed for this transaction state.',
         );
       }
 
-      const existingRequests = await tx
-        .select({
-          requestType: correctionRequests.requestType,
-          status: correctionRequests.status,
-        })
+      // Declined requests are kept but do not prevent a new one.
+      const [undeclined] = await tx
+        .select({ requestType: correctionRequests.requestType })
         .from(correctionRequests)
-        .where(eq(correctionRequests.transactionId, transaction.id));
-      const opposite = existingRequests.find(
-        (request) => request.requestType !== requestType,
-      );
-      if (opposite) {
+        .where(
+          and(
+            eq(correctionRequests.transactionId, transaction.id),
+            ne(correctionRequests.status, 'REJECTED'),
+          ),
+        )
+        .limit(1);
+      if (undeclined) {
         transactionConflict(
-          transactionErrorCodes.correctionConflict,
-          `A ${opposite.requestType.toLowerCase()} request already exists for this transaction.`,
-        );
-      }
-      if (
-        existingRequests.some((request) => request.requestType === requestType)
-      ) {
-        transactionConflict(
-          requestType === 'REVERSAL'
-            ? transactionErrorCodes.reversalAlreadyRequested
-            : transactionErrorCodes.refundAlreadyRequested,
-          `A ${requestType.toLowerCase()} request already exists for this transaction.`,
+          undeclined.requestType === 'REFUND'
+            ? transactionErrorCodes.refundAlreadyRequested
+            : transactionErrorCodes.correctionConflict,
+          `A ${undeclined.requestType.toLowerCase()} request already exists for this transaction.`,
         );
       }
       if (transaction.status !== 'CONFIRMED') {
         transactionConflict(
-          requestType === 'REVERSAL'
-            ? transactionErrorCodes.reversalNotAllowed
-            : transactionErrorCodes.refundNotAllowed,
-          `A ${requestType.toLowerCase()} may only be requested for a confirmed transaction.`,
+          transactionErrorCodes.refundNotAllowed,
+          'A refund may only be requested for a confirmed transaction.',
         );
       }
 
@@ -235,6 +241,7 @@ export class TransactionCorrectionService {
         requestedAt: now.toISOString(),
         executedAt: null,
         rejectedAt: null,
+        rejectionReason: null,
       };
       const inserted = await tx
         .insert(correctionRequests)
@@ -265,19 +272,13 @@ export class TransactionCorrectionService {
       await tx
         .update(transactions)
         .set({
-          status:
-            requestType === 'REVERSAL'
-              ? 'REVERSAL_REQUESTED'
-              : 'REFUND_REQUESTED',
+          status: 'REFUND_REQUESTED',
         })
         .where(eq(transactions.id, transaction.id));
 
       await this.audit.appendWithinTransaction(tx, {
         actor: { type: 'ACCOUNT', id: accountId },
-        action:
-          requestType === 'REVERSAL'
-            ? 'TRANSACTION_REVERSAL_REQUESTED'
-            : 'TRANSACTION_REFUND_REQUESTED',
+        action: 'TRANSACTION_REFUND_REQUESTED',
         entity: { type: 'transaction_correction', id: requestId },
         marketId: transaction.marketId,
         after: {
@@ -297,81 +298,155 @@ export class TransactionCorrectionService {
     }, TRANSACTION_EXECUTION_OPTIONS);
   }
 
+  /** The latest request of one type. */
   async getCorrection(
     accountId: string,
     transactionNumber: string,
     requestType: TransactionCorrectionType,
   ): Promise<TransactionCorrectionResponse> {
-    this.assertTransactionNumber(transactionNumber);
-    const result = await this.database.pool.query<CorrectionReadRow>(
-      `
-        SELECT
-          confirmed_transaction.transaction_number::text AS "transactionNumber",
-          correction.request_type::text AS "requestType",
-          correction.status::text AS status,
-          correction.reason_code AS "reasonCode",
-          correction.reason_note AS "reasonNote",
-          correction.created_at AS "createdAt",
-          correction.executed_at AS "executedAt",
-          correction.rejected_at AS "rejectedAt"
-        FROM correction_requests correction
-        JOIN transactions confirmed_transaction
-          ON confirmed_transaction.id = correction.transaction_id
-        JOIN merchant_branches branch
-          ON branch.id = correction.merchant_branch_id
-        JOIN merchant_account_access merchant_access
-          ON merchant_access.merchant_group_id = branch.merchant_group_id
-         AND merchant_access.account_id = $1::uuid
-         AND merchant_access.access_type::text IN ('PRIMARY_OWNER', 'OWNER', 'ADMIN')
-        WHERE confirmed_transaction.transaction_number = $2::bigint
-          AND correction.request_type::text = $3
-        LIMIT 1
-      `,
-      [accountId, transactionNumber, requestType],
+    const history = await this.listCorrections(accountId, transactionNumber);
+    const latest = history.items.find(
+      (item) => item.requestType === requestType,
     );
-    const row = result.rows[0];
-    if (!row) {
+    if (!latest) {
       transactionNotFound(
         transactionErrorCodes.correctionNotFound,
         'The correction request was not found.',
       );
     }
+    return latest;
+  }
+
+  async listCorrections(
+    accountId: string,
+    transactionNumber: string,
+  ): Promise<TransactionCorrectionHistory> {
+    this.assertTransactionNumber(transactionNumber);
+    const {
+      rows: [sale],
+    } = await this.database.pool.query<{ id: string; status: string }>(
+      `SELECT sale.id, sale.status::text AS status
+         FROM transactions sale
+         JOIN merchant_branches branch ON branch.id = sale.merchant_branch_id
+         JOIN merchant_account_access access
+           ON access.merchant_group_id = branch.merchant_group_id
+          AND access.account_id = $1::uuid
+          AND access.access_type::text = ANY($3::text[])
+        WHERE sale.transaction_number = $2::bigint
+        LIMIT 1`,
+      [accountId, transactionNumber, merchantCorrectionRoles],
+    );
+    if (!sale) {
+      transactionNotFound(
+        transactionErrorCodes.correctionNotFound,
+        'The correction request was not found.',
+      );
+    }
+    const items = await this.readCorrections(
+      this.database.db,
+      sql`correction.transaction_id = ${sale.id}`,
+    );
     return {
-      transactionNumber: row.transactionNumber,
-      requestType: row.requestType,
-      status: row.status,
-      reasonCode: row.reasonCode,
-      reasonNote: row.reasonNote,
-      requestedAt: new Date(row.createdAt).toISOString(),
-      executedAt: row.executedAt
-        ? new Date(row.executedAt).toISOString()
-        : null,
-      rejectedAt: row.rejectedAt
-        ? new Date(row.rejectedAt).toISOString()
-        : null,
+      canRequestRefund:
+        sale.status === 'CONFIRMED' &&
+        items.every((item) => item.status === 'REJECTED'),
+      items,
     };
   }
 
-  async pendingRefunds(marketId: string) {
-    const result = await this.database.pool.query<{
-      id: string;
-      transactionNumber: string;
-      amount: string;
-      currency: string;
-      mcp: string;
-      reason: string;
-      requestedAt: Date;
-    }>(
-      `SELECT r.id, t.transaction_number::text AS "transactionNumber", t.purchase_amount::text AS amount,
-          t.currency, d.amount::text AS mcp, r.reason_code AS reason, r.created_at AS "requestedAt"
-        FROM correction_requests r JOIN transactions t ON t.id=r.transaction_id
-          AND t.market_id=r.market_id AND t.merchant_branch_id=r.merchant_branch_id
-        JOIN transaction_mcp_debits d ON d.transaction_id=t.id AND d.market_id=r.market_id
-        WHERE r.market_id=$1 AND r.request_type='REFUND' AND r.status='REQUESTED' AND t.status='REFUND_REQUESTED'
-        ORDER BY r.created_at, r.id LIMIT 50`,
-      [marketId],
+  private async readCorrections(
+    executor: Pick<DatabaseTransaction, 'execute'>,
+    condition: SQL,
+  ): Promise<TransactionCorrectionResponse[]> {
+    const result = await executor.execute<CorrectionReadRow>(sql`
+      SELECT
+        sale.transaction_number::text AS "transactionNumber",
+        correction.request_type::text AS "requestType",
+        correction.status::text AS status,
+        correction.reason_code AS "reasonCode",
+        correction.reason_note AS "reasonNote",
+        correction.created_at AS "createdAt",
+        correction.executed_at AS "executedAt",
+        correction.rejected_at AS "rejectedAt",
+        decision.reason AS "rejectionReason"
+      FROM correction_requests correction
+      JOIN transactions sale ON sale.id = correction.transaction_id
+      LEFT JOIN LATERAL (
+        SELECT audit.reason FROM audit_logs audit
+         WHERE audit.entity_type = 'transaction_correction'
+           AND audit.entity_id = correction.id::text
+           AND audit.market_id = correction.market_id
+           AND audit.action = 'SALE_REFUND_REJECTED'
+           AND audit.result = 'SUCCESS'
+         LIMIT 1
+      ) decision ON correction.status = 'REJECTED'
+      WHERE ${condition}
+      ORDER BY correction.created_at DESC, correction.id DESC
+    `);
+    return result.rows.map(
+      ({ createdAt, executedAt, rejectedAt, ...correction }) => ({
+        ...correction,
+        requestedAt: new Date(createdAt).toISOString(),
+        executedAt: executedAt ? new Date(executedAt).toISOString() : null,
+        rejectedAt: rejectedAt ? new Date(rejectedAt).toISOString() : null,
+      }),
     );
-    return result.rows;
+  }
+
+  /** Undecided refunds, oldest first; `after` is the previous page's cursor. */
+  async pendingRefunds(
+    marketId: string,
+    after?: string,
+  ): Promise<PendingRefundPage> {
+    const { rows } = await this.database.db.execute<
+      PendingRefund & Record<string, unknown>
+    >(sql`
+      SELECT r.id, t.transaction_number::text AS "transactionNumber",
+             merchant.name AS "merchantName", branch.name AS "branchName",
+             t.purchase_amount::text AS amount, t.currency, d.amount::text AS mcp,
+             r.reason_code AS reason, r.reason_note AS "reasonNote",
+             r.created_at AS "requestedAt",
+             CASE
+               WHEN mcp_account.status = 'CLOSED'
+                 THEN ${transactionErrorCodes.refundMcpAccountClosed}
+               WHEN wallet.available_balance < credited.available
+                 THEN ${transactionErrorCodes.refundMemberPointsInsufficient}
+             END AS "blockedBy"
+        FROM correction_requests r
+        JOIN transactions t ON t.id = r.transaction_id
+         AND t.market_id = r.market_id AND t.merchant_branch_id = r.merchant_branch_id
+        JOIN merchant_branches branch ON branch.id = t.merchant_branch_id
+        JOIN merchant_groups merchant ON merchant.id = branch.merchant_group_id
+        JOIN transaction_mcp_debits d ON d.transaction_id = t.id AND d.market_id = r.market_id
+        JOIN mcp_accounts mcp_account ON mcp_account.id = d.mcp_account_id
+        LEFT JOIN transaction_reward_links link ON link.transaction_id = t.id
+        LEFT JOIN member_wallet_accounts wallet
+          ON wallet.member_id = t.member_id AND wallet.market_id = t.market_id
+        LEFT JOIN LATERAL (${saleWalletCredits({
+          walletAccountId: sql`wallet.id`,
+          memberId: sql`t.member_id`,
+          marketId: sql`t.market_id`,
+          rewardPlanId: sql`link.reward_plan_id`,
+          transactionId: sql`t.id`,
+        })}) credited ON true
+       WHERE r.market_id = ${marketId} AND r.request_type = 'REFUND'
+         AND r.status = 'REQUESTED' AND t.status = 'REFUND_REQUESTED'
+         ${
+           after
+             ? sql`AND (r.created_at, r.id) > (
+                 SELECT previous.created_at, previous.id FROM correction_requests previous
+                  WHERE previous.id = ${after} AND previous.market_id = ${marketId})`
+             : sql``
+         }
+       ORDER BY r.created_at, r.id LIMIT ${PENDING_REFUND_PAGE_SIZE + 1}`);
+    const items = rows.slice(0, PENDING_REFUND_PAGE_SIZE).map((row) => ({
+      ...row,
+      requestedAt: new Date(row.requestedAt).toISOString(),
+    }));
+    return {
+      items,
+      nextCursor: rows.length > items.length ? items.at(-1)!.id : null,
+    };
   }
 
   async decideRefund(
@@ -609,6 +684,17 @@ export class TransactionCorrectionService {
       );
     }
 
+    const mcpAccount = await tx.execute<{ status: string }>(sql`
+      SELECT status::text AS status FROM mcp_accounts
+       WHERE id = ${correction.mcpAccountId} FOR UPDATE
+    `);
+    if (mcpAccount.rows[0]?.status === 'CLOSED') {
+      transactionConflict(
+        transactionErrorCodes.refundMcpAccountClosed,
+        'The merchant MCP account is closed and cannot receive the refund. Nothing was changed.',
+      );
+    }
+
     const now = new Date();
     const mcpPayloadHash = sha256(
       canonicalJson({
@@ -746,23 +832,15 @@ export class TransactionCorrectionService {
 
     const {
       rows: [amounts],
-    } = await tx.execute<{ pending: string; available: string }>(sql`
-      SELECT
-        COALESCE(SUM(entry.amount) FILTER (WHERE entry.entry_type = 'PENDING'), 0)::text AS pending,
-        COALESCE(SUM(entry.amount) FILTER (WHERE entry.entry_type = 'AVAILABLE'), 0)::text AS available
-      FROM member_wallet_entries entry
-      LEFT JOIN reward_daily_accruals accrual ON entry.reference_type = 'DAILY_REWARD_ACCRUAL'
-        AND entry.reference_id = accrual.id::text AND accrual.reward_plan_id = ${correction.rewardPlanId}
-        AND accrual.market_id = ${correction.marketId} AND accrual.member_id = ${correction.memberId}
-      WHERE entry.wallet_account_id = ${wallet.walletAccountId}
-        AND entry.member_id = ${correction.memberId} AND entry.market_id = ${correction.marketId}
-        AND (accrual.id IS NOT NULL OR (
-          entry.idempotency_key = ${`reward:tx:${correction.transactionId}`}
-          AND entry.reference_type = 'TRANSACTION' AND entry.reference_id = ${correction.transactionId}
-          AND NOT EXISTS (SELECT 1 FROM member_wallet_entries released
-            WHERE released.idempotency_key = ${`reward:pending-release:${correction.transactionId}`})
-        ))
-    `);
+    } = await tx.execute<{ pending: string; available: string }>(
+      saleWalletCredits({
+        walletAccountId: sql`${wallet.walletAccountId}::uuid`,
+        memberId: sql`${correction.memberId}::uuid`,
+        marketId: sql`${correction.marketId}::uuid`,
+        rewardPlanId: sql`${correction.rewardPlanId}::uuid`,
+        transactionId: sql`${correction.transactionId}::uuid`,
+      }),
+    );
     const Money = Decimal.clone({
       precision: 80,
       rounding: Decimal.ROUND_HALF_UP,
@@ -773,7 +851,13 @@ export class TransactionCorrectionService {
     if (total.isZero()) return null;
     const pending = new Money(wallet.pendingBalance).minus(pendingAmount);
     const available = new Money(wallet.availableBalance).minus(availableAmount);
-    if (pending.lt(0) || available.lt(0)) {
+    if (available.lt(0)) {
+      transactionConflict(
+        transactionErrorCodes.refundMemberPointsInsufficient,
+        'The member has too few available iPoint to refund this sale. Nothing was changed.',
+      );
+    }
+    if (pending.lt(0)) {
       throw new Error('The member wallet cannot fund the compensating entry.');
     }
 
@@ -846,6 +930,32 @@ export class TransactionCorrectionService {
       );
     }
   }
+}
+
+/** iPoint a sale has put in the member's wallet, and a refund takes back. */
+function saleWalletCredits(sale: {
+  walletAccountId: SQL;
+  memberId: SQL;
+  marketId: SQL;
+  rewardPlanId: SQL;
+  transactionId: SQL;
+}): SQL {
+  return sql`
+    SELECT
+      COALESCE(SUM(entry.amount) FILTER (WHERE entry.entry_type = 'PENDING'), 0) AS pending,
+      COALESCE(SUM(entry.amount) FILTER (WHERE entry.entry_type = 'AVAILABLE'), 0) AS available
+    FROM member_wallet_entries entry
+    LEFT JOIN reward_daily_accruals accrual ON entry.reference_type = 'DAILY_REWARD_ACCRUAL'
+      AND entry.reference_id = accrual.id::text AND accrual.reward_plan_id = ${sale.rewardPlanId}
+      AND accrual.market_id = ${sale.marketId} AND accrual.member_id = ${sale.memberId}
+    WHERE entry.wallet_account_id = ${sale.walletAccountId}
+      AND entry.member_id = ${sale.memberId} AND entry.market_id = ${sale.marketId}
+      AND (accrual.id IS NOT NULL OR (
+        entry.idempotency_key = 'reward:tx:' || ${sale.transactionId}
+        AND entry.reference_type = 'TRANSACTION' AND entry.reference_id = ${sale.transactionId}::text
+        AND NOT EXISTS (SELECT 1 FROM member_wallet_entries released
+          WHERE released.idempotency_key = 'reward:pending-release:' || ${sale.transactionId})
+      ))`;
 }
 
 function sha256(value: string): string {

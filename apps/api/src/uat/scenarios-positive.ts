@@ -1492,11 +1492,11 @@ export async function runU13(ctx: UatContext): Promise<JourneyResult> {
 }
 
 // ---------------------------------------------------------------------------
-// U-14 refund (reversal/refund, identity guard)
+// U-14 refund (reversal closed, one open request per sale)
 // ---------------------------------------------------------------------------
 
 export async function runU14(ctx: UatContext): Promise<JourneyResult> {
-  const result = newUatResult(ctx, 'U-14', 'refund (reversal/refund)');
+  const result = newUatResult(ctx, 'U-14', 'refund (reversal closed)');
   const world = ctx.world;
   const merchant = world.merchant;
 
@@ -1508,47 +1508,38 @@ export async function runU14(ctx: UatContext): Promise<JourneyResult> {
     idempotencyKey: `uat14-reversal-${randomSuffix()}`,
     body: { reasonCode: 'CUSTOMER_REQUEST' },
   });
-  assertStatus(result, 'U-14 reversal-request returns 201', reversal, CREATED);
+  recordAssertion(
+    result,
+    'U-14 new reversal request is refused',
+    reversal.status === 409 &&
+      errorCode(reversal.body) === 'TRANSACTION_REVERSAL_CLOSED',
+    `status ${reversal.status} code=${errorCode(reversal.body) ?? 'n/a'}`,
+  );
 
-  // One reversal + one refund per transaction (frozen rule): the refund
-  // request is exercised on a SECOND fresh transaction.
-  const { transactionNumber: refundTx } = await confirmFreshTransaction(ctx);
-  const refund = await httpCall(ctx.baseUrl, {
-    method: 'POST',
-    path: `/api/v1/merchant/transactions/${refundTx}/refund-requests`,
-    token: merchant.merchantToken,
-    idempotencyKey: `uat14-refund-${randomSuffix()}`,
-    body: { reasonCode: 'CUSTOMER_REQUEST' },
-  });
+  const requestRefund = () =>
+    httpCall(ctx.baseUrl, {
+      method: 'POST',
+      path: `/api/v1/merchant/transactions/${transactionNumber}/refund-requests`,
+      token: merchant.merchantToken,
+      idempotencyKey: `uat14-refund-${randomSuffix()}`,
+      body: { reasonCode: 'CUSTOMER_REQUEST' },
+    });
+  const refund = await requestRefund();
   assertStatus(result, 'U-14 refund-request returns 201', refund, CREATED);
-
-  const reversalRead = await httpCall(ctx.baseUrl, {
-    method: 'GET',
-    path: `/api/v1/merchant/transactions/${transactionNumber}/reversal-request`,
-    token: merchant.merchantToken,
-  });
-  assertStatus(result, 'U-14 reversal read returns 200', reversalRead, OK);
   const refundRead = await httpCall(ctx.baseUrl, {
     method: 'GET',
-    path: `/api/v1/merchant/transactions/${refundTx}/refund-request`,
+    path: `/api/v1/merchant/transactions/${transactionNumber}/refund-request`,
     token: merchant.merchantToken,
   });
   assertStatus(result, 'U-14 refund read returns 200', refundRead, OK);
 
-  // One reversal + one refund per transaction (frozen rule): a second
-  // reversal on the same transaction must be rejected.
-  const secondReversal = await httpCall(ctx.baseUrl, {
-    method: 'POST',
-    path: `/api/v1/merchant/transactions/${transactionNumber}/reversal-requests`,
-    token: merchant.merchantToken,
-    idempotencyKey: `uat14-reversal2-${randomSuffix()}`,
-    body: { reasonCode: 'CUSTOMER_REQUEST' },
-  });
+  const secondRefund = await requestRefund();
   recordAssertion(
     result,
-    'U-14 second reversal on one transaction is rejected (one-per-tx rule)',
-    secondReversal.status === 409 || secondReversal.status === 400,
-    `status ${secondReversal.status} code=${errorCode(secondReversal.body) ?? 'n/a'}`,
+    'U-14 second refund is refused while the first is open',
+    secondRefund.status === 409 &&
+      errorCode(secondRefund.body) === 'TRANSACTION_REFUND_ALREADY_REQUESTED',
+    `status ${secondRefund.status} code=${errorCode(secondRefund.body) ?? 'n/a'}`,
   );
 
   return finishUatResult(result);

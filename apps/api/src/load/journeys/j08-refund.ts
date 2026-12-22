@@ -65,36 +65,6 @@ export async function runJourneyJ8(ctx: LoadContext): Promise<JourneyResult> {
     ],
   );
 
-  // -- reversal path (fresh confirmed transaction per iteration) ------------
-  await measureOp(ctx, result, 'reversal-request', CREATED, async () => {
-    const tx = await confirmFreshTransaction(ctx);
-    if (!tx) return { status: 500, latencyMs: 0 };
-    return httpCall(ctx.baseUrl, {
-      method: 'POST',
-      path: `/api/v1/merchant/transactions/${tx}/reversal-requests`,
-      token: world.merchantToken,
-      idempotencyKey: `j8-reversal-${randomSuffix()}`,
-      body: { reasonCode: 'CUSTOMER_REQUEST' },
-    });
-  });
-
-  await measureOp(ctx, result, 'reversal-request-read', OK, async () => {
-    const tx = await confirmFreshTransaction(ctx);
-    if (!tx) return { status: 500, latencyMs: 0 };
-    await httpCall(ctx.baseUrl, {
-      method: 'POST',
-      path: `/api/v1/merchant/transactions/${tx}/reversal-requests`,
-      token: world.merchantToken,
-      idempotencyKey: `j8-reversal-${randomSuffix()}`,
-      body: { reasonCode: 'CUSTOMER_REQUEST' },
-    });
-    return httpCall(ctx.baseUrl, {
-      method: 'GET',
-      path: `/api/v1/merchant/transactions/${tx}/reversal-request`,
-      token: world.merchantToken,
-    });
-  });
-
   // -- refund path (fresh confirmed transaction per iteration) --------------
   await measureOp(ctx, result, 'refund-request', CREATED, async () => {
     const tx = await confirmFreshTransaction(ctx);
@@ -125,7 +95,7 @@ export async function runJourneyJ8(ctx: LoadContext): Promise<JourneyResult> {
     });
   });
 
-  // -- storm: concurrent reversal, one key (tx C) --------------------------
+  // -- storm: concurrent refund, one key (tx C) --------------------------
   if (ctx.level !== 'L0') {
     const txC = await confirmFreshTransaction(ctx);
     if (!txC) {
@@ -136,12 +106,12 @@ export async function runJourneyJ8(ctx: LoadContext): Promise<JourneyResult> {
       });
       return finishJourneyResult(result);
     }
-    const stormKey = `j8-storm-reversal-${randomSuffix()}`;
+    const stormKey = `j8-storm-refund-${randomSuffix()}`;
     const stormed = await Promise.all(
       Array.from({ length: 20 }, () =>
         httpCall(ctx.baseUrl, {
           method: 'POST',
-          path: `/api/v1/merchant/transactions/${txC}/reversal-requests`,
+          path: `/api/v1/merchant/transactions/${txC}/refund-requests`,
           token: world.merchantToken,
           idempotencyKey: stormKey,
           body: { reasonCode: 'CUSTOMER_REQUEST' },
@@ -159,7 +129,7 @@ export async function runJourneyJ8(ctx: LoadContext): Promise<JourneyResult> {
     );
     const correctionCount = Number(correctionRows.rows[0]?.count ?? 0);
     result.assertions.push({
-      name: 'J8 20 concurrent reversals (one key) → exactly one correction request',
+      name: 'J8 20 concurrent refunds (one key) → exactly one correction request',
       pass: allOk && correctionCount === 1,
       detail: `statuses ${stormed.map((r) => r.status).join(',')}; correction_requests = ${correctionCount}`,
     });
@@ -178,7 +148,7 @@ export async function runJourneyJ8(ctx: LoadContext): Promise<JourneyResult> {
         randomSuffix(),
       );
       const mcpAfterExec = await mcpBalance(ctx, world.branchId);
-      // Reversal restores the MCP service fee (10% of 100.00 = 10.00).
+      // Refund restores the MCP service fee (10% of 100.00 = 10.00).
       const delta = Number(mcpAfterExec) - Number(mcpBeforeExec);
       result.assertions.push({
         name: 'J8 correction execution restores MCP fee exactly once (+10.00)',

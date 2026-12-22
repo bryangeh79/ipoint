@@ -5035,9 +5035,8 @@ function queryString<T>(options: T): string {
 /*  All monetary amounts are exact decimal strings passed through      */
 /*  untouched; JavaScript Number is never used for amounts. The        */
 /*  preview market context is the merchant's persisted `x-market-id`   */
-/*  header (the client never invents a market id). Reversal/refund     */
-/*  endpoints exist on the frozen controller but are intentionally     */
-/*  NOT exposed here (G-05(a) preview/confirm/receipt/history only).   */
+/*  header (the client never invents a market id). Full refund is the   */
+/*  only correction a merchant can request; reversals are read-only.    */
 /* ------------------------------------------------------------------ */
 
 /** GET /merchant/transactions — cursor-paged confirmed history. */
@@ -5101,6 +5100,103 @@ export interface MerchantTransactionListItemDto extends MerchantTransactionRecei
 export interface MerchantTransactionListPageDto {
   items: MerchantTransactionListItemDto[];
   nextCursor: string | null;
+}
+
+/** One refund (or historical reversal) request for a sale. */
+export interface MerchantCorrectionRequestDto {
+  transactionNumber: string;
+  requestType: 'REFUND' | 'REVERSAL';
+  status: 'REQUESTED' | 'EXECUTED' | 'REJECTED';
+  reasonCode: string;
+  reasonNote: string | null;
+  requestedAt: string;
+  executedAt: string | null;
+  rejectedAt: string | null;
+  /** What Finance wrote when declining; null in every other state. */
+  rejectionReason: string | null;
+}
+
+/** GET /merchant/transactions/:transactionNumber/correction-requests. */
+export interface MerchantCorrectionHistoryDto {
+  /** False while a request is open and after the sale was corrected. */
+  canRequestRefund: boolean;
+  /** Newest first. */
+  items: MerchantCorrectionRequestDto[];
+}
+
+/** POST /merchant/transactions/:transactionNumber/refund-requests. */
+export interface MerchantRefundRequest {
+  reasonCode: string;
+  reasonNote?: string;
+}
+
+/**
+ * Why approving a sale refund would fail right now. The decision endpoint
+ * returns the same codes with 409, and the request then stays open.
+ */
+export type AdminSaleRefundBlockCode =
+  | 'TRANSACTION_REFUND_MCP_ACCOUNT_CLOSED'
+  | 'TRANSACTION_REFUND_MEMBER_POINTS_INSUFFICIENT';
+
+export interface AdminPendingSaleRefundDto {
+  id: string;
+  transactionNumber: string;
+  merchantName: string;
+  branchName: string;
+  amount: string;
+  currency: string;
+  mcp: string;
+  reason: string;
+  reasonNote: string | null;
+  requestedAt: string;
+  blockedBy: AdminSaleRefundBlockCode | null;
+}
+
+/** GET /admin/sale-refunds/markets/:marketId/pending — oldest first, 50 a page. */
+export interface AdminPendingSaleRefundPageDto {
+  items: AdminPendingSaleRefundDto[];
+  /** Pass as `after` for the next page; null on the last page. */
+  nextCursor: string | null;
+}
+
+export interface AdminSaleRefundDecisionDto {
+  transactionNumber: string;
+  status: 'EXECUTED' | 'REJECTED';
+}
+
+export class AdminSaleRefundApiClient {
+  constructor(private readonly client: ApiClient) {}
+
+  async pending(
+    marketId: string,
+    after?: string,
+  ): Promise<AdminPendingSaleRefundPageDto> {
+    return (
+      await this.client.get<AdminPendingSaleRefundPageDto>(
+        `/admin/sale-refunds/markets/${encodeURIComponent(marketId)}/pending${after ? `?after=${encodeURIComponent(after)}` : ''}`,
+      )
+    ).data;
+  }
+
+  /** The merchant sees the reason when a refund is declined. */
+  async decide(
+    marketId: string,
+    refundId: string,
+    decision: 'approve' | 'reject',
+    reason: string,
+    proof: { stepUpToken: string; idempotencyKey: string },
+  ): Promise<AdminSaleRefundDecisionDto> {
+    return (
+      await this.client.post<AdminSaleRefundDecisionDto>(
+        `/admin/sale-refunds/markets/${encodeURIComponent(marketId)}/${encodeURIComponent(refundId)}/${decision}`,
+        { reason },
+        {
+          headers: { 'x-step-up-token': proof.stepUpToken },
+          idempotencyKey: proof.idempotencyKey,
+        },
+      )
+    ).data;
+  }
 }
 
 /** POST /merchant/transactions/preview — preview session request. */
@@ -5260,6 +5356,35 @@ export class MerchantTransactionApiClient {
         '/merchant/transactions/member-lookup',
         input,
         { marketId },
+      )
+    ).data;
+  }
+
+  /** Every refund or reversal request for a sale, newest first. Owner/Admin. */
+  async correctionRequests(
+    transactionNumber: string,
+  ): Promise<MerchantCorrectionHistoryDto> {
+    return (
+      await this.client.get<MerchantCorrectionHistoryDto>(
+        `/merchant/transactions/${encodeURIComponent(transactionNumber)}/correction-requests`,
+      )
+    ).data;
+  }
+
+  /**
+   * Request a full refund. Reuse the key only to retry the same submission; a
+   * new request after a declined one needs a new key.
+   */
+  async requestRefund(
+    transactionNumber: string,
+    input: MerchantRefundRequest,
+    idempotencyKey: string,
+  ): Promise<MerchantCorrectionRequestDto> {
+    return (
+      await this.client.post<MerchantCorrectionRequestDto>(
+        `/merchant/transactions/${encodeURIComponent(transactionNumber)}/refund-requests`,
+        input,
+        { idempotencyKey },
       )
     ).data;
   }

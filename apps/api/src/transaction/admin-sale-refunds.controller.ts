@@ -8,6 +8,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Inject,
   UseGuards,
   Headers,
@@ -44,8 +45,11 @@ export class AdminSaleRefundsController {
     marketScoped: true,
     stepUpRequired: false,
   })
-  pending(@Param('marketId', new ParseUUIDPipe()) marketId: string) {
-    return this.corrections.pendingRefunds(marketId);
+  pending(
+    @Param('marketId', new ParseUUIDPipe()) marketId: string,
+    @Query('after', new ParseUUIDPipe({ optional: true })) after?: string,
+  ) {
+    return this.corrections.pendingRefunds(marketId, after);
   }
 
   @Post(':refundId/:decision')
