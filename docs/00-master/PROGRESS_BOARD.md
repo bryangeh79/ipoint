@@ -8,13 +8,13 @@
 
 ## Workstreams (分工)
 
-| Workstream        | Scope                                                                   | Status | Now                                                                  |
-| ----------------- | ----------------------------------------------------------------------- | ------ | -------------------------------------------------------------------- |
-| 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Batch 1 checked on the combined code; Batch 2 rules wait for Bryan   |
-| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 进行中 | Batch 1 repairs done; waiting for the next assignment                |
-| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 进行中 | Batch 1 desktop package choice done; waiting for the next assignment |
-| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 进行中 | Batch 1 repair done; waiting for the next assignment                 |
-| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Batch 1 done; waiting for the Batch 2 rule decisions                 |
+| Workstream        | Scope                                                                   | Status | Now                                                                        |
+| ----------------- | ----------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------- |
+| 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Batch 2 rules approved (D-094) and assigned; end-to-end sale check follows |
+| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 待测试 | Batch 1 done; no Batch 2 work, next is the end-to-end check                |
+| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 进行中 | Batch 2: remove reversal, request a declined refund again                  |
+| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 进行中 | Batch 2: reward cap, sale limits, refund approval page                     |
+| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Batch 2: refund rules and package rate check                               |
 
 ## Open items before launch (上线前待办)
 
@@ -33,16 +33,16 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 | Admin market settings save sends no identity re-check, so the server is expected to refuse it (from code, not run) | ③     | 规划中 |
 | Admin unit suite fails at random in about one run of three; the same happened on the old code                      | ③     | 规划中 |
 
-### Batch 2: rules (需要 Bryan 定规则)
+### Batch 2: rules (Bryan 已批准，D-094)
 
 | Item                                                                                 | Owner | Status |
 | ------------------------------------------------------------------------------------ | ----- | ------ |
-| Total reward cap: Admin always saves "no cap", which checkout rejects ✔              | ③ ④   | 待决定 |
-| Packages without their own rate, and special-fee merchants, use the market-wide rate | ③ ④   | 待决定 |
-| Minimum and maximum sale amounts have no way to be set in the product ✔              | ③ ④   | 待决定 |
-| Reversal requests have no approval path and stay pending ✔                           | ② ③ ④ | 待决定 |
-| A declined refund cannot be requested again ✔                                        | ② ④   | 待决定 |
-| Refund fails when the member has already spent the awarded iPoint ✔                  | ④     | 待决定 |
+| Total reward cap: Admin always saves "no cap", which checkout rejects ✔              | ③ ④   | 进行中 |
+| Packages without their own rate, and special-fee merchants, use the market-wide rate | ③ ④   | 进行中 |
+| Minimum and maximum sale amounts have no way to be set in the product ✔              | ③ ④   | 进行中 |
+| Reversal requests have no approval path and stay pending ✔                           | ② ③ ④ | 进行中 |
+| A declined refund cannot be requested again ✔                                        | ② ④   | 进行中 |
+| Refund fails when the member has already spent the awarded iPoint ✔                  | ④     | 进行中 |
 
 ### Batch 3: open for real users (让真人能用)
 
@@ -70,6 +70,7 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 
 | Date       | Workstream | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ---------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-22 | 总控       | Bryan approved the six Batch 2 rules. They are recorded as D-094 in the decision log and assigned to the workstreams.                                                                                                                                                                                                                                                                                                                                                                                          |
 | 2026-12-22 | 总控       | Checked the five assigned Batch 1 repairs together at `268b69ea`. The full admin, merchant and member unit suites, the 45 new refund and reconciliation tests on a temporary PostgreSQL, and typecheck of all four apps passed. Full API suite, end-to-end browser suite and physical devices were not run.                                                                                                                                                                                                    |
 | 2026-12-22 | ④ 计算     | Commission reconciliation now compares each posting with what its sale, agent upgrade or refund should have produced. Normal two-generation commissions match; missing, extra, wrong-amount and wrong-person postings are reported, including a missing generation the old check passed. 20 new PostgreSQL tests plus the existing reconciliation and commission suites pass. Full API suite and browser not run.                                                                                              |
 | 2026-12-22 | ④ 计算     | Sale refund approval now has 25 backend tests on real PostgreSQL covering ledger effects, repeat and simultaneous decisions, rollback, and access checks. They found no defect and no product code changed. Existing transaction and commission suites pass.                                                                                                                                                                                                                                                   |
