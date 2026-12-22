@@ -625,7 +625,9 @@ test('BW-M1: member registration + OTP + login over the real API and UI', async 
     }
   });
   await page.getByLabel('Email').fill(uiEmail);
-  await page.getByLabel('Password', { exact: true }).fill('Ui-Registration-Password-123!');
+  await page
+    .getByLabel('Password', { exact: true })
+    .fill('Ui-Registration-Password-123!');
   await page.getByRole('button', { name: 'Log In' }).click();
   // Settle window for the login POST + post-login bootstrap (GET /members/me)
   // before asserting the fixed journey.
@@ -1901,7 +1903,7 @@ test('DELIVERY admin reconciliation and risk investigation from navigation', asy
   await page.screenshot({ path: test.info().outputPath('risk-review.png') });
 });
 
-test('DELIVERY merchant requests full corrections and revisits their status', async ({
+test('DELIVERY merchant requests a full refund and still sees a past reversal', async ({
   page,
   request,
 }) => {
@@ -1929,25 +1931,41 @@ test('DELIVERY merchant requests full corrections and revisits their status', as
       .getByRole('button', { name: 'Transaction requests', exact: true })
       .click();
   };
+  // Reversals can no longer be requested (D-094), so record an earlier one.
+  await database.pool.query(
+    `WITH sale AS (
+       UPDATE transactions SET status = 'REVERSAL_REQUESTED'
+       WHERE transaction_number = $1 RETURNING *
+     )
+     INSERT INTO correction_requests (
+       transaction_id, merchant_branch_id, market_id, request_type,
+       reason_code, requested_by_account_id, key_hash, payload_hash, response
+     )
+     SELECT id, merchant_branch_id, market_id, 'REVERSAL',
+       'CUSTOMER_REQUEST', merchant_account_id, $2, $2, '{}'::jsonb
+     FROM sale`,
+    [numbers[1], createHash('sha256').update(numbers[1]!).digest('hex')],
+  );
+  const submit = page.getByRole('button', { name: 'Submit refund request' });
   for (const [idx, kind] of (['refund', 'reversal'] as const).entries()) {
     const number = numbers[idx]!;
     await open(number);
-    await page.getByLabel('Request type').selectOption(kind);
-    await page.getByLabel('Reason code').fill('CUSTOMER_REQUEST');
-    await page
-      .getByLabel('Reason note (optional)')
-      .fill('Isolated delivery acceptance');
-    await page
-      .getByRole('button', { name: 'Submit ' + kind + ' request' })
-      .click();
     const state = page.getByRole('heading', {
       name: kind.toUpperCase() + ' · REQUESTED',
     });
+    if (kind === 'refund') {
+      await page.getByLabel('Reason code').fill('CUSTOMER_REQUEST');
+      await page
+        .getByLabel('Reason note (optional)')
+        .fill('Isolated delivery acceptance');
+      await expect(page.getByText(/reversal/i)).toHaveCount(0);
+      await submit.click();
+      await expect(state).toBeVisible();
+      await page.getByTestId('transaction-back-to-history').click();
+      await open(number);
+    }
     await expect(state).toBeVisible();
-    await page.getByTestId('transaction-back-to-history').click();
-    await open(number);
-    await expect(state).toBeVisible();
-    await expect(page.getByLabel('Request type')).toHaveCount(0);
+    await expect(submit).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath(kind + '.png') });
     await page.getByTestId('transaction-back-to-history').click();
   }
@@ -1960,7 +1978,7 @@ test('DELIVERY merchant requests full corrections and revisits their status', as
     await expect(
       page.getByText('Only a merchant owner or admin can manage requests.'),
     ).toBeVisible();
-    await expect(page.getByLabel('Request type')).toHaveCount(0);
+    await expect(submit).toHaveCount(0);
   } finally {
     await database.pool.query(
       "UPDATE merchant_account_access SET access_type='PRIMARY_OWNER' WHERE account_id=(SELECT id FROM accounts WHERE email=$1)",

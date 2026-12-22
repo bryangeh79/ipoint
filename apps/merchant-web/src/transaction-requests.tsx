@@ -6,7 +6,6 @@ import {
 import { Alert, Button, Card, FormField, Input, Textarea } from '@ipoint/ui';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, merchantTransactionApi } from './api/client';
-type Kind = 'refund' | 'reversal';
 interface Correction {
   requestType: 'REFUND' | 'REVERSAL';
   status: 'REQUESTED' | 'REJECTED' | 'EXECUTED';
@@ -14,7 +13,8 @@ interface Correction {
   reasonNote: string | null;
   requestedAt: string;
 }
-const kinds: Kind[] = ['refund', 'reversal'];
+// Reversals can no longer be requested; past ones stay visible (D-094).
+const recordedKinds = ['refund', 'reversal'] as const;
 export function TransactionRequests({
   number,
   onStatus,
@@ -28,7 +28,6 @@ export function TransactionRequests({
     canManage: boolean;
     requests: Correction[];
   }>();
-  const [kind, setKind] = useState<Kind>('refund');
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
@@ -49,7 +48,7 @@ export function TransactionRequests({
       const canManage = detail.canManageCorrections === true;
       const requests: Correction[] = [];
       if (canManage) {
-        for (const type of kinds) {
+        for (const type of recordedKinds) {
           try {
             requests.push(
               (
@@ -92,14 +91,14 @@ export function TransactionRequests({
     const reasonCode = String(form.get('reasonCode') ?? '').trim();
     const reasonNote = String(form.get('reasonNote') ?? '').trim();
     const body = { reasonCode, ...(reasonNote && { reasonNote }) };
-    const payload = JSON.stringify([number, kind, body]);
+    const payload = JSON.stringify([number, body]);
     if (attempt.current?.payload !== payload)
       attempt.current = { payload, key: createIdempotencyKey() };
     busy.current = true;
     setPending(true);
     setError(undefined);
     try {
-      await api.post<Correction>(path + '/' + kind + '-requests', body, {
+      await api.post<Correction>(path + '/refund-requests', body, {
         idempotencyKey: attempt.current.key,
       });
       attempt.current = undefined;
@@ -139,18 +138,16 @@ export function TransactionRequests({
       {state?.canManage && !state.eligible && state.requests.length === 0 && (
         <p>This transaction is ineligible for a new request.</p>
       )}
+      {state?.requests.some((r) => r.requestType === 'REVERSAL') && (
+        <p>
+          Reversals are no longer offered. This earlier request stays on record,
+          and a refund cannot be requested for the same sale. Contact iPoint if
+          you need help with it.
+        </p>
+      )}
       {state?.canManage && state.eligible && (
         <form onSubmit={submit}>
-          <FormField label="Request type" htmlFor="correction-kind">
-            <select
-              id="correction-kind"
-              value={kind}
-              onChange={(e) => setKind(e.target.value as Kind)}
-            >
-              <option value="refund">Full refund</option>
-              <option value="reversal">Full reversal</option>
-            </select>
-          </FormField>
+          <h4>Request a full refund</h4>
           <FormField label="Reason code" htmlFor="correction-reason">
             <Input
               id="correction-reason"
@@ -165,10 +162,11 @@ export function TransactionRequests({
             <Textarea id="correction-note" name="reasonNote" maxLength={500} />
           </FormField>
           <p>
-            This submits a request for the full transaction amount for review.
+            This submits a refund request for the full transaction amount for
+            review.
           </p>
           <Button type="submit" disabled={pending}>
-            {pending ? 'Submitting…' : 'Submit ' + kind + ' request'}
+            {pending ? 'Submitting…' : 'Submit refund request'}
           </Button>
         </form>
       )}
