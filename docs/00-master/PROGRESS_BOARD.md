@@ -8,13 +8,13 @@
 
 ## Workstreams (分工)
 
-| Workstream        | Scope                                                                   | Status | Now                                                             |
-| ----------------- | ----------------------------------------------------------------------- | ------ | --------------------------------------------------------------- |
-| 总控 Control room | Assignment, shared packages, combined plan                              | 待决定 | Four reviews combined below; waiting for Bryan to start batch 1 |
-| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 待决定 | Review done, no code changed                                    |
-| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 待决定 | Review done, no code changed                                    |
-| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 待决定 | Review done, no code changed                                    |
-| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 待决定 | Review done, no code changed                                    |
+| Workstream        | Scope                                                                   | Status | Now                                                                     |
+| ----------------- | ----------------------------------------------------------------------- | ------ | ----------------------------------------------------------------------- |
+| 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Batch 1 approved by Bryan and assigned; checking results as they arrive |
+| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 进行中 | Batch 1 repairs                                                         |
+| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 进行中 | Batch 1 repairs                                                         |
+| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 进行中 | Batch 1 repairs                                                         |
+| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Batch 1 repairs                                                         |
 
 ## Open items before launch (上线前待办)
 
