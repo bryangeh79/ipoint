@@ -1951,12 +1951,14 @@ test('DELIVERY merchant requests a full refund and still sees a past reversal', 
     const number = numbers[idx]!;
     await open(number);
     const state = page.getByRole('heading', {
-      name: kind.toUpperCase() + ' · REQUESTED',
+      name:
+        (kind === 'refund' ? 'Full refund' : 'Reversal') +
+        ' · Waiting for review',
     });
     if (kind === 'refund') {
-      await page.getByLabel('Reason code').fill('CUSTOMER_REQUEST');
+      await page.getByLabel('Refund reason').selectOption('CUSTOMER_REQUEST');
       await page
-        .getByLabel('Reason note (optional)')
+        .getByLabel('Explanation (optional)')
         .fill('Isolated delivery acceptance');
       await expect(page.getByText(/reversal/i)).toHaveCount(0);
       await submit.click();
@@ -3193,12 +3195,11 @@ multiCashTest(
       const refunded = numbers[1]!;
       await click(`View receipt ${refunded}`);
       await click('Transaction requests');
-      await page.getByLabel('Request type').selectOption('refund');
-      await page.getByLabel('Reason code').fill('CUSTOMER_REQUEST');
-      await page.getByLabel('Reason note (optional)').fill('MULTICASH-02');
+      await page.getByLabel('Refund reason').selectOption('CUSTOMER_REQUEST');
+      await page.getByLabel('Explanation (optional)').fill('MULTICASH-02');
       await click('Submit refund request');
       await expect(
-        page.getByRole('heading', { name: 'REFUND · REQUESTED' }),
+        page.getByRole('heading', { name: 'Full refund · Waiting for review' }),
       ).toBeVisible();
       expect(units((await mcpBalance()).available, 2)).toBe(balance);
       const refundWallet = await database.pool.query<{ pending: string }>(
@@ -3237,7 +3238,7 @@ multiCashTest(
       balance += 375n;
       await click('Refresh request status');
       await expect(
-        page.getByRole('heading', { name: 'REFUND · EXECUTED' }),
+        page.getByRole('heading', { name: 'Full refund · Completed' }),
       ).toBeVisible();
       await expect(
         page

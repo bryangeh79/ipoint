@@ -962,6 +962,27 @@ function ErrorState({ error, retry }: { error: unknown; retry: () => void }) {
   );
 }
 
+const packageRateMissing = {
+  title: 'iPoint rate is not set up',
+  detail:
+    'This service fee profile has no iPoint rate yet, so the sale cannot be recorded. Contact iPoint to set it up.',
+};
+/** Refusals the cashier can act on, by API code. */
+const checkoutErrors: Record<string, { title: string; detail: string }> = {
+  TRANSACTION_AMOUNT_BELOW_MINIMUM: {
+    title: 'Amount is too low',
+    detail:
+      'This amount is below the lowest sale allowed. Check the amount and correct it. Contact iPoint if it is right.',
+  },
+  TRANSACTION_AMOUNT_ABOVE_MAXIMUM: {
+    title: 'Amount is too high',
+    detail:
+      'This amount is above the highest sale allowed. Check the amount and correct it. Contact iPoint if it is right.',
+  },
+  TRANSACTION_PACKAGE_REWARD_RATE_MISSING: packageRateMissing,
+  TRANSACTION_REWARD_RULE_MISSING: packageRateMissing,
+};
+
 /**
  * Market-scope errors surfaced by the frozen transaction controller
  * (TRANSACTION_MARKET_MISMATCH / TRANSACTION_MARKET_SETTINGS_MISSING) are
@@ -974,6 +995,11 @@ function describeTransactionError(error: unknown): {
   detail: string;
 } {
   const described = describeApiError(error);
+  const checkout =
+    error instanceof ApiError
+      ? checkoutErrors[error.body.code ?? '']
+      : undefined;
+  if (checkout) return checkout;
   if (
     error instanceof ApiError &&
     (error.body.code === 'TRANSACTION_MARKET_MISMATCH' ||

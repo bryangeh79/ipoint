@@ -527,9 +527,7 @@ describe('TransactionsPage', () => {
     await waitFor(() => {
       expect(previewMock).toHaveBeenCalledTimes(1);
     });
-    expect(
-      screen.getByText('Check the highlighted information'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Amount is too low')).toBeInTheDocument();
     // fix the amount and retry with the same key
     await user.clear(screen.getByLabelText('Amount'));
     await user.type(screen.getByLabelText('Amount'), '120.50');
@@ -613,6 +611,28 @@ describe('TransactionsPage', () => {
     expect(screen.getByTestId('transaction-preview-form')).toBeInTheDocument();
     // the attempt key is retained for retry
     expect(previewMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['TRANSACTION_AMOUNT_BELOW_MINIMUM', 'Amount is too low'],
+    ['TRANSACTION_AMOUNT_ABOVE_MAXIMUM', 'Amount is too high'],
+    ['TRANSACTION_PACKAGE_REWARD_RATE_MISSING', 'iPoint rate is not set up'],
+  ])('explains %s in plain words', async (code, title) => {
+    previewMock.mockRejectedValueOnce(
+      new ApiError(400, { code, message: 'server wording' }),
+    );
+    renderTransactionsPage();
+    await user.click(
+      await screen.findByRole('button', { name: 'New transaction' }),
+    );
+    await user.type(screen.getByLabelText('Amount'), '120.50');
+    await user.type(screen.getByLabelText('Member QR token'), 'qr-1');
+    await user.click(
+      screen.getByRole('button', { name: 'Preview transaction' }),
+    );
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByText(/Contact iPoint/)).toBeInTheDocument();
+    expect(screen.queryByText('server wording')).not.toBeInTheDocument();
   });
 
   it('offers no export/download affordance and no reversal/refund actions', async () => {
