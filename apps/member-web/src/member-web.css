@@ -1313,6 +1313,11 @@
   margin-inline: auto;
 }
 
+.ip-merchant-discovery a.ip-button,
+.ip-merchant-detail a.ip-button {
+  text-decoration: none;
+}
+
 .ip-merchant-discovery > .ip-page-header {
   margin-block: 0;
 }

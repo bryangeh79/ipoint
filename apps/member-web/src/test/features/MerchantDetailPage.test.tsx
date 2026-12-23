@@ -15,8 +15,6 @@ vi.mock('react-i18next', () => {
     'merchants.pageTitle': 'Merchant Details',
     'merchants.open': 'Open',
     'merchants.closed': 'Closed',
-    'merchants.statusOnline': 'Online',
-    'merchants.statusOffline': 'Offline',
     'merchants.address': 'Address',
     'merchants.phone': 'Phone',
     'merchants.website': 'Website',
@@ -48,7 +46,7 @@ vi.mock('react-i18next', () => {
     'common.loading': 'Loading...',
   };
   const t = (k: string, o?: Record<string, unknown>) => {
-    const v = T[k] ?? k;
+    const v = T[k] ?? (o?.defaultValue as string | undefined) ?? k;
     return o
       ? v.replace(/\{(\w+)\}/g, (_, k2: string) => String(o[k2] ?? ''))
       : v;
@@ -66,8 +64,8 @@ function mockDetail(
     displayName: 'Test Merchant',
     branchName: 'Branch 1',
     category: { id: 'cat-1', code: 'food', name: 'Food' },
-    isOnline: true,
-    isOffline: false,
+    isOnline: false,
+    isOffline: true,
     logoUrl: 'https://example.com/logo.png',
     bannerUrl: 'https://example.com/banner.png',
     aboutUs: 'A great place to shop.',

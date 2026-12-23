@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Alert,
-  Badge,
   Button,
   Card,
   Drawer,
@@ -13,21 +12,10 @@ import {
   Select,
   Skeleton,
 } from '@ipoint/ui';
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  LayoutGrid,
-  MapPin,
-  Store,
-  X,
-} from 'lucide-react';
+import { Check, ChevronDown, LayoutGrid, MapPin, Store, X } from 'lucide-react';
 import { apiClient } from '../api/client';
-import { useStorefrontImage } from '../api/use-storefront-image';
-import {
-  formatDailyRewardRate,
-  publicHttpUrl,
-} from '../utils/merchantPresentation';
+import { MerchantResult } from '../components/MerchantResult';
+import { useCategoryName } from '../hooks/useCategoryName';
 import type {
   CategoryResponse,
   MerchantListItem,
@@ -47,6 +35,7 @@ const INDUSTRY_PREVIEW = 3;
 
 export function MerchantListPage() {
   const { t } = useTranslation();
+  const categoryName = useCategoryName();
   const [searchParams, setSearchParams] = useSearchParams();
   const committedQuery = searchParams.get('q') ?? '';
   const [searchQuery, setSearchQuery] = useState(committedQuery);
@@ -228,7 +217,7 @@ export function MerchantListPage() {
       if (group) group.stores.push(merchant);
       else
         byCategory.set(category.code, {
-          name: category.name,
+          name: categoryName(category),
           stores: [merchant],
         });
     }
@@ -249,7 +238,18 @@ export function MerchantListPage() {
 
   return (
     <div className="ip-merchant-discovery">
-      <PageHeader title={t('merchants.title')} />
+      <PageHeader
+        title={t('merchants.title')}
+        actions={
+          <Link
+            to="/merchants/nearby"
+            className="ip-button ip-button--secondary ip-button--md"
+          >
+            <MapPin size={16} aria-hidden="true" />
+            {t('merchants.nearby')}
+          </Link>
+        }
+      />
 
       {!online && (
         <Alert tone="warning" title={t('errors.offline')}>
@@ -279,12 +279,13 @@ export function MerchantListPage() {
               >
                 <LayoutGrid size={16} aria-hidden="true" />
                 <span>
-                  {selectedCategory?.name ??
-                    t(
-                      categoryFilter
-                        ? 'merchants.categorySelected'
-                        : 'merchants.categoryAll',
-                    )}
+                  {selectedCategory
+                    ? categoryName(selectedCategory)
+                    : t(
+                        categoryFilter
+                          ? 'merchants.categorySelected'
+                          : 'merchants.categoryAll',
+                      )}
                 </span>
                 <ChevronDown size={14} aria-hidden="true" />
               </Button>
@@ -355,7 +356,7 @@ export function MerchantListPage() {
               ) : (
                 <Store size={16} aria-hidden="true" />
               )}
-              <span>{category.name}</span>
+              <span>{categoryName(category)}</span>
             </Button>
           ))}
         </div>
@@ -552,105 +553,5 @@ export function MerchantListPage() {
         </div>
       )}
     </div>
-  );
-}
-
-function MerchantResult({
-  merchant,
-  returnState,
-  compact = false,
-}: {
-  merchant: MerchantListItem;
-  returnState: { merchantListSearch: string };
-  compact?: boolean;
-}) {
-  const { t } = useTranslation();
-  const [failedImage, setFailedImage] = useState<string | null>(null);
-  const approvedImage = useStorefrontImage(merchant.storefrontThumbnailId);
-  const image = approvedImage ?? publicHttpUrl(merchant.thumbnailUrl);
-  const reward = formatDailyRewardRate(merchant.dailyRewardRate);
-  const branchName =
-    merchant.branchName !== merchant.displayName ? merchant.branchName : '';
-  const channelLabel =
-    merchant.isOnline && merchant.isOffline
-      ? t('merchants.channelBoth')
-      : merchant.isOnline
-        ? t('merchants.channelOnline')
-        : merchant.isOffline
-          ? t('merchants.channelInStore')
-          : null;
-  const descriptionId = useId();
-
-  return (
-    <Link
-      className={`ip-card ip-card--interactive ip-merchant-card${compact ? ' ip-merchant-card--compact' : ''}`}
-      to={`/merchants/${encodeURIComponent(merchant.merchantId)}`}
-      state={returnState}
-      aria-label={`${merchant.displayName}${branchName ? ` - ${branchName}` : ''}`}
-      aria-describedby={descriptionId}
-    >
-      <div className="ip-merchant-card__media" aria-hidden="true">
-        {image && image !== failedImage ? (
-          <img
-            src={image}
-            alt=""
-            loading="lazy"
-            onError={() => setFailedImage(image)}
-          />
-        ) : (
-          <Store size={26} />
-        )}
-      </div>
-      <div className="ip-merchant-card__info">
-        <strong className="ip-merchant-card__name">
-          {merchant.displayName}
-        </strong>
-        {branchName && (
-          <span className="ip-merchant-card__branch">{branchName}</span>
-        )}
-        <div id={descriptionId} className="ip-merchant-card__details">
-          {merchant.category && (
-            <span className="ip-merchant-card__category">
-              {merchant.category.name}
-            </span>
-          )}
-          {!compact && reward && (
-            <span className="ip-merchant-card__reward">
-              <strong>{reward}</strong> {t('merchants.dailyReward')}
-            </span>
-          )}
-          {!compact &&
-            (channelLabel ||
-              merchant.openNow === 'OPEN' ||
-              merchant.openNow === 'CLOSED' ||
-              merchant.distance !== undefined) && (
-              <div className="ip-merchant-card__meta">
-                {channelLabel && <span>{channelLabel}</span>}
-                {merchant.openNow === 'OPEN' && (
-                  <Badge tone="success">{t('merchants.open')}</Badge>
-                )}
-                {merchant.openNow === 'CLOSED' && (
-                  <Badge tone="neutral">{t('merchants.closed')}</Badge>
-                )}
-                {merchant.distance !== undefined && (
-                  <span className="ip-merchant-card__distance">
-                    <MapPin size={13} aria-hidden="true" />
-                    {t('merchants.distanceKm', {
-                      distance: merchant.distance.toFixed(1),
-                    })}
-                  </span>
-                )}
-              </div>
-            )}
-        </div>
-      </div>
-      {!compact && (
-        <ChevronRight
-          className="ip-merchant-card__action"
-          size={18}
-          aria-hidden="true"
-        />
-      )}
-    </Link>
   );
 }

@@ -28,8 +28,10 @@ import { useStorefrontImage } from '../api/use-storefront-image';
 import {
   formatDailyRewardRate,
   formatMerchantAddress,
+  merchantChannelKey,
   publicHttpUrl,
 } from '../utils/merchantPresentation';
+import { useCategoryName } from '../hooks/useCategoryName';
 import type { MerchantDetailResponse } from '../api/types';
 
 type FetchState = 'loading' | 'success' | 'error';
@@ -59,6 +61,7 @@ function StorefrontItemImage({ id, title }: { id: string; title: string }) {
 
 export function MerchantDetailPage() {
   const { t } = useTranslation();
+  const categoryName = useCategoryName();
   const navigate = useNavigate();
   const location = useLocation();
   const { id: merchantId } = useParams<{ id: string }>();
@@ -140,13 +143,30 @@ export function MerchantDetailPage() {
   }, []);
 
   const handleBack = useCallback(() => {
-    const state = location.state as { merchantListSearch?: unknown } | null;
+    const state = location.state as {
+      merchantListSearch?: unknown;
+      nearbySearch?: unknown;
+    } | null;
+    if (typeof state?.nearbySearch === 'string') {
+      void navigate({
+        pathname: '/merchants/nearby',
+        search: state.nearbySearch,
+      });
+      return;
+    }
     const search =
       typeof state?.merchantListSearch === 'string'
         ? state.merchantListSearch
         : '';
     void navigate({ pathname: '/merchants', search });
   }, [navigate, location.state]);
+
+  const backLabel = t(
+    typeof (location.state as { nearbySearch?: unknown } | null)
+      ?.nearbySearch === 'string'
+      ? 'merchants.backToNearby'
+      : 'merchants.backToMerchants',
+  );
 
   const openNowBadge = () => {
     if (!merchant) return null;
@@ -168,7 +188,7 @@ export function MerchantDetailPage() {
               variant="ghost"
               size="sm"
               onClick={handleBack}
-              aria-label={t('merchants.backToMerchants')}
+              aria-label={backLabel}
             >
               <ArrowLeft size={18} />
             </Button>
@@ -199,7 +219,7 @@ export function MerchantDetailPage() {
               variant="ghost"
               size="sm"
               onClick={handleBack}
-              aria-label={t('merchants.backToMerchants')}
+              aria-label={backLabel}
             >
               <ArrowLeft size={18} />
             </Button>
@@ -212,7 +232,7 @@ export function MerchantDetailPage() {
             description={t('merchants.merchantNotFoundDescription')}
             action={
               <Button variant="secondary" onClick={handleBack}>
-                {t('merchants.backToMerchants')}
+                {backLabel}
               </Button>
             }
           />
@@ -267,6 +287,8 @@ export function MerchantDetailPage() {
     : merchant.category
       ? [merchant.category]
       : [];
+  const channel = merchantChannelKey(merchant);
+  const onlineOnly = merchant.isOnline && !merchant.isOffline;
   const branchName =
     merchant.branchName !== merchant.displayName ? merchant.branchName : '';
 
@@ -282,7 +304,7 @@ export function MerchantDetailPage() {
         onClick={handleBack}
       >
         <ArrowLeft size={18} aria-hidden="true" />
-        {t('merchants.backToMerchants')}
+        {backLabel}
       </Button>
       <Card className="ip-merchant-detail__header">
         {hero && (
@@ -321,16 +343,11 @@ export function MerchantDetailPage() {
             <div className="ip-merchant-detail__badges">
               {categories.map((category) => (
                 <Badge key={category.id} tone="neutral">
-                  {category.name}
+                  {categoryName(category)}
                 </Badge>
               ))}
               {openNowBadge()}
-              {merchant.isOnline && !merchant.isOffline && (
-                <Badge tone="success">{t('merchants.statusOnline')}</Badge>
-              )}
-              {!merchant.isOnline && merchant.isOffline && (
-                <Badge tone="neutral">{t('merchants.statusOffline')}</Badge>
-              )}
+              {channel && <Badge tone="neutral">{t(channel)}</Badge>}
             </div>
           </div>
         </div>
@@ -346,41 +363,43 @@ export function MerchantDetailPage() {
         )}
       </Card>
 
-      <Card className="ip-merchant-detail__section ip-merchant-detail__location">
-        <h2 className="ip-merchant-detail__section-title">
-          {t('merchants.address')}
-        </h2>
-        <div className="ip-merchant-detail__info-grid">
-          <div className="ip-merchant-detail__info-item">
-            <MapPin size={16} aria-hidden="true" />
-            <span>{address || t('merchants.noAddress')}</span>
+      {!onlineOnly && (
+        <Card className="ip-merchant-detail__section ip-merchant-detail__location">
+          <h2 className="ip-merchant-detail__section-title">
+            {t('merchants.address')}
+          </h2>
+          <div className="ip-merchant-detail__info-grid">
+            <div className="ip-merchant-detail__info-item">
+              <MapPin size={16} aria-hidden="true" />
+              <span>{address || t('merchants.noAddress')}</span>
+            </div>
           </div>
-        </div>
-        {mapsUrl && (
-          <div className="ip-merchant-detail__direction-buttons">
-            <a
-              href={mapsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ip-button ip-button--primary ip-button--md ip-merchant-detail__directions"
-            >
-              <Navigation size={17} aria-hidden="true" />
-              {t('merchants.getDirections')}{' '}
-              <span>{t('merchants.googleMaps')}</span>
-            </a>
-            {wazeUrl && (
+          {mapsUrl && (
+            <div className="ip-merchant-detail__direction-buttons">
               <a
-                href={wazeUrl}
+                href={mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="ip-button ip-button--secondary ip-button--md"
+                className="ip-button ip-button--primary ip-button--md ip-merchant-detail__directions"
               >
-                {t('merchants.waze')}
+                <Navigation size={17} aria-hidden="true" />
+                {t('merchants.getDirections')}{' '}
+                <span>{t('merchants.googleMaps')}</span>
               </a>
-            )}
-          </div>
-        )}
-      </Card>
+              {wazeUrl && (
+                <a
+                  href={wazeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ip-button ip-button--secondary ip-button--md"
+                >
+                  {t('merchants.waze')}
+                </a>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
 
       {(merchant.phone || website || merchant.email) && (
         <Card className="ip-merchant-detail__section">

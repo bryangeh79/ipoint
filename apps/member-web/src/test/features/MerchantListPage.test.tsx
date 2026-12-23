@@ -40,9 +40,6 @@ vi.mock('react-i18next', () => {
     'merchants.clearFilters': 'Clear filters',
     'merchants.marketEmpty': 'No merchants are listed in this market yet.',
     'merchants.loadMoreError': 'Could not load more merchants',
-    'merchants.statusAll': 'All Status',
-    'merchants.statusOnline': 'Online',
-    'merchants.statusOffline': 'Offline',
     'merchants.open': 'Open',
     'merchants.closed': 'Closed',
     'merchants.loadError': 'Failed to load merchants',
@@ -61,7 +58,7 @@ vi.mock('react-i18next', () => {
     'common.loading': 'Loading...',
   };
   const t = (k: string, o?: Record<string, unknown>) => {
-    const v = T[k] ?? k;
+    const v = T[k] ?? (o?.defaultValue as string | undefined) ?? k;
     return o
       ? v.replace(/\{(\w+)\}/g, (_, k2: string) => String(o[k2] ?? ''))
       : v;
@@ -396,9 +393,7 @@ describe('MerchantListPage — category filter', () => {
     ).toHaveValue('offline');
     await userEvent.click(food);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Food' }),
-    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Food' })).toBeVisible();
     expect(request).toHaveBeenLastCalledWith(
       '/members/merchants?page=1&pageSize=20&category=food&isOffline=true',
       expect.any(Object),

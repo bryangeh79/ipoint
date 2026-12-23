@@ -27,7 +27,16 @@ import {
 } from './discovery.types.js';
 import { readStoreRewardRates } from './store-reward-rates.js';
 
-const APPROXIMATE_KM_PER_DEGREE = 111.32;
+/** A little under the shortest degree, so a search area is never too small. */
+const MIN_KM_PER_DEGREE = 110;
+const EARTH_DIAMETER_KM = 12742;
+
+/** Stores `b` that members may see, if they also sell something. */
+const VISIBLE_STORE_SQL = `b.status = 'ACTIVE'
+        and b.is_publicly_visible = true`;
+
+/** Where members can visit store `b`; nowhere if it only sells online. */
+const VISIT_POINT_SQL = '(case when b.is_offline then b.coordinates end)';
 
 interface CurrentMarketContext {
   id: string;
@@ -201,11 +210,20 @@ export class DiscoveryService {
   async getCategories(accountId: string): Promise<CategoryResponse[]> {
     const market = await this.resolveCurrentMarket(accountId);
     const result = await this.database.pool.query<CategoryResponse>(
-      `select id, code, name, sort_order as "sortOrder"
-         from merchant_categories
-        where market_id = $1
-          and is_active = true
-        order by sort_order, lower(name), id`,
+      `select c.id, c.code, c.name, c.sort_order as "sortOrder"
+         from merchant_categories c
+        where c.market_id = $1
+          and c.is_active = true
+          and exists (
+            select 1
+              from merchant_branch_categories bc
+              join merchant_branches b on b.id = bc.merchant_branch_id
+              join merchant_profiles mp on mp.merchant_branch_id = b.id
+             where bc.category_id = c.id
+               and ${VISIBLE_STORE_SQL}
+               and exists (${STORE_OFFERS_SQL})
+          )
+        order by c.sort_order, lower(c.name), c.id`,
       [market.id],
     );
     return result.rows;
@@ -372,11 +390,7 @@ export class DiscoveryService {
       values.push(value);
       return `$${values.length}`;
     };
-    const conditions = [
-      'b.market_id = $1',
-      "b.status = 'ACTIVE'",
-      'b.is_publicly_visible = true',
-    ];
+    const conditions = ['b.market_id = $1', VISIBLE_STORE_SQL];
 
     if (merchantId) {
       const ref = addValue(merchantId);
@@ -433,31 +447,30 @@ export class DiscoveryService {
       )`);
     }
 
-    let longitudeRef: string | undefined;
-    let latitudeRef: string | undefined;
+    let distanceExpression: string | undefined;
     if (filters.longitude !== undefined && filters.latitude !== undefined) {
-      longitudeRef = addValue(filters.longitude);
-      latitudeRef = addValue(filters.latitude);
+      const longitude = `${addValue(filters.longitude)}::double precision`;
+      const latitude = `${addValue(filters.latitude)}::double precision`;
+      distanceExpression = this.distanceSql(longitude, latitude);
       if (filters.radius !== undefined) {
-        const radiusDegreesRef = addValue(
-          filters.radius / APPROXIMATE_KM_PER_DEGREE,
-        );
-        conditions.push('b.coordinates is not null');
+        const north = filters.radius / MIN_KM_PER_DEGREE;
+        const farthest = Math.min(Math.abs(filters.latitude) + north, 89);
+        const east = north / Math.cos((farthest * Math.PI) / 180);
+        // The box can use the location index; the distance is then exact.
         conditions.push(
-          `b.coordinates <@ circle(point(${longitudeRef}, ${latitudeRef}), ${radiusDegreesRef})`,
+          'b.is_offline = true',
+          `b.coordinates <@ box(
+            point(${longitude} - ${addValue(east)}::double precision, ${latitude} - ${addValue(north)}::double precision),
+            point(${longitude} + ${addValue(east)}::double precision, ${latitude} + ${addValue(north)}::double precision))`,
+          `${distanceExpression} <= ${addValue(filters.radius)}::double precision`,
         );
       }
     }
 
-    const distanceExpression =
-      longitudeRef && latitudeRef
-        ? `round(((b.coordinates <-> point(${longitudeRef}, ${latitudeRef})) * ${APPROXIMATE_KM_PER_DEGREE})::numeric, 3)::double precision`
-        : 'null::double precision';
     const orderBy = this.orderBySql(
       filters.sort ?? 'relevance',
       queryRef,
-      longitudeRef,
-      latitudeRef,
+      distanceExpression,
     );
 
     const result = await this.database.pool.query<DiscoveryRow>(
@@ -470,7 +483,7 @@ export class DiscoveryService {
          coalesce(all_categories.categories, '[]'::jsonb) as categories,
          b.is_online,
          b.is_offline,
-         ${distanceExpression} as distance,
+         ${distanceExpression ? `round((${distanceExpression})::numeric, 3)::double precision` : 'null::double precision'} as distance,
          packages.packages,
          mp.logo_url,
          mp.banner_url,
@@ -486,8 +499,8 @@ export class DiscoveryService {
          (select item.id from merchant_storefront_versions item
            where item.branch_id = b.id and item.status = 'PUBLISHED' and item.kind IN ('AVATAR', 'BANNER')
            order by (item.kind = 'AVATAR') desc limit 1) as storefront_thumbnail_id,
-         case when b.coordinates is null then null else b.coordinates[0] end as longitude,
-         case when b.coordinates is null then null else b.coordinates[1] end as latitude
+         ${VISIT_POINT_SQL}[0] as longitude,
+         ${VISIT_POINT_SQL}[1] as latitude
        from merchant_branches b
        join merchant_groups mg on mg.id = b.merchant_group_id
        join merchant_profiles mp on mp.merchant_branch_id = b.id
@@ -555,14 +568,23 @@ export class DiscoveryService {
     return result.rows;
   }
 
+  /** Kilometres over the earth's surface to a store that can be visited. */
+  private distanceSql(longitude: string, latitude: string): string {
+    const storeLongitude = `${VISIT_POINT_SQL}[0]`;
+    const storeLatitude = `${VISIT_POINT_SQL}[1]`;
+    return `${EARTH_DIAMETER_KM} * asin(least(1, sqrt(
+      sin(radians(${storeLatitude} - ${latitude}) / 2) ^ 2
+      + cos(radians(${latitude})) * cos(radians(${storeLatitude}))
+        * sin(radians(${storeLongitude} - ${longitude}) / 2) ^ 2)))`;
+  }
+
   private orderBySql(
     sort: SortOption,
     queryRef?: string,
-    longitudeRef?: string,
-    latitudeRef?: string,
+    distanceExpression?: string,
   ): string {
-    if (sort === 'distance' && longitudeRef && latitudeRef) {
-      return `b.coordinates <-> point(${longitudeRef}, ${latitudeRef}), lower(b.name), b.id`;
+    if (sort === 'distance' && distanceExpression) {
+      return `${distanceExpression}, lower(b.name), b.id`;
     }
     if (sort === 'newest') {
       return 'b.created_at desc, lower(b.name), b.id';

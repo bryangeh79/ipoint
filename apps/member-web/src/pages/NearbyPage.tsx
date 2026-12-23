@@ -1,452 +1,327 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  PageHeader,
-  Card,
-  Badge,
   Alert,
   Button,
   EmptyState,
-  Skeleton,
-  Select,
   FormField,
+  PageHeader,
+  Select,
+  Skeleton,
 } from '@ipoint/ui';
-import {
-  MapPin,
-  Store,
-  Navigation,
-  ChevronRight,
-  Crosshair,
-} from 'lucide-react';
+import { MapPin, Navigation } from 'lucide-react';
 import { apiClient } from '../api/client';
-import { useAbortController } from '../hooks/useAbortController';
+import { MerchantResult } from '../components/MerchantResult';
+import { useCategoryName } from '../hooks/useCategoryName';
 import type {
+  CategoryResponse,
   MerchantListItem,
   PaginatedResponse,
-  CategoryResponse,
-  OpenNowStatus,
 } from '../api/types';
 
+const RADIUS_OPTIONS = [1, 3, 5, 10, 25, 50];
+const DEFAULT_RADIUS = 5;
+const PAGE_SIZE = 20;
+
+type LocationProblem = 'denied' | 'unavailable' | 'timeout';
 type FetchState =
-  | 'idle'
-  | 'getting-location'
   | 'loading'
   | 'success'
   | 'error'
-  | 'denied'
-  | 'unavailable'
-  | 'timeout';
+  | 'loading-more'
+  | 'page-error';
 
-interface CoordState {
-  latitude: number;
-  longitude: number;
+const PROBLEM_TEXT = {
+  denied: ['nearby.noLocationAccess', 'nearby.noLocationAccessDescription'],
+  unavailable: [
+    'nearby.locationUnavailable',
+    'nearby.locationUnavailableDescription',
+  ],
+  timeout: ['nearby.locationTimeout', 'nearby.locationTimeoutDescription'],
+} as const;
+
+function locationProblem(error: GeolocationPositionError): LocationProblem {
+  if (error.code === error.PERMISSION_DENIED) return 'denied';
+  return error.code === error.TIMEOUT ? 'timeout' : 'unavailable';
 }
 
 export function NearbyPage() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const abortController = useAbortController();
+  const categoryName = useCategoryName();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const category = searchParams.get('category') ?? '';
+  const requestedRadius = Number(searchParams.get('radius'));
+  const radius = RADIUS_OPTIONS.includes(requestedRadius)
+    ? requestedRadius
+    : DEFAULT_RADIUS;
 
-  const [fetchState, setFetchState] = useState<FetchState>('idle');
-  const [merchants, setMerchants] = useState<MerchantListItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [coords, setCoords] = useState<CoordState | null>(null);
-  const [categoryFilter, setCategoryFilter] = useState('');
+  // The member's position stays in memory and is never stored.
+  const [position, setPosition] = useState<GeolocationCoordinates | null>(null);
+  const [problem, setProblem] = useState<LocationProblem | null>(null);
+  const [locationAttempt, setLocationAttempt] = useState(0);
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
-  const [radius, setRadius] = useState(5);
-
-  const watchIdRef = useRef<number | null>(null);
-  const mountedRef = useRef(true);
+  const [result, setResult] =
+    useState<PaginatedResponse<MerchantListItem> | null>(null);
+  const [fetchState, setFetchState] = useState<FetchState>('loading');
+  const pendingRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  // Load categories
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const response = await apiClient.get<CategoryResponse[]>(
-          '/members/merchant-categories',
-          { signal: abortController.signal },
-        );
-        if (mountedRef.current) {
-          setCategories(response.data);
-        }
-      } catch {
-        // Non-critical
-      }
-    };
-    void load();
-  }, [abortController]);
-
-  // Get location
-  const requestLocation = useCallback(() => {
-    if (!navigator.geolocation) {
-      if (mountedRef.current) {
-        setFetchState('unavailable');
-      }
+    if (!('geolocation' in navigator)) {
+      setProblem('unavailable');
       return;
     }
-
-    setFetchState('getting-location');
-
-    // Check permission state
-    navigator.permissions
-      ?.query({ name: 'geolocation' })
-      .then((permState) => {
-        if (permState.state === 'denied') {
-          if (mountedRef.current) {
-            setFetchState('denied');
-          }
-          return;
-        }
-      })
-      .catch(() => {
-        // Permission API not supported — continue anyway
-      });
-
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (position) => {
-        if (!mountedRef.current) return;
-        const { latitude, longitude } = position.coords;
-        setCoords({ latitude, longitude });
-        setFetchState('loading');
-        void fetchNearbyMerchants(latitude, longitude);
+    let current = true;
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        if (current) setPosition(coords);
       },
-      (geoError) => {
-        if (!mountedRef.current) return;
-        switch (geoError.code) {
-          case geoError.PERMISSION_DENIED:
-            setFetchState('denied');
-            break;
-          case geoError.POSITION_UNAVAILABLE:
-            setFetchState('unavailable');
-            break;
-          case geoError.TIMEOUT:
-            setFetchState('timeout');
-            break;
-          default:
-            setFetchState('unavailable');
-        }
+      (error) => {
+        if (current) setProblem(locationProblem(error));
       },
-      {
-        enableHighAccuracy: false,
-        timeout: 15000,
-        maximumAge: 300000, // 5 min cache
-      },
+      { enableHighAccuracy: false, timeout: 15_000, maximumAge: 300_000 },
     );
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      current = false;
+    };
+  }, [locationAttempt]);
 
-  // Fetch nearby merchants
-  const fetchNearbyMerchants = useCallback(
-    async (latitude: number, longitude: number) => {
-      setError(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void apiClient
+      .get<
+        CategoryResponse[]
+      >('/members/merchant-categories', { signal: controller.signal })
+      .then(
+        ({ data }) => {
+          if (!controller.signal.aborted) setCategories(data);
+        },
+        () => {
+          // Nearby works without the category filter.
+        },
+      );
+    return () => controller.abort();
+  }, []);
+
+  const fetchMerchants = useCallback(
+    async (page: number) => {
+      if (!position) return;
+      const append = page > 1;
+      pendingRequest.current?.abort();
+      const controller = new AbortController();
+      pendingRequest.current = controller;
+      setFetchState(append ? 'loading-more' : 'loading');
+
+      const params = new URLSearchParams({
+        latitude: String(position.latitude),
+        longitude: String(position.longitude),
+        radius: String(radius),
+        page: String(page),
+        pageSize: String(PAGE_SIZE),
+      });
+      if (category) params.set('category', category);
       try {
-        const params = new URLSearchParams();
-        params.set('latitude', String(latitude));
-        params.set('longitude', String(longitude));
-        params.set('radius', String(radius));
-        params.set('page', '1');
-        params.set('pageSize', '50');
-        if (categoryFilter) {
-          params.set('category', categoryFilter);
-        }
-
-        const response = await apiClient.get<
+        const { data } = await apiClient.get<
           PaginatedResponse<MerchantListItem>
         >(`/members/merchants/nearby?${params.toString()}`, {
-          signal: abortController.signal,
+          signal: controller.signal,
         });
-
-        if (mountedRef.current) {
-          setMerchants(response.data.items);
-          setFetchState('success');
-        }
-      } catch (err: unknown) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (mountedRef.current) {
-          setError(t('nearby.loadError'));
-          setFetchState('error');
-        }
+        if (controller.signal.aborted) return;
+        setResult((previous) =>
+          append && previous
+            ? { ...data, items: [...previous.items, ...data.items] }
+            : data,
+        );
+        setFetchState('success');
+      } catch {
+        if (!controller.signal.aborted)
+          setFetchState(append ? 'page-error' : 'error');
       }
     },
-    [radius, categoryFilter, abortController, t],
+    [position, radius, category],
   );
 
-  // Initial location request
   useEffect(() => {
-    requestLocation();
-    return () => {
-      if (watchIdRef.current !== null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-        watchIdRef.current = null;
-      }
-    };
-  }, [requestLocation]);
+    void fetchMerchants(1);
+    return () => pendingRequest.current?.abort();
+  }, [fetchMerchants]);
 
-  // Re-fetch when radius or category changes
-  const refreshWithFilters = useCallback(() => {
-    if (coords) {
-      setFetchState('loading');
-      void fetchNearbyMerchants(coords.latitude, coords.longitude);
-    }
-  }, [coords, fetchNearbyMerchants]);
+  function updateFilter(field: 'category' | 'radius', value: string) {
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (value) next.set(field, value);
+        else next.delete(field);
+        return next;
+      },
+      { replace: true },
+    );
+  }
 
-  useEffect(() => {
-    if (coords && (fetchState === 'success' || fetchState === 'loading')) {
-      void fetchNearbyMerchants(coords.latitude, coords.longitude);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [radius, categoryFilter]);
-
-  const handleMerchantClick = useCallback(
-    (merchantId: string) => {
-      void navigate(`/merchants/${encodeURIComponent(merchantId)}`);
-    },
-    [navigate],
+  const browseAll = (
+    <Link to="/merchants" className="ip-button ip-button--ghost ip-button--md">
+      {t('nearby.browseAll')}
+    </Link>
   );
 
-  const openNowBadge = (openNow: OpenNowStatus | undefined) => {
-    if (openNow === 'OPEN')
-      return <Badge tone="success">{t('merchants.open')}</Badge>;
-    if (openNow === 'CLOSED')
-      return <Badge tone="neutral">{t('merchants.closed')}</Badge>;
-    return null;
-  };
-
-  // Render loading location
-  if (fetchState === 'getting-location') {
+  if (problem) {
+    const [title, description] = PROBLEM_TEXT[problem];
     return (
-      <>
-        <PageHeader title={t('nearby.title')} />
-        <Card>
-          <div className="ip-nearby-loading">
-            <Skeleton width="100%" height="80px" />
-            <Skeleton width="100%" height="80px" />
-            <Skeleton width="100%" height="80px" />
-            <p className="ip-nearby-loading__text">
-              <Crosshair size={16} aria-hidden="true" />
-              {t('nearby.loadingLocation')}
-            </p>
-          </div>
-        </Card>
-      </>
-    );
-  }
-
-  // Permission denied
-  if (fetchState === 'denied') {
-    return (
-      <>
+      <div className="ip-merchant-discovery">
         <PageHeader title={t('nearby.title')} />
         <EmptyState
-          icon={<MapPin size={48} />}
-          title={t('nearby.noLocationAccess')}
-          description={t('nearby.noLocationAccessDescription')}
-        />
-      </>
-    );
-  }
-
-  // Unavailable
-  if (fetchState === 'unavailable') {
-    return (
-      <>
-        <PageHeader title={t('nearby.title')} />
-        <EmptyState
-          icon={<Navigation size={48} />}
-          title={t('nearby.locationUnavailable')}
-          description={t('nearby.locationUnavailableDescription')}
+          icon={
+            problem === 'denied' ? (
+              <MapPin size={34} aria-hidden="true" />
+            ) : (
+              <Navigation size={34} aria-hidden="true" />
+            )
+          }
+          title={t(title)}
+          description={t(description)}
           action={
-            <Button variant="secondary" onClick={requestLocation}>
-              {t('nearby.retryLocation')}
-            </Button>
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setProblem(null);
+                  setLocationAttempt((attempt) => attempt + 1);
+                }}
+              >
+                {t('nearby.retryLocation')}
+              </Button>
+              {browseAll}
+            </>
           }
         />
-      </>
+      </div>
     );
   }
 
-  // Timeout
-  if (fetchState === 'timeout') {
-    return (
-      <>
-        <PageHeader title={t('nearby.title')} />
-        <EmptyState
-          icon={<Navigation size={48} />}
-          title={t('nearby.locationTimeout')}
-          description={t('nearby.locationTimeoutDescription')}
-          action={
-            <Button variant="secondary" onClick={requestLocation}>
-              {t('nearby.retryLocation')}
-            </Button>
-          }
-        />
-      </>
-    );
-  }
+  const list =
+    fetchState === 'loading' || fetchState === 'error' ? null : result;
 
-  // Loading merchants
-  if (fetchState === 'loading') {
-    return (
-      <>
-        <PageHeader title={t('nearby.title')} />
-        <Card>
-          <div className="ip-nearby-loading">
-            <Skeleton width="100%" height="80px" />
-            <Skeleton width="100%" height="80px" />
-            <Skeleton width="100%" height="80px" />
-            <p className="ip-nearby-loading__text">
-              <MapPin size={16} aria-hidden="true" />
-              {t('nearby.loadingMerchants')}
-            </p>
+  return (
+    <div className="ip-merchant-discovery">
+      <PageHeader title={t('nearby.title')} />
+
+      <div className="ip-merchant-filters">
+        <div className="ip-merchant-filters__search">
+          <div className="ip-merchant-filter-controls">
+            <FormField
+              label={t('nearby.categoryFilter')}
+              htmlFor="nearby-category"
+            >
+              <Select
+                id="nearby-category"
+                value={category}
+                onChange={(event) =>
+                  updateFilter('category', event.target.value)
+                }
+              >
+                <option value="">{t('nearby.allCategories')}</option>
+                {category &&
+                  !categories.some(({ code }) => code === category) && (
+                    <option value={category}>
+                      {t('merchants.categorySelected')}
+                    </option>
+                  )}
+                {categories.map((item) => (
+                  <option key={item.id} value={item.code}>
+                    {categoryName(item)}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            <FormField
+              label={t('nearby.radiusOptions')}
+              htmlFor="nearby-radius"
+            >
+              <Select
+                id="nearby-radius"
+                value={String(radius)}
+                onChange={(event) => updateFilter('radius', event.target.value)}
+              >
+                {RADIUS_OPTIONS.map((value) => (
+                  <option key={value} value={String(value)}>
+                    {t('nearby.radiusKm', { value })}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
           </div>
-        </Card>
-      </>
-    );
-  }
+        </div>
+        <p className="ip-merchant-result-count" role="status">
+          {list && list.total > 0
+            ? `${t('merchants.resultCount', { count: list.total })} · ${t('nearby.sortByDistance')}`
+            : null}
+        </p>
+      </div>
 
-  // Error
-  if (fetchState === 'error') {
-    return (
-      <>
-        <PageHeader title={t('nearby.title')} />
+      {fetchState === 'loading' && (
+        <div className="ip-merchant-list" aria-busy="true">
+          <p className="ip-merchant-result-count">
+            {t(position ? 'nearby.loadingMerchants' : 'nearby.loadingLocation')}
+          </p>
+          <Skeleton width="100%" height="6rem" />
+          <Skeleton width="100%" height="6rem" />
+        </div>
+      )}
+
+      {fetchState === 'error' && (
         <Alert tone="error" title={t('nearby.loadError')}>
-          <p>{error}</p>
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => {
-              if (coords) {
-                void fetchNearbyMerchants(coords.latitude, coords.longitude);
-              } else {
-                requestLocation();
-              }
-            }}
+            onClick={() => void fetchMerchants(1)}
           >
             {t('nearby.retryLoad')}
           </Button>
         </Alert>
-      </>
-    );
-  }
+      )}
 
-  // Success
-  return (
-    <>
-      <PageHeader title={t('nearby.title')} />
-
-      {/* Filters */}
-      <div className="ip-nearby-filters">
-        <div className="ip-nearby-filter-row">
-          <FormField
-            label={t('nearby.categoryFilter')}
-            htmlFor="nearby-category"
-            className="ip-nearby-filter-field"
-          >
-            <Select
-              id="nearby-category"
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-            >
-              <option value="">{t('nearby.allCategories')}</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.code}>
-                  {cat.name}
-                </option>
-              ))}
-            </Select>
-          </FormField>
-
-          <FormField
-            label={t('nearby.radiusOptions')}
-            htmlFor="nearby-radius"
-            className="ip-nearby-filter-field"
-          >
-            <Select
-              id="nearby-radius"
-              value={String(radius)}
-              onChange={(e) => setRadius(Number(e.target.value))}
-            >
-              {[1, 3, 5, 10, 25, 50].map((r) => (
-                <option key={r} value={String(r)}>
-                  {t('nearby.radiusKm', { value: r })}
-                </option>
-              ))}
-            </Select>
-          </FormField>
-        </div>
-
-        <p className="ip-nearby-result-count">
-          {merchants.length > 0
-            ? t('nearby.radius', { radius })
-            : t('nearby.noNearbyMerchants')}
-        </p>
-      </div>
-
-      {/* Empty */}
-      {merchants.length === 0 && (
+      {list?.items.length === 0 && (
         <EmptyState
-          icon={<MapPin size={48} />}
+          icon={<MapPin size={34} aria-hidden="true" />}
           title={t('nearby.noNearbyMerchants')}
           description={t('nearby.noNearbyMerchantsDescription')}
+          action={browseAll}
         />
       )}
 
-      {/* Results */}
-      {merchants.length > 0 && (
-        <div className="ip-nearby-list">
-          <p className="ip-nearby-sort-info">{t('nearby.sortByDistance')}</p>
-          {merchants.map((merchant) => (
-            <Card
-              key={merchant.merchantId}
-              interactive
-              className="ip-nearby-card"
-              onClick={() => handleMerchantClick(merchant.merchantId)}
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  handleMerchantClick(merchant.merchantId);
-                }
-              }}
-              role="button"
-              aria-label={`${merchant.displayName} - ${merchant.distance !== undefined ? t('nearby.distanceAway', { distance: `${merchant.distance.toFixed(1)} km` }) : ''}`}
-            >
-              <div className="ip-nearby-card__info">
-                <strong className="ip-nearby-card__name">
-                  {merchant.displayName}
-                </strong>
-                {merchant.branchName && (
-                  <span className="ip-nearby-card__branch">
-                    {merchant.branchName}
-                  </span>
-                )}
-                <div className="ip-nearby-card__meta">
-                  {merchant.category && (
-                    <Badge tone="neutral">{merchant.category.name}</Badge>
-                  )}
-                  {openNowBadge(merchant.openNow)}
-                </div>
-              </div>
-              <div className="ip-nearby-card__distance-section">
-                {merchant.distance !== undefined && (
-                  <span className="ip-nearby-card__distance">
-                    {t('merchants.distanceKm', {
-                      distance: merchant.distance.toFixed(1),
-                    })}
-                  </span>
-                )}
-                <ChevronRight size={18} aria-hidden="true" />
-              </div>
-            </Card>
+      {list && list.items.length > 0 && (
+        <ul className="ip-merchant-list" aria-label={t('nearby.title')}>
+          {list.items.map((merchant) => (
+            <li key={merchant.merchantId}>
+              <MerchantResult
+                merchant={merchant}
+                returnState={{ nearbySearch: searchParams.toString() }}
+              />
+            </li>
           ))}
+        </ul>
+      )}
+
+      {list && list.page < list.totalPages && (
+        <div className="ip-merchant-load-more">
+          {fetchState === 'page-error' && (
+            <Alert tone="warning" title={t('merchants.loadMoreError')} />
+          )}
+          <Button
+            variant="secondary"
+            fullWidth
+            onClick={() => void fetchMerchants(list.page + 1)}
+            loading={fetchState === 'loading-more'}
+            loadingLabel={t('merchants.loading')}
+          >
+            {t(
+              fetchState === 'page-error'
+                ? 'merchants.retryLoad'
+                : 'merchants.loadMore',
+            )}
+          </Button>
         </div>
       )}
-    </>
+    </div>
   );
 }

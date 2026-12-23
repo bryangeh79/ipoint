@@ -265,7 +265,7 @@ describe('DiscoveryService', () => {
     const discoveryCall = query.mock.calls.find(([text]) =>
       text.includes('from merchant_branches'),
     );
-    expect(discoveryCall?.[0]).toContain('b.coordinates <@ circle');
+    expect(discoveryCall?.[0]).toContain('b.coordinates <@ box');
     expect(discoveryCall?.[0]).toContain('b.market_id = $1');
     expect(result.items[0]?.distance).toBe(1.25);
   });
@@ -280,7 +280,7 @@ describe('DiscoveryService', () => {
       text.includes('from merchant_branches'),
     );
     expect(discoveryCall?.[0]).toMatch(
-      /order by b\.coordinates <-> point\([^)]*\), lower\(b\.name\), b\.id/u,
+      /order by 12742 \* asin\([\s\S]*\), lower\(b\.name\), b\.id/u,
     );
   });
 

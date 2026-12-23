@@ -73,11 +73,9 @@ vi.mock('react-i18next', () => {
     'errors.offline': 'You are offline',
     'errors.offlineDescription':
       'Please check your internet connection and try again.',
-    'merchants.statusOnline': 'Online',
-    'merchants.statusOffline': 'Offline',
   };
   const t = (k: string, o?: Record<string, unknown>) => {
-    const v = T[k] ?? k;
+    const v = T[k] ?? (o?.defaultValue as string | undefined) ?? k;
     return o
       ? v.replace(/\{(\w+)\}/g, (_, k2: string) => String(o[k2] ?? ''))
       : v;
@@ -96,8 +94,8 @@ function makeMerchant(
     displayName: `Secure Merchant ${id}`,
     branchName: '',
     category: { id: 'cat-1', code: 'food', name: 'Food' },
-    isOnline: true,
-    isOffline: false,
+    isOnline: false,
+    isOffline: true,
     packages: [],
     ...overrides,
   };
@@ -111,8 +109,8 @@ function makeDetail(
     displayName: 'Secure Merchant',
     branchName: 'Branch 1',
     category: { id: 'cat-1', code: 'food', name: 'Food' },
-    isOnline: true,
-    isOffline: false,
+    isOnline: false,
+    isOffline: true,
     logoUrl: null,
     bannerUrl: null,
     aboutUs: 'Description',
@@ -176,7 +174,7 @@ function createStorageMock(): {
 // Mock geolocation for NearbyPage
 function mockGeolocation() {
   const geolocation = {
-    watchPosition: vi.fn(
+    getCurrentPosition: vi.fn(
       (
         success: PositionCallback,
         _error?: PositionErrorCallback | null,
@@ -196,11 +194,8 @@ function mockGeolocation() {
             timestamp: Date.now(),
           } as GeolocationPosition);
         }, 0);
-        return 1;
       },
     ),
-    clearWatch: vi.fn(),
-    getCurrentPosition: vi.fn(),
   };
   Object.defineProperty(navigator, 'geolocation', {
     configurable: true,

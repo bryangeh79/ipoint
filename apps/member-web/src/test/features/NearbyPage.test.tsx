@@ -39,7 +39,7 @@ vi.mock('react-i18next', () => {
     'merchants.distanceKm': '{distance} km',
   };
   const t = (k: string, o?: Record<string, unknown>) => {
-    const v = T[k] ?? k;
+    const v = T[k] ?? (o?.defaultValue as string | undefined) ?? k;
     return o
       ? v.replace(/\{(\w+)\}/g, (_, k2: string) => String(o[k2] ?? ''))
       : v;
@@ -58,8 +58,8 @@ function makeMerchant(
     displayName: `Nearby ${id}`,
     branchName: '',
     category: { id: 'cat-1', code: 'food', name: 'Food' },
-    isOnline: true,
-    isOffline: false,
+    isOnline: false,
+    isOffline: true,
     distance: 1.5,
     packages: [],
     ...overrides,
@@ -94,10 +94,8 @@ function renderPage() {
 
 // Mock geolocation helpers for different scenarios
 function mockGeolocationStuck(): void {
-  // watchPosition never calls back - stays in "getting-location" state
+  // getCurrentPosition never calls back - stays in "getting-location" state
   const geolocation = {
-    watchPosition: vi.fn(() => 1),
-    clearWatch: vi.fn(),
     getCurrentPosition: vi.fn(),
   };
   Object.defineProperty(navigator, 'geolocation', {
@@ -108,9 +106,9 @@ function mockGeolocationStuck(): void {
 }
 
 function mockGeolocationAsync(): void {
-  // watchPosition calls back asynchronously via requestAnimationFrame
+  // getCurrentPosition calls back asynchronously via requestAnimationFrame
   const geolocation = {
-    watchPosition: vi.fn(
+    getCurrentPosition: vi.fn(
       (success: PositionCallback, _error?: PositionErrorCallback | null) => {
         // Use requestAnimationFrame instead of setTimeout to play nice with act
         requestAnimationFrame(() => {
@@ -128,11 +126,8 @@ function mockGeolocationAsync(): void {
             timestamp: Date.now(),
           } as GeolocationPosition);
         });
-        return 1;
       },
     ),
-    clearWatch: vi.fn(),
-    getCurrentPosition: vi.fn(),
   };
   Object.defineProperty(navigator, 'geolocation', {
     configurable: true,
@@ -155,7 +150,7 @@ describe('NearbyPage — location states', () => {
     mockGeolocationStuck();
     vi.spyOn(apiClient, 'get').mockResolvedValue({ data: [] });
     renderPage();
-    // Since watchPosition never calls back, the page stays in
+    // Since getCurrentPosition never calls back, the page stays in
     // "getting-location" state
     await waitFor(() => {
       expect(screen.getByText('Getting your location...')).toBeInTheDocument();

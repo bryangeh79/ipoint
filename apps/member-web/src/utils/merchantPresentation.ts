@@ -20,6 +20,18 @@ export function formatDailyRewardRate(
   return rate && /^\d+(?:\.\d+)?$/u.test(rate) ? `${trimAmount(rate)}%` : null;
 }
 
+/** Translation key for how a store sells; null when it has not said. */
+export function merchantChannelKey(store: {
+  isOnline: boolean;
+  isOffline: boolean;
+}) {
+  if (store.isOnline)
+    return store.isOffline
+      ? 'merchants.channelBoth'
+      : 'merchants.channelOnline';
+  return store.isOffline ? 'merchants.channelInStore' : null;
+}
+
 export function formatMerchantAddress(address: unknown) {
   if (typeof address === 'string') {
     const text = address.trim();
