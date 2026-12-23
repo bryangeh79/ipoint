@@ -2211,3 +2211,11 @@ Bryan approved the control room recommendation. An iPoint rate set for one store
 ## D-097 - Earlier sales follow the current iPoint rate (2026-12-23)
 
 Bryan decided that when an iPoint rate changes, the daily iPoint of earlier sales follows the new rate from its start date. This confirms baseline 8.8, which reads the effective rate at distribution time. It corrects "new sales only" in D-095 and "Sales already recorded keep their rate" in D-096 as far as they concern the daily rate. The total cap of each sale stays as recorded, a cap change still affects new sales only (D-094), and iPoint already credited is never recalculated. The package maximum of D-096 also applies to these daily credits. Work stays on `codex/sellable-delivery`. Main integration and deployment still require separate authorization.
+
+## D-098 - First part of Batch 3 authorized (2026-12-23)
+
+Bryan authorized three Batch 3 items and two small fixes. (1) Members and merchants stay signed in after a page reload. (2) Stores can be listed so members can find them. (3) Staff and role management, including the first Super Admin and recovery when a staff member loses the authenticator device. The small fixes are the long market name on the merchant quote page and the access matrix test.
+
+The control room chose the following details, and Bryan can change them. The renewable sign-in is kept in a cookie that page scripts cannot read, for the existing 30-day period, and signing out ends it. Admin sign-in keeps its current behaviour. An authorized Admin lists or unlists a store with a recorded reason, and only an active store with an approved store page can be listed. The first Super Admin is created once by a command on the server, never through a public page. Authenticator reset follows the approved P7-S1 rule: identity check, reason and case reference, a fresh authenticator check, and a second Super Admin.
+
+Email codes, legal texts and document storage are not part of this authorization. Work stays on `codex/sellable-delivery`. Main integration and deployment still require separate authorization.

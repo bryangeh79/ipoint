@@ -8,13 +8,13 @@
 
 ## Workstreams (分工)
 
-| Workstream        | Scope                                                                   | Status | Now                                                                                                                                   |
-| ----------------- | ----------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Batch 2, its follow-ups (D-095), the store rate limit (D-096) and earlier sales following a changed rate (D-097) are done and checked |
-| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 待测试 | Batch 1 done; no Batch 2 work, next is the end-to-end check                                                                           |
-| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 待测试 | Batch 2 merchant work done; next is the end-to-end check                                                                              |
-| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 待测试 | Earlier sales follow the current rate (D-097); done and checked                                                                       |
-| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Batch 2 follow-ups are pushed: only wrong authenticator codes count, and a quote outside changed sale limits is explained             |
+| Workstream        | Scope                                                                   | Status | Now                                                                             |
+| ----------------- | ----------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------- |
+| 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | First part of Batch 3 assigned (D-098)                                          |
+| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 规划中 | Staying signed in after a reload; starts when the server part from ④ is ready   |
+| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 进行中 | Quote page market name; then staying signed in and the listing status           |
+| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 进行中 | Store listing, staff and role pages, authenticator reset page                   |
+| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Server part of staying signed in, first Super Admin command, access matrix test |
 
 ## Open items before launch (上线前待办)
 
@@ -50,22 +50,22 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 | Special-fee merchants cannot check out: they need a rate for their own store, which Admin can view but not create ✔                                                                | ③ ④      | 完成   |
 | A store rate can be higher than the daily maximum of package A or B when the store sells that package ✔                                                                            | ③ ④      | 完成   |
 | A changed iPoint rate also applies to the daily iPoint of earlier sales (baseline 8.8), but D-095 says new sales only; sales made where a store rate is skipped do not follow it ✔ | 总控 ③ ④ | 完成   |
-| The access matrix test does not recognise the combined guard on the commission dispatch controller; the guard itself is in place ✔                                                 | ④        | 规划中 |
-| Merchant quote page: a long market name runs outside its card on desktop ✔                                                                                                         | ②        | 规划中 |
+| The access matrix test does not recognise the combined guard on the commission dispatch controller; the guard itself is in place ✔                                                 | ④        | 进行中 |
+| Merchant quote page: a long market name runs outside its card on desktop ✔                                                                                                         | ②        | 进行中 |
 
 ### Batch 3: open for real users (让真人能用)
 
-| Item                                                                          | Owner    | Status |
-| ----------------------------------------------------------------------------- | -------- | ------ |
-| Registration and password-reset codes are not delivered (no email provider) ✔ | ①        | 待决定 |
-| Sign-in is lost on reload in the member and merchant apps ✔                   | 总控 ① ② | 待决定 |
-| Merchant sign-in asks for internal store and market identifiers               | ②        | 规划中 |
-| New stores stay hidden from members and nothing can list them                 | ② ③      | 规划中 |
-| First Super Admin and market setup, plus working staff and role pages         | ③ ④      | 规划中 |
-| Recovery when a staff member loses the MFA device                             | ③        | 规划中 |
-| Merchant KYC upload uses a development adapter ✔                              | ②        | 待决定 |
-| Member KYC originals never leave the pending scan state ✔                     | ① ③      | 规划中 |
-| Terms, privacy and disclaimer text                                            | ① ②      | 待决定 |
+| Item                                                                          | Owner | Status |
+| ----------------------------------------------------------------------------- | ----- | ------ |
+| Registration and password-reset codes are not delivered (no email provider) ✔ | ①     | 待决定 |
+| Sign-in is lost on reload in the member and merchant apps ✔                   | ④ ① ② | 进行中 |
+| Merchant sign-in asks for internal store and market identifiers               | ②     | 规划中 |
+| New stores stay hidden from members and nothing can list them                 | ③ ②   | 进行中 |
+| First Super Admin and market setup, plus working staff and role pages         | ③ ④   | 进行中 |
+| Recovery when a staff member loses the MFA device                             | ③     | 进行中 |
+| Merchant KYC upload uses a development adapter ✔                              | ②     | 待决定 |
+| Member KYC originals never leave the pending scan state ✔                     | ① ③   | 规划中 |
+| Terms, privacy and disclaimer text                                            | ① ②   | 待决定 |
 
 ### Batch 4: trial and launch (试跑与上线)
 
@@ -79,6 +79,7 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 
 | Date       | Workstream | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-23 | 总控       | Bryan authorized staying signed in, store listing, staff and role management, and two small fixes. They are recorded as D-098 and assigned.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | 2026-12-23 | 总控       | Checked D-097 at `e4077699` in Chromium with the real API, the real daily job and a temporary PostgreSQL and Redis. An earlier package A sale earned at 0.01% on day one and at the changed 0.012% on day two, a package C sale stayed at its store rate, a repeated run added nothing, and the member wallet showed the same total and the new rate. Package moves, start dates and the two nights were simulated. Admin 407, API client 114 and 327 related API tests passed, with typecheck and lint. Full API suite, CI and physical devices were not run.                                                                                                                                                                                                                                                                                                                                     |
 | 2026-12-23 | ③ 后台     | The daily iPoint of every earlier sale now follows the rate in effect that day (D-097), chosen as at checkout: the store rate if it is within the maximum of the package recorded on the sale, otherwise that package's own rate. This replaces the part of the D-096 change that kept the recorded rate. Only when the store rate is too high and the package has no rate is the recorded rate used, never above the package maximum. The member wallet estimate matches the credit. Recorded caps, iPoint already credited, checkout, quotes and refunds are unchanged. Admin and the API descriptions now say that a new rate also changes earlier sales and a new cap does not. 21 PostgreSQL tests for these rules, the related reward, sale, refund and commission API tests, Admin 407 and API client 114 passed; the texts were checked in Chromium. Full API and e2e suites were not run. |
 | 2026-12-23 | 总控       | Bryan decided that the daily iPoint of earlier sales follows a changed rate. Caps and iPoint already credited stay as they are. It is recorded as D-097 and assigned to ③.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
