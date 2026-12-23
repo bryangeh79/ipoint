@@ -71,4 +71,13 @@ export const createRewardRuleSchema = z
     },
   );
 
+export const storeRateLimitQuerySchema = z
+  .object({
+    /** Market-local start date of the rate; today when omitted. */
+    effective_date: createRewardRuleSchema.shape.effective_date.optional(),
+  })
+  .strict();
+
+export type StoreRateLimitQueryDto = z.infer<typeof storeRateLimitQuerySchema>;
+
 export type CreateRewardRuleDto = z.infer<typeof createRewardRuleSchema>;

@@ -275,6 +275,7 @@ export class AdminRewardController {
         case 'ADMIN_REWARD_RATE_PRECISION_EXCEEDED':
         case 'ADMIN_REWARD_RATE_EXCEEDS_GOVERNANCE_LIMIT':
         case 'ADMIN_REWARD_STORE_CAP_INVALID':
+        case 'ADMIN_REWARD_STORE_RATE_EXCEEDS_PACKAGE_MAX':
         case 'ADMIN_REWARD_ACTIVATION_NOT_FUTURE':
           throw new UnprocessableEntityException(body);
         default:

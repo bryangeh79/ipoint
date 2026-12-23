@@ -3,6 +3,7 @@ import type { QueryResultRow } from 'pg';
 import { DatabaseService } from '../database/database.service.js';
 import { MarketService } from '../market/market.service.js';
 import { MarketError } from '../market/market.types.js';
+import { REWARD_PACKAGE_REFERENCE_MAX_RATE } from '../reward/purchase-reward-rules.js';
 import type {
   MerchantListQuery,
   MerchantNearbyQuery,
@@ -513,6 +514,9 @@ export class DiscoveryService {
        ) packages on true
        left join lateral (
          select reward_rate::text as rate
+         from (
+         select distinct on (market_id, merchant_branch_id, package_reference)
+                reward_rate, market_id, merchant_branch_id, package_reference
          from reward_rule_versions
          where archived_at is null
            and effective_from <= now()
@@ -523,8 +527,15 @@ export class DiscoveryService {
                package_reference is null or package_reference = packages.reward_package_reference
              ))
            )) or (market_id is null and merchant_branch_id is null and package_reference is null))
+         order by market_id, merchant_branch_id, package_reference,
+                  effective_from desc, created_at desc, id desc
+         ) effective
+         -- Checkout ignores a store rate above its package maximum (D-096).
+         where not coalesce(merchant_branch_id is not null and reward_rate >
+           ('${JSON.stringify(REWARD_PACKAGE_REFERENCE_MAX_RATE)}'::jsonb
+             ->> packages.reward_package_reference)::numeric, false)
          order by merchant_branch_id is not null desc, package_reference is not null desc,
-                  market_id is not null desc, effective_from desc, created_at desc, id desc
+                  market_id is not null desc
          limit 1
        ) current_reward_rule on true
        left join lateral (

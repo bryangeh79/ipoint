@@ -106,6 +106,7 @@ async function writePurchaseSettlement(
     purchase.merchantBranchId,
     purchase.packageReference,
     midnight,
+    purchase.rewardRuleVersionId,
   );
   if (!rule)
     throw new Error('No effective reward rule for the purchase business date.');

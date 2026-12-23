@@ -2626,6 +2626,11 @@ export interface AdminRewardRuleVersionDto {
   merchant_branch_name?: string;
   /** Null once the version has ended or was archived. */
   checkout_use: AdminRewardCheckoutUse | null;
+  /**
+   * Packages this store sells whose maximum is below its rate. Checkout uses
+   * their own rate instead. Left out when there are none.
+   */
+  above_max_for_packages?: string[];
   /** Resolved UTC instant of the market-local 00:00 activation. */
   effective_from_utc: string;
   /** Market-local wall time of the activation (IANA market timezone). */
@@ -2639,6 +2644,14 @@ export interface AdminRewardRuleVersionDto {
   market_id: string | null;
   created_by: string;
   created_at: string;
+}
+
+/** The highest daily rate one store can be given. */
+export interface AdminRewardStoreLimitDto {
+  merchant_branch_id: string;
+  max_rate_per_day: string;
+  /** The package that sets the limit; null when only the ceiling applies. */
+  package_reference: string | null;
 }
 
 export interface AdminRewardRuleListDto {
@@ -2710,6 +2723,22 @@ export class AdminRewardOpsApiClient {
     return (
       await this.client.get<AdminRewardRuleListDto>(
         `/admin/reward-ops/markets/${encodeURIComponent(marketId)}/rules`,
+      )
+    ).data;
+  }
+
+  /** Limit of a store rate that starts on that market-local date, or today. */
+  async storeRateLimit(
+    marketId: string,
+    branchId: string,
+    effectiveDate?: string,
+  ): Promise<AdminRewardStoreLimitDto> {
+    const query = effectiveDate
+      ? `?effective_date=${encodeURIComponent(effectiveDate)}`
+      : '';
+    return (
+      await this.client.get<AdminRewardStoreLimitDto>(
+        `/admin/reward-ops/markets/${encodeURIComponent(marketId)}/stores/${encodeURIComponent(branchId)}/rate-limit${query}`,
       )
     ).data;
   }

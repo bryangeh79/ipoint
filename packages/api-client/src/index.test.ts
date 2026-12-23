@@ -2063,6 +2063,25 @@ describe('AdminRewardOpsApiClient (P7-S6B reward configuration)', () => {
     );
   });
 
+  it('reads the limit of one store, with a start date when given', async () => {
+    const limit = {
+      merchant_branch_id: VERSION,
+      max_rate_per_day: '0.0125',
+      package_reference: 'A',
+    };
+    const path = `${BASE_URL}/admin/reward-ops/markets/${MARKET}/stores/${VERSION}/rate-limit`;
+    const today = mockFetch(200, limit);
+    expect(await rewardOpsClient().storeRateLimit(MARKET, VERSION)).toEqual(
+      limit,
+    );
+    expect(String(today.mock.calls.at(-1)?.[0])).toBe(path);
+    const later = mockFetch(200, limit);
+    await rewardOpsClient().storeRateLimit(MARKET, VERSION, '2026-10-01');
+    expect(String(later.mock.calls.at(-1)?.[0])).toBe(
+      `${path}?effective_date=2026-10-01`,
+    );
+  });
+
   it('schedules a rule version with the mandatory Idempotency-Key and reason', async () => {
     const client = rewardOpsClient();
     const result: AdminRewardRuleCreateResultDto = {

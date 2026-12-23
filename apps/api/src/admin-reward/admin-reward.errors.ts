@@ -108,6 +108,18 @@ export function adminRewardRateExceedsGovernanceLimitError(): AdminRewardError {
   );
 }
 
+/** A store rate follows the maximum of the package the store sells (D-096). */
+export function adminRewardStoreRateExceedsPackageMaxError(
+  packageReference: string,
+  maxRatePerDay: string,
+): AdminRewardError {
+  return new AdminRewardError(
+    'ADMIN_REWARD_STORE_RATE_EXCEEDS_PACKAGE_MAX',
+    `This store sells package ${packageReference}, so its rate cannot exceed ${maxRatePerDay}% per day.`,
+    { packageReference, maxRatePerDay, unit: '%/day' },
+  );
+}
+
 export function adminRewardActivationNotFutureError(): AdminRewardError {
   return new AdminRewardError(
     'ADMIN_REWARD_ACTIVATION_NOT_FUTURE',

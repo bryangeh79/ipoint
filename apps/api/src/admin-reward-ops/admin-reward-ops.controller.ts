@@ -14,6 +14,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   UnprocessableEntityException,
   UseGuards,
@@ -32,7 +33,9 @@ import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import { RbacGuard, RequirePermission } from '../platform-access/rbac.guard.js';
 import {
   createRewardRuleSchema,
+  storeRateLimitQuerySchema,
   type CreateRewardRuleDto,
+  type StoreRateLimitQueryDto,
 } from './admin-reward-ops.dto.js';
 import { AdminRewardOpsError } from './admin-reward-ops.types.js';
 import { AdminRewardOpsService } from './admin-reward-ops.service.js';
@@ -40,6 +43,7 @@ import type {
   AdminRewardOpsActor,
   AdminRewardRuleCreateResponse,
   AdminRewardRuleListResponse,
+  AdminRewardStoreLimitDto,
 } from './admin-reward-ops.types.js';
 
 /**
@@ -95,6 +99,28 @@ export class AdminRewardOpsController {
     return this.ops.listRules(marketId);
   }
 
+  @Get('markets/:marketId/stores/:branchId/rate-limit')
+  @RequirePermission('reward.rule.read', { marketScoped: true })
+  @ApiOperation({
+    summary: 'Highest daily rate one store can be given.',
+    description:
+      'The lowest maximum among the packages the store sells on `effective_date` (today when omitted), or the 0.05%/day ceiling when it only has a special fee. Creating a store rate applies the same limit.',
+  })
+  @ApiResponse({ status: 200, description: 'Store rate limit.' })
+  @ApiResponse({ status: 403, description: 'Permission or market denied.' })
+  @ApiResponse({ status: 404, description: 'Store not in this market.' })
+  @ApiResponse({ status: 409, description: 'Market context mismatch.' })
+  storeRateLimit(
+    @Param('marketId', new ParseUUIDPipe()) marketId: string,
+    @Param('branchId', new ParseUUIDPipe()) branchId: string,
+    @Query(new ZodValidationPipe(storeRateLimitQuerySchema))
+    query: StoreRateLimitQueryDto,
+  ): Promise<AdminRewardStoreLimitDto> {
+    return this.handle(() =>
+      this.ops.storeRateLimit(marketId, branchId, query.effective_date),
+    );
+  }
+
   @Post('markets/:marketId/rules')
   @RequirePermission('reward.rule.schedule', { marketScoped: true })
   @HttpCode(201)
@@ -102,7 +128,7 @@ export class AdminRewardOpsController {
     summary:
       'Schedule a reward rule version (Super Admin; future market-local 00:00 only).',
     description:
-      'Phase 7 orchestration over the secured canonical Phase 3 owner command (D-050): the adapter classifies the §7.1 package maxima and converts the market-local activation date to the exact UTC instant, then delegates the entire create (RBAC, selected market, exact 0%–0.05%/day rate bounds, future market-local 00:00 activation, append-only strictly-increasing windows, operation-scoped idempotency, mandatory reason, atomic owner audit) to AdminRewardService.createRuleVersion. The Idempotency-Key header is mandatory: same key + same payload replays the original result; same key + different payload returns 409. The reason is mandatory and stored durably on the version row by the owner. `cap_percent` limits the iPoint one purchase can earn as a percent of its amount (default 100, must be above zero); above 100 also needs `cap_above_100_confirmed`. Send either `package_reference` or `merchant_branch_id`: a store rate replaces the package rate at that store, the store must belong to the selected market, and its cap cannot exceed 100. A change applies to new sales only.',
+      'Phase 7 orchestration over the secured canonical Phase 3 owner command (D-050): the adapter classifies the §7.1 package maxima and converts the market-local activation date to the exact UTC instant, then delegates the entire create (RBAC, selected market, exact 0%–0.05%/day rate bounds, future market-local 00:00 activation, append-only strictly-increasing windows, operation-scoped idempotency, mandatory reason, atomic owner audit) to AdminRewardService.createRuleVersion. The Idempotency-Key header is mandatory: same key + same payload replays the original result; same key + different payload returns 409. The reason is mandatory and stored durably on the version row by the owner. `cap_percent` limits the iPoint one purchase can earn as a percent of its amount (default 100, must be above zero); above 100 also needs `cap_above_100_confirmed`. Send either `package_reference` or `merchant_branch_id`: a store rate replaces the package rate at that store, the store must belong to the selected market, its rate cannot exceed the maximum of the package the store sells, and its cap cannot exceed 100. A change applies to new sales only.',
   })
   @ApiResponse({ status: 201, description: 'Rule version scheduled.' })
   @ApiResponse({ status: 400, description: 'Invalid body or missing key.' })

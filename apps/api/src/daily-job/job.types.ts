@@ -68,6 +68,7 @@ export interface EligibleRewardPlan {
     principal: string;
     cap: string;
     packageReference: string | null;
+    rewardRuleVersionId: string;
   } | null;
 }
 

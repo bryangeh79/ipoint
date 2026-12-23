@@ -14,7 +14,10 @@ import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from '../platform-access/audit.service.js';
 import { RbacService } from '../platform-access/rbac.service.js';
-import { REWARD_PACKAGE_REFERENCE_MAX_RATE } from '../reward/purchase-reward-rules.js';
+import {
+  findStorePackageLimit,
+  REWARD_PACKAGE_REFERENCE_MAX_RATE,
+} from '../reward/purchase-reward-rules.js';
 import type { RuleListQueryDto, JobListQueryDto } from './admin-reward.dto.js';
 import {
   adminRewardActivationNotFutureError,
@@ -33,6 +36,7 @@ import {
   adminRewardRuleVersionNotFoundError,
   adminRewardScopeInvalidError,
   adminRewardStoreCapInvalidError,
+  adminRewardStoreRateExceedsPackageMaxError,
 } from './admin-reward.errors.js';
 import type {
   AdminRewardActor,
@@ -346,6 +350,22 @@ export class AdminRewardService {
           throw adminRewardIdempotencyConflictError();
         }
         return row.response as unknown as AdminRewardRuleVersionCreateResponse;
+      }
+
+      // 5. The package the store sells when the rate starts limits it (D-096).
+      // Checked after the replay above, so a retry still gets its result.
+      if (merchantBranchId) {
+        const { lowest } = await findStorePackageLimit(
+          tx,
+          merchantBranchId,
+          effectiveFrom,
+        );
+        if (lowest && rateScaled > scaledDecimal(lowest.maxRatePerDay)) {
+          throw adminRewardStoreRateExceedsPackageMaxError(
+            lowest.packageReference,
+            lowest.maxRatePerDay,
+          );
+        }
       }
 
       // 10. Overlap: effective starts are strictly increasing per market

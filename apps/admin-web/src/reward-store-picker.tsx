@@ -25,6 +25,9 @@ export function RewardStorePicker({
   const [found, setFound] = useState<AdminMerchantListItemDto[]>([]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  // The search results are lost when the form reloads; the choice is not.
+  const chosenOnly =
+    store !== null && !found.some((item) => item.branch_id === store.id);
 
   async function search() {
     if (!query.trim() || busy) return;
@@ -75,17 +78,18 @@ export function RewardStorePicker({
           {note}
         </p>
       ) : null}
-      {found.length > 0 ? (
+      {found.length > 0 || store ? (
         <FormField
           label="Store"
           htmlFor="reward-store"
-          hint="This rate replaces the package rate for every sale at this store."
+          hint="This rate replaces the package rate at this store, up to the package maximum."
         >
           <Select
             id="reward-store"
             aria-label="Store"
             value={store?.id ?? ''}
             onChange={(event) => {
+              if (store && event.target.value === store.id) return;
               const item = found.find(
                 (candidate) => candidate.branch_id === event.target.value,
               );
@@ -93,6 +97,7 @@ export function RewardStorePicker({
             }}
           >
             <option value="">Choose a store</option>
+            {chosenOnly ? <option value={store.id}>{store.name}</option> : null}
             {found.map((item) => (
               <option key={item.branch_id} value={item.branch_id}>
                 {item.name} ({item.merchant_id}, {item.status})

@@ -3,6 +3,7 @@ import type {
   AdminMerchantListItemDto,
   AdminRewardRuleCreateResultDto,
   AdminRewardRuleListDto,
+  AdminRewardStoreLimitDto,
 } from '@ipoint/api-client';
 import {
   rewardOpsMarketA,
@@ -23,8 +24,17 @@ export interface RewardConfigMockOptions {
   permissions?: string[];
   scheduleBody?: AdminRewardRuleListDto;
   scheduleFails?: { status: number; code: string; message?: string };
-  createFails?: { status: number; code: string; message?: string };
+  createFails?: {
+    status: number;
+    code: string;
+    message?: string;
+    details?: Record<string, unknown>;
+  };
   stores?: AdminMerchantListItemDto[];
+  /** Answers the store limit lookup; it fails when left out. */
+  storeLimit?: (
+    effectiveDate: string | null,
+  ) => Pick<AdminRewardStoreLimitDto, 'max_rate_per_day' | 'package_reference'>;
 }
 
 export function json(body: unknown, status = 200) {
@@ -120,6 +130,16 @@ export function mockRewardConfigApi(
         return json({ items: resolved.stores ?? [], limit: 20, offset: 0 });
       }
 
+      const limitMatch = /\/stores\/([^/]+)\/rate-limit/u.exec(url);
+      if (limitMatch && resolved.storeLimit) {
+        return json({
+          merchant_branch_id: limitMatch[1],
+          ...resolved.storeLimit(
+            new URL(url, 'http://localhost').searchParams.get('effective_date'),
+          ),
+        });
+      }
+
       // ── Reward-ops adapter surface ──────────────────────────────────
       const rulesMatch = /\/admin\/reward-ops\/markets\/[^/]+\/rules$/u.exec(
         url,
@@ -148,6 +168,7 @@ export function mockRewardConfigApi(
               code: resolved.createFails.code,
               message:
                 resolved.createFails.message ?? resolved.createFails.code,
+              details: resolved.createFails.details,
             },
             resolved.createFails.status,
           );

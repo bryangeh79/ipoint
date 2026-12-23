@@ -3,6 +3,7 @@ import {
   createIdempotencyKey,
   type AdminRewardRuleCreateInput,
   type AdminRewardRuleListDto,
+  type AdminRewardStoreLimitDto,
 } from '@ipoint/api-client';
 import {
   Alert,
@@ -25,12 +26,14 @@ import {
   canViewRewardRules,
   describeRewardReadError,
   describeRewardWriteError,
+  describeStoreLimit,
   formatRewardCap,
   formatRewardUtc,
   formatRewardWindow,
   marketLocalTomorrow,
   orderRewardRules,
   resolveLocalMidnightUtc,
+  rewardAboveMaxNote,
   rewardCapAbove100,
   rewardCapDefaultPercent,
   rewardCapValid,
@@ -115,6 +118,35 @@ export function useRewardSchedule(marketId: string | undefined): {
   return { load, retry };
 }
 
+/** Reads the limit of the chosen store; null while loading or not chosen. */
+function useStoreLimit(
+  marketId: string | undefined,
+  storeId: string | undefined,
+  effectiveDate: string | undefined,
+): { limit: AdminRewardStoreLimitDto | null; failed: boolean } {
+  const [state, setState] = useState<{
+    limit: AdminRewardStoreLimitDto | null;
+    failed: boolean;
+  }>({ limit: null, failed: false });
+  useEffect(() => {
+    setState({ limit: null, failed: false });
+    if (!marketId || !storeId) return;
+    let cancelled = false;
+    adminRewardOpsApi
+      .storeRateLimit(marketId, storeId, effectiveDate)
+      .then((limit) => {
+        if (!cancelled) setState({ limit, failed: false });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ limit: null, failed: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [marketId, storeId, effectiveDate]);
+  return state;
+}
+
 interface ScheduleDraft {
   scope: 'PACKAGE' | 'STORE';
   store: RewardStore | null;
@@ -174,6 +206,15 @@ export function RewardConfigPage() {
         )?.max_rate_per_day
       : undefined;
 
+  // Asked again for the start date: the store may sell another package then.
+  const { limit: storeLimit, failed: storeLimitFailed } = useStoreLimit(
+    marketId,
+    forStore ? draft.store?.id : undefined,
+    rewardEffectiveDateFuture(draft.effective_date, timezone)
+      ? draft.effective_date
+      : undefined,
+  );
+
   const capAbove100 = rewardCapAbove100(draft.cap_percent);
 
   const rules = useMemo(() => {
@@ -208,6 +249,16 @@ export function RewardConfigPage() {
       setMessage({
         tone: 'error',
         text: `The reward rate exceeds the ${draft.package_reference} package maximum of ${packageMax}% per day.`,
+      });
+      return;
+    }
+    if (
+      storeLimit &&
+      !rewardRateWithinPackageMax(draft.rate, storeLimit.max_rate_per_day)
+    ) {
+      setMessage({
+        tone: 'error',
+        text: `This rate is too high. ${describeStoreLimit(storeLimit)}`,
       });
       return;
     }
@@ -332,6 +383,13 @@ export function RewardConfigPage() {
                 a new rate for the same package or store.
               </p>
             ) : null}
+            {rules.some((rule) => rewardAboveMaxNote(rule)) ? (
+              <p className="admin-reward-muted">
+                A store rate above the maximum of a package the store sells is
+                not used for that package. Checkout uses the package&apos;s own
+                rate.
+              </p>
+            ) : null}
             <Table aria-label="Reward schedule">
               <thead>
                 <tr>
@@ -345,7 +403,11 @@ export function RewardConfigPage() {
               </thead>
               <tbody>
                 {rules.map((rule) => {
-                  const note = rewardCheckoutNote(rule.checkout_use);
+                  const aboveMax = rewardAboveMaxNote(rule);
+                  const note =
+                    aboveMax && rule.checkout_use === 'RATE_NOT_USED'
+                      ? null
+                      : rewardCheckoutNote(rule.checkout_use);
                   return (
                     <tr key={rule.id}>
                       <td data-testid={`reward-package-${rule.id}`}>
@@ -353,6 +415,12 @@ export function RewardConfigPage() {
                       </td>
                       <td data-testid={`reward-rate-${rule.id}`}>
                         {rule.reward_rate}
+                        {aboveMax ? (
+                          <>
+                            {' '}
+                            <Badge tone="error">{aboveMax}</Badge>
+                          </>
+                        ) : null}
                       </td>
                       <td data-testid={`reward-cap-${rule.id}`}>
                         {formatRewardCap(rule)}
@@ -482,6 +550,17 @@ export function RewardConfigPage() {
                     </Select>
                   </FormField>
                 )}
+                {storeLimit || storeLimitFailed ? (
+                  <p
+                    className="admin-reward-muted"
+                    role="status"
+                    data-testid="reward-store-limit"
+                  >
+                    {storeLimit
+                      ? describeStoreLimit(storeLimit)
+                      : 'The highest rate for this store could not be loaded. The server checks it when you submit.'}
+                  </p>
+                ) : null}
                 <FormField label="Rate (%/day)" htmlFor="reward-rate">
                   <Input
                     id="reward-rate"

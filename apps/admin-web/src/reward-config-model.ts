@@ -1,4 +1,8 @@
-import { ApiError, type AdminRewardRuleVersionDto } from '@ipoint/api-client';
+import {
+  ApiError,
+  type AdminRewardRuleVersionDto,
+  type AdminRewardStoreLimitDto,
+} from '@ipoint/api-client';
 
 /**
  * P7-S6B Admin Reward Configuration — pure presentation model.
@@ -127,6 +131,22 @@ export function rewardCheckoutNote(
     default:
       return null;
   }
+}
+
+/** Names the packages a store rate is too high for. */
+export function rewardAboveMaxNote(
+  rule: Pick<AdminRewardRuleVersionDto, 'above_max_for_packages'>,
+): string | null {
+  const packages = rule.above_max_for_packages ?? [];
+  if (packages.length === 0) return null;
+  return `Not used for package ${packages.join(' or ')}: above the maximum`;
+}
+
+/** The highest rate one store can be given, and why. */
+export function describeStoreLimit(limit: AdminRewardStoreLimitDto): string {
+  return limit.package_reference
+    ? `Highest rate for this store: ${limit.max_rate_per_day}% per day, the maximum of package ${limit.package_reference}, which it sells.`
+    : `Highest rate for this store: ${limit.max_rate_per_day}% per day. Its special fee has no package maximum.`;
 }
 
 /** Market-local "today" for the given IANA timezone, as a YYYY-MM-DD string. */
@@ -332,13 +352,23 @@ export function describeRewardReadError(error: unknown): RewardPageErrorCopy {
   };
 }
 
+function describePackageMax(details: unknown): string {
+  const { packageReference, maxRatePerDay } = (details ?? {}) as Record<
+    string,
+    unknown
+  >;
+  return packageReference && maxRatePerDay
+    ? `The rate is above the maximum of package ${String(packageReference)}, which is ${String(maxRatePerDay)}% per day.`
+    : 'The reward rate exceeds the maximum for the selected package.';
+}
+
 export function describeRewardWriteError(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.body.code) {
       case 'REWARD_RATE_EXCEEDS_GOVERNANCE_LIMIT':
         return 'A reward rate above 0.05% per day requires a new governance decision.';
       case 'REWARD_RATE_EXCEEDS_PACKAGE_MAX':
-        return 'The reward rate exceeds the maximum for the selected package.';
+        return describePackageMax(error.body.details);
       case 'REWARD_CAP_CONFIRMATION_REQUIRED':
         return 'Confirm the cap above 100% before scheduling.';
       case 'REWARD_STORE_NOT_FOUND':

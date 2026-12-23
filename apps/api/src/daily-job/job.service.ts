@@ -472,6 +472,7 @@ export class JobService {
           merchantBranchId: transactions.merchantBranchId,
           principal: transactions.rewardPrincipal,
           cap: transactions.rewardCap,
+          rewardRuleVersionId: transactions.rewardRuleVersionId,
           packageReference: sql<
             string | null
           >`COALESCE(${transactions.merchantPackageSnapshot}->>'packageReference', ${serviceFeeProfiles.code})`,

@@ -29,6 +29,7 @@ interface PurchaseRow {
   capAmount: string;
   principal: string;
   packageReference: string | null;
+  rewardRuleVersionId: string;
   nextDate: string | null;
   startDate: string;
   eligible: boolean;
@@ -74,6 +75,7 @@ export async function readMemberPurchaseRewards(
           plan.status, plan.total_earned::text AS "totalEarned",
           purchase.reward_cap::text AS "capAmount", purchase.reward_principal::text AS principal,
           COALESCE(purchase.merchant_package_snapshot->>'packageReference', profile.code) AS "packageReference",
+          purchase.reward_rule_version_id AS "rewardRuleVersionId",
           plan.next_settlement_business_date::text AS "nextDate",
           purchase.reward_start_business_date::text AS "startDate",
           (plan.status IN ('SCHEDULED', 'ACTIVE')
@@ -134,6 +136,7 @@ export async function readMemberPurchaseRewards(
             id: purchase.id,
             merchant_id: purchase.merchantId,
             package_reference: purchase.packageReference,
+            recorded_rule_id: purchase.rewardRuleVersionId,
             midnight,
           },
         ];
@@ -145,13 +148,14 @@ export async function readMemberPurchaseRewards(
         >(sql`
         SELECT candidate.id AS "planId", rule.*
         FROM jsonb_to_recordset(${JSON.stringify(candidates)}::jsonb)
-          AS candidate(id uuid, merchant_id uuid, package_reference text, midnight timestamptz)
+          AS candidate(id uuid, merchant_id uuid, package_reference text, recorded_rule_id uuid, midnight timestamptz)
         CROSS JOIN LATERAL (
           ${purchaseRewardRuleQuery(
             sql`${marketId}::uuid`,
             sql`candidate.merchant_id`,
             sql`candidate.package_reference`,
             sql`candidate.midnight`,
+            sql`candidate.recorded_rule_id`,
           )}
           LIMIT 1
         ) rule

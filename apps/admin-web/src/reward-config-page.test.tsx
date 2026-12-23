@@ -302,6 +302,77 @@ describe('P7-S6B reward configuration page', () => {
       ).toBeInTheDocument();
     });
 
+    it('shows the store limit for the start date and refuses a rate above it', async () => {
+      const mock = mockRewardConfigApi({
+        stores: [store],
+        storeLimit: (date) =>
+          date === '2026-10-01'
+            ? { max_rate_per_day: '0.0125', package_reference: 'A' }
+            : { max_rate_per_day: '0.05', package_reference: null },
+      });
+      await signIn();
+      await fill();
+      await chooseStore();
+      expect(await screen.findByTestId('reward-store-limit')).toHaveTextContent(
+        'Highest rate for this store: 0.0125% per day, the maximum of package A, which it sells.',
+      );
+      await submit();
+      expect(screen.getByText(/This rate is too high/u)).toBeInTheDocument();
+      expect(posts(mock)).toHaveLength(0);
+
+      fireEvent.change(screen.getByLabelText('Activation date'), {
+        target: { value: '2026-10-02' },
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('reward-store-limit')).toHaveTextContent(
+          '0.05% per day. Its special fee has no package maximum.',
+        ),
+      );
+      await submit();
+      await screen.findByText('Reward rate scheduled for Special Store.');
+      expect(posts(mock)).toHaveLength(1);
+    });
+
+    it('keeps showing the chosen store when the form comes back after going offline', async () => {
+      mockRewardConfigApi({ stores: [store] });
+      await signIn();
+      await fill();
+      await chooseStore();
+      const online = vi
+        .spyOn(navigator, 'onLine', 'get')
+        .mockReturnValue(false);
+      fireEvent(window, new Event('offline'));
+      await waitFor(() => expect(screen.queryByLabelText('Store')).toBeNull());
+      online.mockRestore();
+      fireEvent(window, new Event('online'));
+      expect(await screen.findByLabelText('Store')).toHaveDisplayValue(
+        'Special Store',
+      );
+    });
+
+    it('explains a refusal by the server when the limit did not load', async () => {
+      mockRewardConfigApi({
+        stores: [store],
+        createFails: {
+          status: 422,
+          code: 'REWARD_RATE_EXCEEDS_PACKAGE_MAX',
+          details: { packageReference: 'B', maxRatePerDay: '0.025' },
+        },
+      });
+      await signIn();
+      await fill();
+      await chooseStore();
+      expect(await screen.findByTestId('reward-store-limit')).toHaveTextContent(
+        'could not be loaded',
+      );
+      await submit();
+      expect(
+        await screen.findByText(
+          'The rate is above the maximum of package B, which is 0.025% per day.',
+        ),
+      ).toBeInTheDocument();
+    });
+
     it('refuses a cap above 100% without offering a confirmation', async () => {
       const mock = mockRewardConfigApi({ stores: [store] });
       await signIn();
@@ -335,6 +406,43 @@ describe('P7-S6B reward configuration page', () => {
       await waitFor(() => expect(posts(mock)).toHaveLength(3));
       expect(key(2)).not.toBe(key(0));
     });
+  });
+
+  it('names the packages a store rate is not used for', async () => {
+    const [base] = rewardScheduleFixture.rules;
+    const row = (
+      id: string,
+      use: AdminRewardCheckoutUse,
+      above?: string[],
+    ) => ({
+      ...base!,
+      id,
+      checkout_use: use,
+      ...(above ? { above_max_for_packages: above } : {}),
+    });
+    mockRewardConfigApi({
+      scheduleBody: {
+        ...rewardScheduleFixture,
+        rules: [
+          row('unused', 'RATE_NOT_USED', ['A']),
+          row('partly', 'OWN_CAP', ['A', 'B']),
+          row('used', 'OWN_CAP'),
+        ],
+      },
+    });
+    await signIn();
+    expect(await screen.findByTestId('reward-rate-unused')).toHaveTextContent(
+      'Not used for package A: above the maximum',
+    );
+    expect(screen.getByTestId('reward-cap-unused')).toHaveTextContent(
+      /^100% of purchase$/u,
+    );
+    expect(screen.getByTestId('reward-rate-partly')).toHaveTextContent(
+      'Not used for package A or B: above the maximum',
+    );
+    expect(screen.getByTestId('reward-rate-used')).toHaveTextContent(
+      /^0\.025$/u,
+    );
   });
 
   it('labels each rule by what checkout does with it', async () => {

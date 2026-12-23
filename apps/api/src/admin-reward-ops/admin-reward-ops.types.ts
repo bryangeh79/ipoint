@@ -127,6 +127,14 @@ export type AdminRewardCheckoutUse =
   | 'NO_CAP'
   | 'RATE_NOT_USED';
 
+/** The highest daily rate one store can be given (D-096). */
+export interface AdminRewardStoreLimitDto {
+  merchant_branch_id: string;
+  max_rate_per_day: string;
+  /** The package that sets the limit; null when only the ceiling applies. */
+  package_reference: string | null;
+}
+
 /** One reward rule version, projected for the selected market. */
 export interface AdminRewardRuleVersionDto {
   id: string;
@@ -145,6 +153,8 @@ export interface AdminRewardRuleVersionDto {
   merchant_branch_name?: string;
   /** Now, or from its start when scheduled; null once ended or archived. */
   checkout_use: AdminRewardCheckoutUse | null;
+  /** Packages this store sells whose maximum is below its rate (D-096). */
+  above_max_for_packages?: string[];
   /** Resolved UTC instant of the market-local 00:00 activation. */
   effective_from_utc: string;
   /** Market-local wall time of the activation (IANA market timezone). */

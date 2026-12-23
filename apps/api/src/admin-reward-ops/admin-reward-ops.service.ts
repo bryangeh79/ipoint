@@ -2,11 +2,9 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   markets,
   merchantBranches,
-  merchantPackageAssignments,
   rewardRuleVersions,
-  serviceFeeProfiles,
-  serviceFeeVersions,
 } from '@ipoint/database';
+import { Decimal } from 'decimal.js';
 import { and, desc, eq } from 'drizzle-orm';
 import { AdminRewardService } from '../admin-reward/admin-reward.service.js';
 import {
@@ -20,7 +18,11 @@ import type {
 } from '../admin-reward/admin-reward.types.js';
 import { AdminRewardError } from '../admin-reward/admin-reward.types.js';
 import { DatabaseService } from '../database/database.service.js';
-import { findPurchaseRewardRules } from '../reward/purchase-reward-rules.js';
+import {
+  findPurchaseRewardRules,
+  findStorePackageLimit,
+  packageMaxRate,
+} from '../reward/purchase-reward-rules.js';
 import type { CreateRewardRuleDto } from './admin-reward-ops.dto.js';
 import {
   rewardActivationNotFutureError,
@@ -53,6 +55,7 @@ import {
   type AdminRewardRuleCreateResponse,
   type AdminRewardRuleListResponse,
   type AdminRewardRuleVersionDto,
+  type AdminRewardStoreLimitDto,
   type AdminRewardWindowStatus,
 } from './admin-reward-ops.types.js';
 
@@ -230,14 +233,13 @@ export class AdminRewardOpsService {
               merchant_branch_name: branchNames.get(row.id) ?? undefined,
             }
           : {}),
-        checkout_use:
-          archived || (windowEnd !== null && windowEnd.getTime() <= now)
-            ? null
-            : await this.checkoutUse(
-                marketId,
-                row,
-                new Date(Math.max(now, row.effectiveFrom.getTime())),
-              ),
+        ...(archived || (windowEnd !== null && windowEnd.getTime() <= now)
+          ? { checkout_use: null }
+          : await this.checkoutUse(
+              marketId,
+              row,
+              new Date(Math.max(now, row.effectiveFrom.getTime())),
+            )),
         effective_from_utc: row.effectiveFrom.toISOString(),
         effective_from_local: effectiveFromLocal,
         effective_until_utc: windowEnd ? windowEnd.toISOString() : null,
@@ -261,6 +263,41 @@ export class AdminRewardOpsService {
         ([code, maxRatePerDay]) => ({ code, max_rate_per_day: maxRatePerDay }),
       ),
       rules,
+    };
+  }
+
+  /** The limit the owner command applies to a store rate from that date. */
+  async storeRateLimit(
+    marketId: string,
+    merchantBranchId: string,
+    effectiveDate?: string,
+  ): Promise<AdminRewardStoreLimitDto> {
+    const market = await this.marketRow(marketId);
+    if (!market) throw rewardMarketNotFoundError();
+    const [store] = await this.database.db
+      .select({ id: merchantBranches.id })
+      .from(merchantBranches)
+      .where(
+        and(
+          eq(merchantBranches.id, merchantBranchId),
+          eq(merchantBranches.marketId, marketId),
+        ),
+      )
+      .limit(1);
+    if (!store) throw rewardStoreNotFoundError();
+    const at = effectiveDate
+      ? resolveLocalMidnight(effectiveDate, market.timezone)
+      : new Date();
+    if (!at) throw rewardActivationNotFutureError();
+    const { lowest } = await findStorePackageLimit(
+      this.database.db,
+      merchantBranchId,
+      at,
+    );
+    return {
+      merchant_branch_id: merchantBranchId,
+      max_rate_per_day: lowest?.maxRatePerDay ?? REWARD_RATE_GOVERNANCE_MAX,
+      package_reference: lowest?.packageReference ?? null,
     };
   }
 
@@ -396,14 +433,49 @@ export class AdminRewardOpsService {
     marketId: string,
     rule: typeof rewardRuleVersions.$inferSelect,
     at: Date,
+  ): Promise<
+    Pick<AdminRewardRuleVersionDto, 'checkout_use' | 'above_max_for_packages'>
+  > {
+    if (!rule.merchantBranchId)
+      return {
+        checkout_use: rule.packageReference
+          ? await this.capUse(marketId, rule, [rule.packageReference], at)
+          : 'RATE_NOT_USED',
+      };
+    const { packageReferences } = await findStorePackageLimit(
+      this.database.db,
+      rule.merchantBranchId,
+      at,
+    );
+    const above = packageReferences.filter((reference): reference is string => {
+      const maximum = packageMaxRate(reference);
+      return maximum !== null && new Decimal(rule.rewardRate).gt(maximum);
+    });
+    const usable = packageReferences.filter(
+      (reference) => reference === null || !above.includes(reference),
+    );
+    return {
+      checkout_use:
+        above.length > 0 && usable.length === 0
+          ? 'RATE_NOT_USED'
+          : await this.capUse(
+              marketId,
+              rule,
+              usable.length > 0 ? usable : [null],
+              at,
+            ),
+      ...(above.length > 0 ? { above_max_for_packages: above } : {}),
+    };
+  }
+
+  private async capUse(
+    marketId: string,
+    rule: typeof rewardRuleVersions.$inferSelect,
+    packages: Array<string | null>,
+    at: Date,
   ): Promise<AdminRewardCheckoutUse> {
-    if (!rule.packageReference && !rule.merchantBranchId)
-      return 'RATE_NOT_USED';
     if (rule.capType !== 'NONE') return 'OWN_CAP';
-    // A store rate without a cap can fall back to the cap of the package sold.
-    const packages = rule.merchantBranchId
-      ? await this.activePackageReferences(rule.merchantBranchId)
-      : [rule.packageReference];
+    // A rate without a cap can fall back to the cap of the package sold.
     for (const packageReference of packages) {
       const rules = await findPurchaseRewardRules(
         this.database.db,
@@ -416,33 +488,6 @@ export class AdminRewardOpsService {
         return 'NO_CAP';
     }
     return 'SHARED_CAP';
-  }
-
-  /** Package letters sold by a store; null stands for a special fee. */
-  private async activePackageReferences(
-    merchantBranchId: string,
-  ): Promise<Array<string | null>> {
-    const rows = await this.database.db
-      .selectDistinct({ code: serviceFeeProfiles.code })
-      .from(merchantPackageAssignments)
-      .leftJoin(
-        serviceFeeVersions,
-        eq(
-          serviceFeeVersions.id,
-          merchantPackageAssignments.serviceFeeVersionId,
-        ),
-      )
-      .leftJoin(
-        serviceFeeProfiles,
-        eq(serviceFeeProfiles.id, serviceFeeVersions.serviceFeeProfileId),
-      )
-      .where(
-        and(
-          eq(merchantPackageAssignments.merchantBranchId, merchantBranchId),
-          eq(merchantPackageAssignments.status, 'ACTIVE'),
-        ),
-      );
-    return rows.length > 0 ? rows.map((row) => row.code) : [null];
   }
 
   private async marketRow(
@@ -493,6 +538,11 @@ export class AdminRewardOpsService {
         return rewardActivationNotFutureError();
       case 'ADMIN_REWARD_RATE_EXCEEDS_GOVERNANCE_LIMIT':
         return rewardRateExceedsGovernanceLimitError();
+      case 'ADMIN_REWARD_STORE_RATE_EXCEEDS_PACKAGE_MAX':
+        return rewardRateExceedsPackageMaxError(
+          String(error.details?.['packageReference']),
+          String(error.details?.['maxRatePerDay']),
+        );
       case 'ADMIN_REWARD_RATE_PRECISION_EXCEEDED':
         return rewardRatePrecisionExceededError();
       case 'ADMIN_REWARD_SCOPE_INVALID':
