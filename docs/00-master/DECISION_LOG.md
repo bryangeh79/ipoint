@@ -2207,3 +2207,7 @@ Bryan approved the control room recommendations. (1) The limit on Admin authenti
 ## D-096 - Store rates follow the package maximum (2026-12-23)
 
 Bryan approved the control room recommendation. An iPoint rate set for one store cannot exceed the daily maximum of the package that store sells: A 0.0125%, B 0.025%, C to F 0.05%. A store on a special fee has no package, so only the 0.05% ceiling applies. Sales already recorded keep their rate. Bryan did not separately rule on a store that moves to a lower package after its rate was set. The control room will apply the same maximum at checkout for new sales by using the package's own rate, and will report this to Bryan with the result. Work stays on `codex/sellable-delivery`. Main integration and deployment still require separate authorization.
+
+## D-097 - Earlier sales follow the current iPoint rate (2026-12-23)
+
+Bryan decided that when an iPoint rate changes, the daily iPoint of earlier sales follows the new rate from its start date. This confirms baseline 8.8, which reads the effective rate at distribution time. It corrects "new sales only" in D-095 and "Sales already recorded keep their rate" in D-096 as far as they concern the daily rate. The total cap of each sale stays as recorded, a cap change still affects new sales only (D-094), and iPoint already credited is never recalculated. The package maximum of D-096 also applies to these daily credits. Work stays on `codex/sellable-delivery`. Main integration and deployment still require separate authorization.
