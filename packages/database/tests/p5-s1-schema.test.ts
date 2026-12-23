@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
-import { getTableConfig } from 'drizzle-orm/pg-core';
+import { is } from 'drizzle-orm';
+import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const hasDatabase = !!process.env.DATABASE_URL;
@@ -41,9 +42,10 @@ const schemaDescribe = hasDatabase ? describe : describe.skip;
 
 schemaDescribe('P5-S1 Drizzle schema', () => {
   it('exports all 11 Phase 5 tables', () => {
-    const tableNames = Object.values(schema).map(
-      (table) => getTableConfig(table).name,
-    );
+    // The schema also exports enums, which have no table config.
+    const tableNames = Object.values(schema)
+      .filter((entry) => is(entry, PgTable))
+      .map((table) => getTableConfig(table).name);
     expect(tableNames).toEqual(expect.arrayContaining([...phase5Tables]));
   });
 

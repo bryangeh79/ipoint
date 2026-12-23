@@ -161,8 +161,8 @@ describe('C: Merchant Attribution Integration', () => {
 
     // Seed commission rate version for MERCHANT_RECRUITMENT
     await database.db.execute(
-      sql`INSERT INTO commission_rate_version (commission_type, generation, market, rate_type, rate_value, effective_from, created_by)
-          VALUES ('MERCHANT_RECRUITMENT', 0, ${marketCode}, 'PERCENTAGE', '0.500000', now() - interval '1 day', ${auRow!.id}::uuid)
+      sql`INSERT INTO commission_rate_version (commission_type, generation, market, rate_type, rate_value, effective_from, created_by, reason)
+          VALUES ('MERCHANT_RECRUITMENT', 0, ${marketCode}, 'PERCENTAGE', '0.500000', now() - interval '1 day', ${auRow!.id}::uuid, 'C test setup')
           ON CONFLICT DO NOTHING`,
     );
   });

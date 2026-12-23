@@ -304,13 +304,11 @@ describe('Phase 3 — Migration Pipeline Readiness', () => {
   });
 
   it('should allow later migrations to be appended', async () => {
-    // Phase 5 migrations start at 0018; the pipeline currently ends at 0040
-    const checksums = await calculateMigrationChecksums();
-    const sortedFiles = Object.keys(checksums).sort();
-    const lastMigration = sortedFiles[sortedFiles.length - 1];
-    expect(lastMigration).toMatch(/^0040_/u);
-    // Next available index is 41
-    expect(Number.parseInt(lastMigration!.slice(0, 4), 10)).toBe(40);
+    // Every number from 0000 is used exactly once, so the next one is free.
+    const files = Object.keys(await calculateMigrationChecksums()).sort();
+    expect(files.map((file) => file.slice(0, 5))).toEqual(
+      files.map((_, index) => `${String(index).padStart(4, '0')}_`),
+    );
   });
 
   it('should have a valid checksum manifest file', async () => {
