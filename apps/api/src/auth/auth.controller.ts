@@ -413,7 +413,11 @@ export class AuthController {
     @Req() request: Request,
   ) {
     return this.handle(() =>
-      this.auth.login(input.email, input.password, context(request, ipAddress)),
+      this.auth.login(
+        input.email,
+        input.password,
+        requestMetadata(request, ipAddress),
+      ),
     );
   }
 
@@ -479,7 +483,7 @@ export class AuthController {
     return this.handle(() =>
       this.auth.rotateRefreshToken(
         input.refresh_token,
-        context(request, ipAddress),
+        requestMetadata(request, ipAddress),
       ),
     );
   }
@@ -536,7 +540,10 @@ export class AuthController {
     @Req() request: Request,
   ): Promise<void> {
     await this.handle(() =>
-      this.auth.logout(authorization.slice(7), context(request, ipAddress)),
+      this.auth.logout(
+        authorization.slice(7),
+        requestMetadata(request, ipAddress),
+      ),
     );
   }
 
@@ -586,7 +593,7 @@ export class AuthController {
     @Ip() ipAddress: string,
     @Req() request: Request,
   ) {
-    const metadata = context(request, ipAddress);
+    const metadata = requestMetadata(request, ipAddress);
     const otp = await this.handle(() =>
       input.purpose === 'PASSWORD_RESET'
         ? this.auth.issuePasswordResetOtp(input.destination, metadata)
@@ -640,7 +647,7 @@ export class AuthController {
     @Ip() ipAddress: string,
     @Req() request: Request,
   ) {
-    const metadata = context(request, ipAddress);
+    const metadata = requestMetadata(request, ipAddress);
     const otp = await this.handle(() =>
       this.auth.initiateRegistration(
         {
@@ -728,7 +735,7 @@ export class AuthController {
     const otp = await this.handle(() =>
       this.auth.resendRegistrationOtp(
         input.otp_id,
-        context(request, ipAddress),
+        requestMetadata(request, ipAddress),
       ),
     );
     return this.issueOtpResponse(otp);
@@ -795,7 +802,7 @@ export class AuthController {
       this.auth.verifyRegistrationOtp(
         input.otp_id,
         input.code,
-        context(request, ipAddress),
+        requestMetadata(request, ipAddress),
       ),
     );
     return { verified: true };
@@ -870,7 +877,7 @@ export class AuthController {
       this.auth.completeRegistration(
         input.otp_id,
         input.idempotency_key,
-        context(request, ipAddress),
+        requestMetadata(request, ipAddress),
       ),
     );
   }
@@ -940,7 +947,10 @@ export class AuthController {
     @Req() request: Request,
   ) {
     const otp = await this.handle(() =>
-      this.auth.initiatePasswordReset(input.email, context(request, ipAddress)),
+      this.auth.initiatePasswordReset(
+        input.email,
+        requestMetadata(request, ipAddress),
+      ),
     );
     return this.issueOtpResponse(otp);
   }
@@ -1003,7 +1013,7 @@ export class AuthController {
       this.auth.verifyPasswordResetOtp(
         input.otp_id,
         input.code,
-        context(request, ipAddress),
+        requestMetadata(request, ipAddress),
       ),
     );
     return { verified: true };
@@ -1068,7 +1078,7 @@ export class AuthController {
         input.otp_id,
         input.new_password,
         input.idempotency_key,
-        context(request, ipAddress),
+        requestMetadata(request, ipAddress),
       ),
     );
   }
@@ -1130,7 +1140,7 @@ export class AuthController {
       this.auth.verifyOtp(
         input.otp_id,
         input.code,
-        context(request, ipAddress),
+        requestMetadata(request, ipAddress),
       ),
     );
     return { verified: true };
@@ -1164,7 +1174,7 @@ export class AuthController {
       this.auth.resetPasswordFromOtp(
         input.otp_id,
         input.new_password,
-        context(request, ipAddress),
+        requestMetadata(request, ipAddress),
       ),
     );
   }
@@ -1173,54 +1183,7 @@ export class AuthController {
     try {
       return await operation();
     } catch (error) {
-      if (!(error instanceof AuthError)) throw error;
-      if (error.code === 'AUTH_RATE_LIMITED') {
-        throw new HttpException(
-          { code: error.code, message: error.message },
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
-      }
-      if (
-        error.code === 'AUTH_INVALID_CREDENTIALS' ||
-        error.code === 'AUTH_ACCOUNT_INACTIVE' ||
-        error.code === 'AUTH_SESSION_INVALID' ||
-        error.code === 'AUTH_REFRESH_REUSED' ||
-        error.code === 'SESSION_IDLE_EXPIRED' ||
-        error.code === 'SESSION_ABSOLUTE_EXPIRED' ||
-        error.code === 'SESSION_FAMILY_EXPIRED' ||
-        error.code === 'SESSION_REUSE_DETECTED' ||
-        error.code === 'SESSION_REVOKED'
-      ) {
-        throw new UnauthorizedException({
-          code: error.code,
-          message: error.message,
-        });
-      }
-      if (error.code === 'AUTH_MEMBER_INACTIVE') {
-        throw new ForbiddenException({
-          code: error.code,
-          message: error.message,
-        });
-      }
-      if (error.code === 'AUTH_OTP_COOLDOWN') {
-        throw new HttpException(
-          { code: error.code, message: error.message },
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
-      }
-      if (
-        error.code === 'AUTH_IDEMPOTENCY_CONFLICT' ||
-        error.code === 'AUTH_MEMBER_ALREADY_EXISTS'
-      ) {
-        throw new HttpException(
-          { code: error.code, message: error.message },
-          HttpStatus.CONFLICT,
-        );
-      }
-      throw new BadRequestException({
-        code: error.code,
-        message: error.message,
-      });
+      throw error instanceof AuthError ? toAuthHttpException(error) : error;
     }
   }
 
@@ -1236,7 +1199,60 @@ export class AuthController {
   }
 }
 
-function context(request: Request, ipAddress: string): RequestMetadata {
+export function toAuthHttpException(error: AuthError): HttpException {
+  if (error.code === 'AUTH_RATE_LIMITED') {
+    return new HttpException(
+      { code: error.code, message: error.message },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+  if (
+    error.code === 'AUTH_INVALID_CREDENTIALS' ||
+    error.code === 'AUTH_ACCOUNT_INACTIVE' ||
+    error.code === 'AUTH_SESSION_INVALID' ||
+    error.code === 'AUTH_REFRESH_REUSED' ||
+    error.code === 'SESSION_IDLE_EXPIRED' ||
+    error.code === 'SESSION_ABSOLUTE_EXPIRED' ||
+    error.code === 'SESSION_FAMILY_EXPIRED' ||
+    error.code === 'SESSION_REUSE_DETECTED' ||
+    error.code === 'SESSION_REVOKED'
+  ) {
+    return new UnauthorizedException({
+      code: error.code,
+      message: error.message,
+    });
+  }
+  if (error.code === 'AUTH_MEMBER_INACTIVE') {
+    return new ForbiddenException({
+      code: error.code,
+      message: error.message,
+    });
+  }
+  if (error.code === 'AUTH_OTP_COOLDOWN') {
+    return new HttpException(
+      { code: error.code, message: error.message },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+  if (
+    error.code === 'AUTH_IDEMPOTENCY_CONFLICT' ||
+    error.code === 'AUTH_MEMBER_ALREADY_EXISTS'
+  ) {
+    return new HttpException(
+      { code: error.code, message: error.message },
+      HttpStatus.CONFLICT,
+    );
+  }
+  return new BadRequestException({
+    code: error.code,
+    message: error.message,
+  });
+}
+
+export function requestMetadata(
+  request: Request,
+  ipAddress: string,
+): RequestMetadata {
   const requestId = (request as unknown as Record<string, unknown>)[
     'requestId'
   ];

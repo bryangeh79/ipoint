@@ -44,6 +44,10 @@ export type RotateSessionResult =
         | 'REUSED';
     };
 
+export type RotateBrowserSessionResult =
+  | { kind: 'ROTATED'; accountId: string }
+  | { kind: 'NOT_FOUND' | 'EXPIRED' | 'INACTIVE' | 'REUSED' };
+
 export interface NewOtp {
   id: string;
   accountId: string | null;
@@ -65,6 +69,22 @@ export interface AuthStorePort {
     replacement: NewSession,
     now: Date,
   ): Promise<RotateSessionResult>;
+  /**
+   * Renews a member or merchant web sign-in. Tabs that present the same token
+   * within the grace period each receive their own session of the family.
+   */
+  rotateBrowserSession(
+    refreshTokenHash: string,
+    replacement: NewSession,
+    now: Date,
+    graceSeconds: number,
+  ): Promise<RotateBrowserSessionResult>;
+  /** Ends every session of a non-Admin sign-in and returns its account. */
+  revokeSessionFamily(
+    token: { refreshTokenHash: string } | { accessTokenHash: string },
+    reason: string,
+    now: Date,
+  ): Promise<string | null>;
   revokeSession(
     accessTokenHash: string,
     reason: string,

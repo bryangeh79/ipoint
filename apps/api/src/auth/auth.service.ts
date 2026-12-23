@@ -35,10 +35,13 @@ import { AuthError } from './auth.errors.js';
 import type { AuthStorePort, NewSession } from './auth-store.port.js';
 import type {
   AuthTokens,
+  BrowserTokens,
   OtpPurpose,
+  PasswordIdentity,
   RequestActor,
   RequestMetadata,
 } from './auth.types.js';
+import type { BrowserSurface } from './browser-session.js';
 import { PasswordHasher } from './password-hasher.js';
 import type { RateLimitPort } from './rate-limit.port.js';
 import {
@@ -103,6 +106,17 @@ export interface IssuedOtp {
   expiresAt: Date;
 }
 
+/** Tabs reloaded together send the same cookie before one of them renews it. */
+const BROWSER_REFRESH_GRACE_SECONDS = 30;
+
+/**
+ * Binds a cookie token to its app: another app, or an endpoint that takes the
+ * refresh token in the request body, finds no session for it.
+ */
+function hashBrowserToken(surface: BrowserSurface, token: string): string {
+  return hashOpaqueToken(`browser:${surface}:${token}`);
+}
+
 @Injectable()
 export class AuthService {
   private readonly passwordHasher = new PasswordHasher();
@@ -124,6 +138,119 @@ export class AuthService {
     password: string,
     metadata: RequestMetadata = {},
   ): Promise<AuthTokens> {
+    const identity = await this.verifyLogin(email, password, metadata);
+    const tokens = await this.createSession(
+      identity.accountId,
+      randomUUID(),
+      metadata,
+    );
+    await this.recordLogin(identity.accountId, metadata);
+    return tokens;
+  }
+
+  async loginBrowser(
+    surface: BrowserSurface,
+    email: string,
+    password: string,
+    previousRefreshToken: string | null,
+    metadata: RequestMetadata = {},
+  ): Promise<BrowserTokens> {
+    const identity = await this.verifyLogin(email, password, metadata);
+    const tokens = this.generateTokens();
+    await this.store.createSession({
+      ...this.newSession(identity.accountId, randomUUID(), tokens, metadata),
+      refreshTokenHash: hashBrowserToken(surface, tokens.refreshToken),
+    });
+    // The new cookie replaces this one, so nothing could sign it out later.
+    if (previousRefreshToken) {
+      await this.store.revokeSessionFamily(
+        { refreshTokenHash: hashBrowserToken(surface, previousRefreshToken) },
+        'REPLACED_BY_LOGIN',
+        new Date(),
+      );
+    }
+    await this.recordLogin(identity.accountId, metadata, { surface });
+    return { ...tokens, accountId: identity.accountId };
+  }
+
+  async refreshBrowser(
+    surface: BrowserSurface,
+    refreshToken: string,
+    metadata: RequestMetadata = {},
+  ): Promise<BrowserTokens> {
+    await this.enforceRefreshRateLimit(metadata);
+    const tokens = this.generateTokens();
+    const result = await this.store.rotateBrowserSession(
+      hashBrowserToken(surface, refreshToken),
+      {
+        ...this.newSession('', randomUUID(), tokens, metadata),
+        refreshTokenHash: hashBrowserToken(surface, tokens.refreshToken),
+      },
+      new Date(),
+      BROWSER_REFRESH_GRACE_SECONDS,
+    );
+    if (result.kind !== 'ROTATED') {
+      const reuse = result.kind === 'REUSED';
+      await this.store.recordSecurityEvent({
+        eventType: reuse
+          ? 'AUTH_REFRESH_REUSE_DETECTED'
+          : 'AUTH_REFRESH_FAILED',
+        result: 'DENIED',
+        metadata,
+        details: { reason: result.kind, surface },
+      });
+      throw new AuthError(
+        reuse ? 'SESSION_REUSE_DETECTED' : 'AUTH_SESSION_INVALID',
+        'The refresh session is invalid.',
+      );
+    }
+    await this.store.recordSecurityEvent({
+      accountId: result.accountId,
+      eventType: 'AUTH_REFRESH_ROTATED',
+      result: 'SUCCESS',
+      metadata,
+      details: { surface },
+    });
+    return { ...tokens, accountId: result.accountId };
+  }
+
+  /** Works from the cookie alone, because the access token may have expired. */
+  async logoutBrowser(
+    surface: BrowserSurface,
+    tokens: { refreshToken: string | null; accessToken: string | null },
+    metadata: RequestMetadata = {},
+  ): Promise<void> {
+    const now = new Date();
+    const accountIds = [
+      tokens.refreshToken &&
+        (await this.store.revokeSessionFamily(
+          { refreshTokenHash: hashBrowserToken(surface, tokens.refreshToken) },
+          'LOGOUT',
+          now,
+        )),
+      tokens.accessToken &&
+        (await this.store.revokeSessionFamily(
+          { accessTokenHash: hashOpaqueToken(tokens.accessToken) },
+          'LOGOUT',
+          now,
+        )),
+    ];
+    const accountId = accountIds.find(Boolean);
+    if (!accountId) return;
+    await this.store.recordSecurityEvent({
+      accountId,
+      eventType: 'AUTH_LOGOUT',
+      result: 'SUCCESS',
+      metadata,
+      details: { surface },
+    });
+  }
+
+  private async verifyLogin(
+    email: string,
+    password: string,
+    metadata: RequestMetadata,
+  ): Promise<PasswordIdentity> {
     const normalizedEmail = email.trim().toLowerCase();
     await this.enforceCompositeRateLimit([
       [
@@ -154,18 +281,21 @@ export class AuthService {
       );
     }
     this.assertLoginAllowed(identity.status, identity.memberStatus);
-    const tokens = await this.createSession(
-      identity.accountId,
-      randomUUID(),
-      metadata,
-    );
+    return identity;
+  }
+
+  private async recordLogin(
+    accountId: string,
+    metadata: RequestMetadata,
+    details?: Record<string, unknown>,
+  ): Promise<void> {
     await this.store.recordSecurityEvent({
-      accountId: identity.accountId,
+      accountId,
       eventType: 'AUTH_LOGIN_SUCCEEDED',
       result: 'SUCCESS',
       metadata,
+      details,
     });
-    return tokens;
   }
 
   async resolveActor(
@@ -252,15 +382,7 @@ export class AuthService {
     refreshToken: string,
     metadata: RequestMetadata = {},
   ): Promise<AuthTokens> {
-    // Refresh rate limit: IP-based, configurable via env (default 30/60s)
-    await this.enforceRateLimit(
-      `refresh:${metadata.ipAddress ?? 'unknown'}`,
-      parseInt(process.env['AUTH_REFRESH_RATE_LIMIT_COUNT'] ?? '30', 10),
-      parseInt(
-        process.env['AUTH_REFRESH_RATE_LIMIT_WINDOW_SECONDS'] ?? '60',
-        10,
-      ),
-    );
+    await this.enforceRefreshRateLimit(metadata);
     const tokens = this.generateTokens();
     const now = new Date();
     const replacement = this.newSession('', randomUUID(), tokens, metadata);
@@ -447,15 +569,20 @@ export class AuthService {
       const updated = await this.database.db
         .update(memberEmailOtps)
         .set(values)
-        .where(and(
-          eq(memberEmailOtps.id, id),
-          eq(memberEmailOtps.otpVersion, existing[0].otpVersion),
-          isNull(memberEmailOtps.usedAt),
-        ))
+        .where(
+          and(
+            eq(memberEmailOtps.id, id),
+            eq(memberEmailOtps.otpVersion, existing[0].otpVersion),
+            isNull(memberEmailOtps.usedAt),
+          ),
+        )
         .returning({ id: memberEmailOtps.id });
       if (!updated[0]) {
         await this.assertEmailAvailable(email);
-        throw new AuthError('AUTH_FLOW_INVALID', 'The registration flow is invalid.');
+        throw new AuthError(
+          'AUTH_FLOW_INVALID',
+          'The registration flow is invalid.',
+        );
       }
     } else {
       const inserted = await this.database.db
@@ -468,7 +595,10 @@ export class AuthService {
         .returning({ id: memberEmailOtps.id });
       if (!inserted[0]) {
         await this.assertEmailAvailable(email);
-        throw new AuthError('AUTH_FLOW_INVALID', 'The registration flow is invalid.');
+        throw new AuthError(
+          'AUTH_FLOW_INVALID',
+          'The registration flow is invalid.',
+        );
       }
     }
     await this.store.recordSecurityEvent({
@@ -532,14 +662,19 @@ export class AuthService {
         verifiedAt: null,
         updatedAt: now,
       })
-      .where(and(
-        eq(memberEmailOtps.id, otp.id),
-        eq(memberEmailOtps.otpVersion, otp.otpVersion),
-        isNull(memberEmailOtps.usedAt),
-      ))
+      .where(
+        and(
+          eq(memberEmailOtps.id, otp.id),
+          eq(memberEmailOtps.otpVersion, otp.otpVersion),
+          isNull(memberEmailOtps.usedAt),
+        ),
+      )
       .returning({ id: memberEmailOtps.id });
     if (!updated[0]) {
-      throw new AuthError('AUTH_FLOW_INVALID', 'The registration flow is invalid.');
+      throw new AuthError(
+        'AUTH_FLOW_INVALID',
+        'The registration flow is invalid.',
+      );
     }
     await this.store.recordSecurityEvent({
       eventType: 'AUTH_REGISTRATION_OTP_RESENT',
@@ -838,9 +973,17 @@ export class AuthService {
         },
       });
 
-      await tx.insert(authIdempotencyKeys).values(
-        this.idempotencyValues(scope, idempotencyKey, requestPayload, response, 200),
-      );
+      await tx
+        .insert(authIdempotencyKeys)
+        .values(
+          this.idempotencyValues(
+            scope,
+            idempotencyKey,
+            requestPayload,
+            response,
+            200,
+          ),
+        );
       return response;
     });
   }
@@ -972,6 +1115,12 @@ export class AuthService {
           'The password reset flow is invalid.',
         );
       }
+      // Waits for a renewal in progress, so its new session is ended as well.
+      await tx
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(eq(accounts.id, otp.accountId))
+        .for('no key update');
       await tx
         .insert(credentials)
         .values({
@@ -1281,13 +1430,15 @@ export class AuthService {
         verifiedAt: sql`coalesce(${memberEmailOtps.verifiedAt}, ${now.toISOString()}::timestamptz)`,
         updatedAt: now,
       })
-      .where(and(
-        eq(memberEmailOtps.id, otpId),
-        eq(memberEmailOtps.otpVersion, otp.otpVersion),
-        isNull(memberEmailOtps.usedAt),
-        gt(memberEmailOtps.expiresAt, now),
-        sql`${memberEmailOtps.attempts} < ${memberEmailOtps.maxAttempts}`,
-      ))
+      .where(
+        and(
+          eq(memberEmailOtps.id, otpId),
+          eq(memberEmailOtps.otpVersion, otp.otpVersion),
+          isNull(memberEmailOtps.usedAt),
+          gt(memberEmailOtps.expiresAt, now),
+          sql`${memberEmailOtps.attempts} < ${memberEmailOtps.maxAttempts}`,
+        ),
+      )
       .returning({ id: memberEmailOtps.id });
     if (!updated[0]) {
       throw new AuthError('AUTH_OTP_INVALID', 'The OTP is invalid.');
@@ -1311,6 +1462,20 @@ export class AuthService {
     for (const [key, limit, windowSeconds] of buckets) {
       await this.enforceRateLimit(key, limit, windowSeconds);
     }
+  }
+
+  /** IP-based, configurable via env (default 30/60s). */
+  private async enforceRefreshRateLimit(
+    metadata: RequestMetadata,
+  ): Promise<void> {
+    await this.enforceRateLimit(
+      `refresh:${metadata.ipAddress ?? 'unknown'}`,
+      parseInt(process.env['AUTH_REFRESH_RATE_LIMIT_COUNT'] ?? '30', 10),
+      parseInt(
+        process.env['AUTH_REFRESH_RATE_LIMIT_WINDOW_SECONDS'] ?? '60',
+        10,
+      ),
+    );
   }
 
   private async enforceRateLimit(
@@ -1375,7 +1540,9 @@ export class AuthService {
       responseHash: this.hashJson(response),
       response,
       statusCode,
-      expiresAt: new Date(Date.now() + this.settings.idempotencyTtlSeconds * 1000),
+      expiresAt: new Date(
+        Date.now() + this.settings.idempotencyTtlSeconds * 1000,
+      ),
     };
   }
 
@@ -1386,7 +1553,13 @@ export class AuthService {
     response: T,
     statusCode: number,
   ): Promise<void> {
-    const values = this.idempotencyValues(scope, key, payload, response, statusCode);
+    const values = this.idempotencyValues(
+      scope,
+      key,
+      payload,
+      response,
+      statusCode,
+    );
     try {
       await this.database.db.insert(authIdempotencyKeys).values(values);
     } catch (error) {

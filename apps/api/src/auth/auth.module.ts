@@ -18,13 +18,20 @@ import {
   AdminSessionController,
 } from './admin-auth.controller.js';
 import { AuthController } from './auth.controller.js';
+import { BrowserOriginGuard } from './browser-session.js';
+import { BrowserSessionController } from './browser-session.controller.js';
 import { AuthService, type AuthSettings } from './auth.service.js';
 import { PostgresAuthStore } from './postgres-auth.store.js';
 import { InMemoryRateLimiter } from './rate-limit.port.js';
 
 @Module({
   imports: [DatabaseModule, RedisModule],
-  controllers: [AuthController, AdminMfaController, AdminSessionController],
+  controllers: [
+    AuthController,
+    BrowserSessionController,
+    AdminMfaController,
+    AdminSessionController,
+  ],
   providers: [
     PostgresAuthStore,
     { provide: AUTH_STORE, useExisting: PostgresAuthStore },
@@ -89,6 +96,7 @@ import { InMemoryRateLimiter } from './rate-limit.port.js';
     AdminAuthService,
     AuthGuard,
     AdminGuard,
+    BrowserOriginGuard,
   ],
   exports: [AuthService, AdminAuthService, AuthGuard, AdminGuard],
 })

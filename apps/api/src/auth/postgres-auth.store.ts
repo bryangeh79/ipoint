@@ -15,6 +15,7 @@ import type {
   AuthStorePort,
   NewOtp,
   NewSession,
+  RotateBrowserSessionResult,
   RotateSessionResult,
 } from './auth-store.port.js';
 import type {
@@ -23,6 +24,12 @@ import type {
   PasswordIdentity,
   SessionRecord,
 } from './auth.types.js';
+
+/**
+ * A web access token that was renewed keeps working until it expires, while its
+ * sign-in is still live. Otherwise tabs would end each other's access.
+ */
+const BROWSER_ROTATED = 'BROWSER_REFRESH_ROTATED';
 
 @Injectable()
 export class PostgresAuthStore implements AuthStorePort {
@@ -79,7 +86,14 @@ export class PostgresAuthStore implements AuthStorePort {
   }
 
   async createSession(session: NewSession): Promise<string> {
-    const result = await this.database.pool.query<{ id: string }>(
+    return this.insertSession(this.database.pool, session);
+  }
+
+  private async insertSession(
+    executor: Pick<PoolClient, 'query'>,
+    session: NewSession,
+  ): Promise<string> {
+    const result = await executor.query<{ id: string }>(
       `INSERT INTO sessions
         (account_id, family_id, access_token_hash, refresh_token_hash,
          access_expires_at, expires_at, ip_address, user_agent, actor_purpose,
@@ -115,7 +129,13 @@ export class PostgresAuthStore implements AuthStorePort {
   ): Promise<SessionRecord | null> {
     const result = await this.database.pool.query<SessionRecord>(
       `SELECT s.id, s.account_id AS "accountId", s.family_id AS "familyId",
-              a.status, s.access_expires_at AS "expiresAt", s.revoked_at AS "revokedAt",
+              a.status, s.access_expires_at AS "expiresAt",
+              CASE WHEN s.actor_purpose = 'ACCOUNT' AND s.revoke_reason = $3
+                AND EXISTS (SELECT 1 FROM sessions live
+                             WHERE live.family_id = s.family_id
+                               AND live.account_id = s.account_id
+                               AND live.revoked_at IS NULL)
+                THEN NULL ELSE s.revoked_at END AS "revokedAt",
               s.admin_user_id AS "adminUserId", s.actor_purpose AS "actorPurpose",
               au.status AS "adminStatus", au.archived_at AS "adminArchivedAt",
               s.idle_expires_at AS "idleExpiresAt",
@@ -144,6 +164,7 @@ export class PostgresAuthStore implements AuthStorePort {
           'KYC_REVIEWER',
           'SUPPORT_READONLY_AUDITOR',
         ],
+        BROWSER_ROTATED,
       ],
     );
     return result.rows[0] ?? null;
@@ -370,6 +391,145 @@ export class PostgresAuthStore implements AuthStorePort {
     }
   }
 
+  async rotateBrowserSession(
+    refreshTokenHash: string,
+    replacement: NewSession,
+    now: Date,
+    graceSeconds: number,
+  ): Promise<RotateBrowserSessionResult> {
+    return this.withTransaction(async (client) => {
+      const account = await this.lockSessionAccount(client, {
+        refreshTokenHash,
+      });
+      if (!account) return { kind: 'NOT_FOUND' };
+      // Suspending a member locks this row, so the status read here is final.
+      const member = await client.query<{ status: string }>(
+        'SELECT status FROM members WHERE account_id = $1 FOR SHARE',
+        [account.id],
+      );
+      const session = (
+        await client.query<{
+          id: string;
+          family_id: string;
+          expires_at: Date;
+          revoked_at: Date | null;
+          revoke_reason: string | null;
+          family_live: boolean;
+        }>(
+          `SELECT s.id, s.family_id, s.expires_at, s.revoked_at, s.revoke_reason,
+                  EXISTS (SELECT 1 FROM sessions live
+                           WHERE live.family_id = s.family_id
+                             AND live.revoked_at IS NULL) AS family_live
+             FROM sessions s
+            WHERE s.refresh_token_hash = $1 AND s.actor_purpose = 'ACCOUNT'`,
+          [refreshTokenHash],
+        )
+      ).rows[0]!;
+      if (
+        account.status !== 'ACTIVE' ||
+        member.rows.some((row) => row.status !== 'ACTIVE')
+      ) {
+        await client.query(
+          `UPDATE sessions SET revoked_at = $2, revoke_reason = 'ACCOUNT_INACTIVE'
+            WHERE account_id = $1 AND actor_purpose = 'ACCOUNT'
+              AND revoked_at IS NULL`,
+          [account.id, now],
+        );
+        return { kind: 'INACTIVE' };
+      }
+      if (session.expires_at <= now) return { kind: 'EXPIRED' };
+      if (session.revoked_at) {
+        const sameMoment =
+          session.revoke_reason === BROWSER_ROTATED &&
+          session.family_live &&
+          now.getTime() - session.revoked_at.getTime() <= graceSeconds * 1000;
+        if (!sameMoment) {
+          await client.query(
+            `UPDATE sessions SET revoked_at = $2, revoke_reason = 'REFRESH_TOKEN_REUSE'
+              WHERE family_id = $1 AND revoked_at IS NULL`,
+            [session.family_id, now],
+          );
+          return { kind: 'REUSED' };
+        }
+      }
+      const replacementId = await this.insertSession(client, {
+        ...replacement,
+        accountId: account.id,
+        familyId: session.family_id,
+      });
+      if (!session.revoked_at) {
+        await client.query(
+          `UPDATE sessions SET revoked_at = $2, revoke_reason = $3,
+             replaced_by_session_id = $4 WHERE id = $1`,
+          [session.id, now, BROWSER_ROTATED, replacementId],
+        );
+      }
+      return { kind: 'ROTATED', accountId: account.id };
+    });
+  }
+
+  async revokeSessionFamily(
+    token: { refreshTokenHash: string } | { accessTokenHash: string },
+    reason: string,
+    now: Date,
+  ): Promise<string | null> {
+    return this.withTransaction(async (client) => {
+      const account = await this.lockSessionAccount(client, token);
+      if (!account) return null;
+      await client.query(
+        `UPDATE sessions SET revoked_at = $2, revoke_reason = $3
+          WHERE family_id = $1 AND revoked_at IS NULL`,
+        [account.family_id, now, reason],
+      );
+      return account.id;
+    });
+  }
+
+  /**
+   * Renewing, signing out and resetting the password take turns on the account,
+   * so a session created by a renewal cannot outlive the sign-in it belongs to.
+   */
+  private async lockSessionAccount(
+    client: PoolClient,
+    token: { refreshTokenHash: string } | { accessTokenHash: string },
+  ): Promise<
+    { id: string; status: AccountStatus; family_id: string } | undefined
+  > {
+    const [column, hash] =
+      'refreshTokenHash' in token
+        ? ['refresh_token_hash', token.refreshTokenHash]
+        : ['access_token_hash', token.accessTokenHash];
+    const result = await client.query<{
+      id: string;
+      status: AccountStatus;
+      family_id: string;
+    }>(
+      `SELECT a.id, a.status, s.family_id
+         FROM sessions s JOIN accounts a ON a.id = s.account_id
+        WHERE s.${column} = $1 AND s.actor_purpose = 'ACCOUNT'
+        FOR NO KEY UPDATE OF a`,
+      [hash],
+    );
+    return result.rows[0];
+  }
+
+  private async withTransaction<T>(
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await this.database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await operation(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   /**
    * The market a renewed session starts with. An Admin keeps the selected one
    * only while its grant and the market are active; otherwise the version moves
@@ -505,6 +665,11 @@ export class PostgresAuthStore implements AuthStorePort {
     const client = await this.database.pool.connect();
     try {
       await client.query('BEGIN');
+      // Waits for a renewal in progress, so its new session is ended as well.
+      await client.query(
+        'SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE',
+        [accountId],
+      );
       const consumed = await client.query(
         `UPDATE otps SET consumed_at = $3
          WHERE id = $1 AND account_id = $2 AND purpose = 'PASSWORD_RESET'

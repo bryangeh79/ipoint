@@ -34,6 +34,11 @@ export interface AuthTokens {
   refreshExpiresAt: Date;
 }
 
+/** Tokens of a member or merchant web sign-in; the refresh token is cookie-only. */
+export interface BrowserTokens extends AuthTokens {
+  accountId: string;
+}
+
 export interface PasswordIdentity {
   accountId: string;
   status: AccountStatus;

@@ -3,10 +3,10 @@
  *
  * Design decisions:
  * - All tokens are held in-memory ONLY (never localStorage/sessionStorage).
- * - On page load / app init, call `attemptSessionRestore()` which issues a
- *   refresh request using the stored refresh token. If no refresh token is
- *   available (e.g. page reload), the server returns 401 and the user is
- *   unauthenticated.
+ * - The member and merchant apps pass `browserSession`. Their refresh token
+ *   lives in an HttpOnly cookie that this code never sees. On page load they
+ *   call `restoreSession()`, and they sign out with `logout()`.
+ * - Without `browserSession` (Admin) a page reload ends the sign-in.
  * - 401 interceptor triggers a single-flight token refresh, retrying the
  *   original request exactly once after a successful refresh.
  * - Refresh failures clear the in-memory session and must redirect to login.
@@ -16,6 +16,8 @@
  * - POST /auth/login -> body: { accessToken, refreshToken, accessExpiresAt, refreshExpiresAt }
  * - POST /auth/refresh -> expects body: { refresh_token: string }
  * - POST /auth/logout -> requires Bearer Authorization header, returns 204
+ * - POST /auth/browser/{member|merchant}/{login|refresh|logout} -> cookie based;
+ *   login and refresh return { accountId, accessToken, accessExpiresAt, refreshExpiresAt }
  */
 
 /* ------------------------------------------------------------------ */
@@ -36,7 +38,22 @@ export interface AuthTokens {
   refreshToken?: string;
   accessExpiresAt: string;
   refreshExpiresAt?: string;
+  /** Present for member and merchant web sign-ins. */
+  accountId?: string;
 }
+
+export interface ApiClientOptions {
+  /** Keeps the sign-in in this app's HttpOnly cookie across page reloads. */
+  browserSession?: 'member' | 'merchant';
+}
+
+/**
+ * - `restored`: signed in, requests can be made.
+ * - `signed-out`: there is no sign-in to restore; show the sign-in screen.
+ * - `unavailable`: the server could not be reached or is busy. The sign-in may
+ *   still exist, so offer a retry instead of treating the user as signed out.
+ */
+export type SessionRestoreResult = 'restored' | 'signed-out' | 'unavailable';
 
 export interface ApiErrorBody {
   code?: string;
@@ -150,6 +167,32 @@ function dispatchSessionEvent(type: SessionEventDetail['type']): void {
       { detail: { type } },
     ),
   );
+}
+
+const BROWSER_SESSION_TIMEOUT_MS = 15_000;
+
+/*
+ * Remembers that the user signed out while the server could not be reached. The
+ * cookie cannot be removed by this code, so without the note a reload would sign
+ * the user back in. It holds no credential.
+ */
+const signOutKey = (app: string) => `ipoint.${app}.sign-out-pending`;
+
+function hasPendingSignOut(app: string): boolean {
+  try {
+    return window.localStorage.getItem(signOutKey(app)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function setPendingSignOut(app: string, pending: boolean): void {
+  try {
+    if (pending) window.localStorage.setItem(signOutKey(app), '1');
+    else window.localStorage.removeItem(signOutKey(app));
+  } catch {
+    // Storage is blocked. Signing out still works while online.
+  }
 }
 
 function createTimeoutSignal(ms: number): {
@@ -357,12 +400,23 @@ export class ApiClient {
   /** The access token that the current one replaced through a renewal. */
   private _renewedToken: string | null = null;
 
+  private readonly browserSession: ApiClientOptions['browserSession'];
+
+  /** Shared by callers that restore the browser session at the same time. */
+  private restorePromise: Promise<SessionRestoreResult> | null = null;
+
+  /** Moves on at every sign-in and sign-out, so late renewals are dropped. */
+  private sessionGeneration = 0;
+
+  private accountId: string | null = null;
+
   constructor(
     private readonly baseUrl: string,
-    /** @deprecated Optional storage key — only kept for backward compatibility */
-    _storageKey?: string,
+    /** A string is the former storage key and is ignored. */
+    options?: ApiClientOptions | string,
   ) {
-    void _storageKey;
+    this.browserSession =
+      typeof options === 'object' ? options.browserSession : undefined;
   }
 
   /* ---- token management ---- */
@@ -406,25 +460,37 @@ export class ApiClient {
     this._accessToken = tokens.accessToken;
     this._refreshToken = tokens.refreshToken ?? null;
     this._renewedToken = null;
+    this.accountId = tokens.accountId ?? null;
+    this.sessionGeneration += 1;
   }
 
-  clearSession(code?: string): void {
+  private forgetSession(): void {
     this._accessToken = null;
     this._refreshToken = null;
     this._renewedToken = null;
     this.refreshPromise = null;
+    this.accountId = null;
+    this.sessionGeneration += 1;
+  }
+
+  /**
+   * Drops the session held by this page. It does not sign out: with
+   * `browserSession` a reload would restore it. Use `logout()` for that.
+   */
+  clearSession(code?: string): void {
+    this.forgetSession();
     dispatchSessionEvent('session-cleared');
     this.onSessionExpired?.(code);
   }
 
   /**
-   * Attempt to restore a session on app load by calling the refresh endpoint.
-   * The refresh token is sent in the request body. On page load there is no
-   * in-memory refresh token, so the server returns 401 and the session is
-   * cleared (user must log in again).
-   * Returns `true` if the session was restored.
+   * Restore a session by calling the refresh endpoint. Returns `true` if the
+   * session was restored. Prefer `restoreSession()`, which also tells whether
+   * the server could be reached.
    */
   async attemptSessionRestore(): Promise<boolean> {
+    if (this.browserSession)
+      return (await this.restoreSession()) === 'restored';
     try {
       const tokens = await this.refreshRequest();
       this.setTokens(tokens);
@@ -434,6 +500,81 @@ export class ApiClient {
       this.clearSession();
       return false;
     }
+  }
+
+  /**
+   * Restores the sign-in after a page load. Safe to call more than once: calls
+   * made together share one request. A result other than `restored` does not
+   * call `onSessionExpired`.
+   */
+  restoreSession(): Promise<SessionRestoreResult> {
+    if (!this.browserSession)
+      return this.attemptSessionRestore().then((restored) =>
+        restored ? 'restored' : 'signed-out',
+      );
+    if (this._accessToken) return Promise.resolve('restored');
+    this.restorePromise ??= this.restoreBrowserSession().finally(() => {
+      this.restorePromise = null;
+    });
+    return this.restorePromise;
+  }
+
+  private async restoreBrowserSession(): Promise<SessionRestoreResult> {
+    const generation = this.sessionGeneration;
+    try {
+      const tokens = await this.browserRefreshRequest();
+      // The user signed in or out while this request was on its way.
+      if (generation !== this.sessionGeneration)
+        return this.isAuthenticated ? 'restored' : 'signed-out';
+      this.setTokens(tokens);
+    } catch (error: unknown) {
+      if (this.isAuthenticated) return 'restored';
+      return error instanceof ApiError && error.status === 401
+        ? 'signed-out'
+        : 'unavailable';
+    }
+    dispatchSessionEvent('session-restored');
+    return 'restored';
+  }
+
+  /**
+   * Signs out on the server and in every tab. The page is signed out at once.
+   * Returns `false` if the server could not be told; this browser then finishes
+   * the sign-out before it restores anything. Neither the session event nor
+   * `onSessionExpired` is sent, because the user asked for this.
+   */
+  async logout(): Promise<boolean> {
+    const accessToken = this._accessToken;
+    this.forgetSession();
+    if (this.browserSession) {
+      setPendingSignOut(this.browserSession, true);
+      return this.finishBrowserSignOut(accessToken);
+    }
+    try {
+      const response = await fetch(`${this.baseUrl}/auth/logout`, {
+        method: 'POST',
+        headers: accessToken ? { authorization: `Bearer ${accessToken}` } : {},
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  private async finishBrowserSignOut(
+    accessToken: string | null = null,
+  ): Promise<boolean> {
+    try {
+      const response = await this.browserSessionRequest('logout', {
+        headers: accessToken ? { authorization: `Bearer ${accessToken}` } : {},
+        keepalive: true,
+      });
+      if (!response.ok) return false;
+    } catch {
+      return false;
+    }
+    setPendingSignOut(this.browserSession!, false);
+    return true;
   }
 
   /* ---- typed HTTP methods ---- */
@@ -499,6 +640,18 @@ export class ApiClient {
   /* ---- login (convenience) ---- */
 
   async login(email: string, password: string): Promise<AuthTokens> {
+    if (this.browserSession) {
+      const response = await this.browserSessionRequest('login', {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!response.ok) throw await toApiError(response);
+      const tokens = (await response.json()) as AuthTokens;
+      setPendingSignOut(this.browserSession, false);
+      this.setTokens(tokens);
+      dispatchSessionEvent('session-restored');
+      return tokens;
+    }
     const response = await this._request<AuthTokens>(
       'POST',
       '/auth/login',
@@ -716,6 +869,7 @@ export class ApiClient {
   }
 
   private async doRefresh(): Promise<boolean> {
+    if (this.browserSession) return this.doBrowserRefresh();
     if (!this._accessToken) {
       this.clearSession();
       return false;
@@ -731,6 +885,78 @@ export class ApiClient {
     }
     this.onSessionRenewed?.();
     return true;
+  }
+
+  private async doBrowserRefresh(): Promise<boolean> {
+    if (!this._accessToken) {
+      // A request made while the page is still restoring waits for the result.
+      if (this.restorePromise)
+        return (await this.restorePromise) === 'restored';
+      this.clearSession();
+      return false;
+    }
+    const replaced = this._accessToken;
+    const accountId = this.accountId;
+    const generation = this.sessionGeneration;
+    let tokens: AuthTokens;
+    try {
+      tokens = await this.browserRefreshRequest();
+    } catch (error: unknown) {
+      if (generation !== this.sessionGeneration) return false;
+      // Only a refusal ends the sign-in. A lost connection does not.
+      if (!(error instanceof ApiError) || error.status !== 401) throw error;
+      this.clearSession(error.body.code);
+      return false;
+    }
+    if (generation !== this.sessionGeneration) return false;
+    // Another tab signed in as someone else. This page still shows the first
+    // account, so it must not carry on with the other one.
+    if (accountId !== null && tokens.accountId !== accountId) {
+      this.clearSession('SESSION_ACCOUNT_CHANGED');
+      return false;
+    }
+    this.setTokens(tokens);
+    this._renewedToken = replaced;
+    this.onSessionRenewed?.();
+    return true;
+  }
+
+  private async browserRefreshRequest(): Promise<AuthTokens> {
+    if (hasPendingSignOut(this.browserSession!)) {
+      await this.finishBrowserSignOut();
+      throw new ApiError(401, {
+        code: 'AUTH_SESSION_INVALID',
+        message: 'Authentication is required.',
+      });
+    }
+    const response = await this.browserSessionRequest('refresh');
+    if (!response.ok) throw await toApiError(response);
+    return (await response.json()) as AuthTokens;
+  }
+
+  /** The only requests that carry the cookie. */
+  private async browserSessionRequest(
+    action: 'login' | 'refresh' | 'logout',
+    init: RequestInit = {},
+  ): Promise<Response> {
+    const { signal, clear } = createTimeoutSignal(BROWSER_SESSION_TIMEOUT_MS);
+    try {
+      return await fetch(
+        `${this.baseUrl}/auth/browser/${this.browserSession}/${action}`,
+        { ...init, method: 'POST', credentials: 'include', signal },
+      );
+    } catch (error: unknown) {
+      throw new ApiError(0, {
+        code: signal.aborted ? 'REQUEST_TIMEOUT' : 'NETWORK_OFFLINE',
+        message: signal.aborted
+          ? 'Request timed out.'
+          : error instanceof Error
+            ? error.message
+            : 'Network request failed.',
+      });
+    } finally {
+      clear();
+    }
   }
 
   /**

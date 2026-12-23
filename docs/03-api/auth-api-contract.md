@@ -162,6 +162,27 @@ This mixing of conventions is a known artifact.
 
 ---
 
+#### Browser sign-in for the member and merchant web apps (D-098)
+
+`POST /api/v1/auth/browser/{member|merchant}/{login|refresh|logout}`
+
+These endpoints keep the refresh token in an HttpOnly cookie. It is never part of a response body. `/auth/login`, `/auth/refresh` and `/auth/logout` are unchanged, and Admin keeps using them.
+
+| Endpoint  | Request                                                                    | Response                                                                         |
+| --------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `login`   | `email`, `password`; same validation, limits and errors as `/auth/login`   | `200` `{ accountId, accessToken, accessExpiresAt, refreshExpiresAt }` and cookie |
+| `refresh` | Cookie only                                                                | Same as `login`, with a new cookie                                               |
+| `logout`  | Cookie, bearer access token, or both; works after the access token expired | `204`, removes the cookie; also when already signed out                          |
+
+- **Cookie:** `ipoint_member_session` or `ipoint_merchant_session`, with a `__Secure-` prefix and `Secure` in production. `HttpOnly`, `SameSite=Strict`, path `/api/v1/auth/browser/{app}`, lifetime `AUTH_REFRESH_TTL_SECONDS` from the last renewal.
+- **Separation:** a token works only for its own app and only through its cookie. It cannot renew or open an Admin session.
+- **Other websites:** calls that do not come from the app's own pages get `403 AUTH_ORIGIN_REJECTED`. In production the web app and the API must share one origin. Outside production, web apps on `localhost` or `127.0.0.1` may use another port.
+- **Rotation:** each renewal replaces the token. Tabs that present the same token within 30 seconds each receive a session of the same sign-in. A later replay ends the whole sign-in with `SESSION_REUSE_DETECTED`. A renewed access token keeps working until it expires or the sign-in ends.
+- **Ending:** logout ends every tab. Password reset, account suspension and member suspension or closure end it as well, including a renewal that runs at the same moment.
+- **Errors of `refresh`:** `401` means signed out and removes the cookie. `429 AUTH_RATE_LIMITED` keeps the cookie, so the client can try again.
+
+---
+
 ### 3.2 Registration Flow
 
 #### `POST /api/v1/auth/registration/initiate` — Initiate Registration

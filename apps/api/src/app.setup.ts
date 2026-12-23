@@ -1,6 +1,7 @@
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
+import { LOCAL_WEB_ORIGIN } from './auth/browser-session.js';
 import { ConfigService } from './config/config.service.js';
 
 interface ApplicationSetupOptions {
@@ -28,7 +29,8 @@ export function configureApplication(
   const configService = app.get(ConfigService);
   if (!configService.isProduction) {
     app.enableCors({
-      origin: /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/u,
+      origin: LOCAL_WEB_ORIGIN,
+      credentials: true,
       allowedHeaders: [
         'authorization',
         'content-type',
