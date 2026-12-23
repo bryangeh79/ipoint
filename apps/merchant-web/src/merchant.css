@@ -899,3 +899,20 @@
     gap: 4px;
   }
 }
+
+.merchant-unfinished-sale {
+  display: grid;
+  gap: var(--ip-space-2);
+  margin-bottom: var(--ip-space-3);
+  border-color: var(--ip-color-warning);
+  overflow-wrap: anywhere;
+}
+
+.merchant-unfinished-sale :is(h2, p) {
+  margin: 0;
+}
+
+/* No side navigation while the sign-in is restored: use the full width. */
+.merchant-app--starting > .ip-app-shell__main {
+  grid-column: 1 / -1;
+}

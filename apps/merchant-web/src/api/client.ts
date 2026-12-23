@@ -13,5 +13,6 @@ const apiBaseUrl: string =
     ? import.meta.env.VITE_API_BASE_URL
     : '/api/v1';
 
-export const api = new ApiClient(apiBaseUrl);
+/** The sign-in survives a reload through an HttpOnly cookie (D-098). */
+export const api = new ApiClient(apiBaseUrl, { browserSession: 'merchant' });
 export const merchantTransactionApi = new MerchantTransactionApiClient(api);

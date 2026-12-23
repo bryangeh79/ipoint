@@ -831,8 +831,6 @@ for (const phone of [false, true]) {
     }, cameraFrame);
     if (phone) await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${merchantWeb}/`);
-    if (!phone)
-      await page.getByRole('button', { name: 'Open account access' }).click();
     await page.getByLabel('Login email').first().fill(merchantEmail);
     await page.getByLabel('Password').first().fill(merchantPassword);
     await page.getByLabel('Branch ID').first().fill(merchantBranchId);

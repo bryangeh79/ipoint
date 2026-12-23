@@ -19,7 +19,9 @@ const mocks = vi.hoisted(() => ({
     request: vi.fn(),
     login: vi.fn(),
     clearSession: vi.fn(),
-    attemptSessionRestore: vi.fn(),
+    restoreSession: vi.fn(),
+    logout: vi.fn(),
+    onSessionExpired: null as ((code?: string) => void) | null,
   },
 }));
 
@@ -57,6 +59,7 @@ function createStorageMock() {
 describe('MerchantApp navigation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.api.restoreSession.mockResolvedValue('restored');
     const storage = createStorageMock();
     vi.stubGlobal('localStorage', storage);
     storage.setItem(
@@ -104,7 +107,7 @@ describe('MerchantApp navigation', () => {
   it('preserves desktop navigation and arranges the five merchant mobile tabs', async () => {
     render(<MerchantApp />);
     await screen.findByText('MCP available');
-    const side = screen.getByRole('navigation', {
+    const side = await screen.findByRole('navigation', {
       name: 'Merchant navigation',
     });
     expect(within(side).getByText('Transactions')).toBeInTheDocument();
@@ -140,7 +143,9 @@ describe('MerchantApp navigation', () => {
   it('labels Access with the loaded merchant artifact', async () => {
     const user = userEvent.setup();
     render(<MerchantApp />);
-    const nav = screen.getByRole('navigation', { name: 'Merchant navigation' });
+    const nav = await screen.findByRole('navigation', {
+      name: 'Merchant navigation',
+    });
     await user.click(within(nav).getByText('Access'));
     expect(loadedBuild.buildId).toBe('merchant-dev');
     expect(
@@ -153,7 +158,7 @@ describe('MerchantApp navigation', () => {
   it('navigates to the Transactions page and loads history', async () => {
     const user = userEvent.setup();
     render(<MerchantApp />);
-    const side = screen.getByRole('navigation', {
+    const side = await screen.findByRole('navigation', {
       name: 'Merchant navigation',
     });
     await user.click(within(side).getByText('Transactions'));
@@ -166,7 +171,9 @@ describe('MerchantApp navigation', () => {
     render(<MerchantApp />);
     await user.click(
       within(
-        screen.getByRole('navigation', { name: 'Merchant navigation' }),
+        await screen.findByRole('navigation', {
+          name: 'Merchant navigation',
+        }),
       ).getByText('Verification'),
     );
     expect(

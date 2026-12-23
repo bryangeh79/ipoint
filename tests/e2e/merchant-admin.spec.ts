@@ -508,7 +508,6 @@ async function createAdmin(
 
 async function registerMerchant(page: Page, email: string, password: string) {
   await page.goto('http://127.0.0.1:4174');
-  await page.getByRole('button', { name: 'Open account access' }).click();
   const card = cardByHeading(page, 'Register merchant');
   await card.getByLabel('Email').fill(email);
   await card.getByLabel('Password').fill(password);

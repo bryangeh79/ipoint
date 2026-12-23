@@ -32,6 +32,14 @@ import {
 import { merchantTransactionApi } from './api/client';
 import { creditAmount, money, trimAmount } from './amount';
 import { TransactionRequests } from './transaction-requests';
+import {
+  forgetSale,
+  onUnfinishedSalesChange,
+  provesNotRecorded,
+  rememberSale,
+  unfinishedSales,
+  UnfinishedSaleNotice,
+} from './unfinished-sales';
 import { MobileCheckout } from './mobile-checkout';
 import { QrCamera } from './qr-camera';
 import { ServiceProfileChoices, useServiceProfiles } from './service-profiles';
@@ -91,6 +99,10 @@ export function TransactionsPage({
   const [confirmFailed, setConfirmFailed] = useState(false);
   const [draft, setDraft] = useState<CheckoutDraft>();
   const [receiptLoading, setReceiptLoading] = useState(false);
+  const [unfinished, setUnfinished] = useState(() =>
+    unfinishedSales(context.branchId),
+  );
+  const [notRecorded, setNotRecorded] = useState(false);
 
   const [history, setHistory] = useState<MerchantTransactionListPageDto>();
   const [historyError, setHistoryError] = useState<unknown>();
@@ -129,6 +141,12 @@ export function TransactionsPage({
     };
   }, [historyVersion, mobile, context.branchId]);
 
+  useEffect(() => {
+    const refresh = () => setUnfinished(unfinishedSales(context.branchId));
+    refresh();
+    return onUnfinishedSalesChange(refresh);
+  }, [context.branchId]);
+
   const loadMore = async () => {
     if (!history?.nextCursor || loadingMore) return;
     setLoadingMore(true);
@@ -155,6 +173,7 @@ export function TransactionsPage({
     setDraft(undefined);
     setError(undefined);
     setNotice('');
+    setNotRecorded(false);
     setView({ name: 'form' });
   };
 
@@ -220,21 +239,34 @@ export function TransactionsPage({
     if (!key) return;
     setConfirmPending(true);
     setError(undefined);
+    const { previewSessionId, amount, currency } = view.preview;
+    // Kept before sending, so a reload cannot lose a sale that was recorded.
+    rememberSale({
+      branchId: context.branchId,
+      previewSessionId,
+      key,
+      amount,
+      currency,
+      startedAt: new Date().toISOString(),
+    });
     try {
       const confirmed = await merchantTransactionApi.confirm(
-        view.preview.previewSessionId,
+        previewSessionId,
         {},
         key,
       );
+      forgetSale(previewSessionId);
       // M-1: reset the key after success so the next transaction is a
       // fresh logical attempt.
       setAttemptKey(undefined);
       setView({ name: 'receipt', receipt: confirmed.receiptData });
     } catch (caught) {
+      if (provesNotRecorded(caught)) forgetSale(previewSessionId);
       // Keep the key: retry of a failed confirm replays the same key.
       setConfirmFailed(true);
       setError(caught);
     } finally {
+      setUnfinished(unfinishedSales(context.branchId));
       setConfirmPending(false);
     }
   };
@@ -255,8 +287,52 @@ export function TransactionsPage({
     }
   };
 
+  // A new sale has to wait until the earlier one is settled.
+  const blocked = view.name === 'form' && unfinished.length > 0;
   return (
     <>
+      {view.name === 'history' || view.name === 'form' ? (
+        <>
+          {notRecorded ? (
+            <Alert tone="info" title="The sale was not recorded">
+              No MCP was taken. You can start the sale again.
+            </Alert>
+          ) : null}
+          {unfinished.map((sale) => (
+            <UnfinishedSaleNotice
+              key={sale.previewSessionId}
+              sale={sale}
+              onRecorded={(confirmed) => {
+                setAttemptKey(undefined);
+                setNotRecorded(false);
+                setUnfinished(unfinishedSales(context.branchId));
+                setView({ name: 'receipt', receipt: confirmed.receiptData });
+              }}
+              onNotRecorded={() => {
+                setAttemptKey(undefined);
+                setNotRecorded(true);
+                setUnfinished(unfinishedSales(context.branchId));
+              }}
+              onDismiss={() => {
+                forgetSale(sale.previewSessionId);
+                setAttemptKey(undefined);
+                setUnfinished(unfinishedSales(context.branchId));
+              }}
+            />
+          ))}
+        </>
+      ) : null}
+      {blocked ? (
+        <Button
+          variant="secondary"
+          onClick={() => {
+            reloadHistory();
+            setView({ name: 'history' });
+          }}
+        >
+          View transactions
+        </Button>
+      ) : null}
       {view.name === 'history' ? (
         <HistoryView
           context={context}
@@ -272,7 +348,7 @@ export function TransactionsPage({
           onNewTransaction={startNewAttempt}
         />
       ) : null}
-      {view.name === 'form' ? (
+      {view.name === 'form' && !blocked ? (
         scanFirst ? (
           <MobileCheckout
             context={context}

@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@ipoint/api-client';
 import type {
@@ -196,6 +202,7 @@ describe('TransactionsPage', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     user = userEvent.setup();
     listMock.mockResolvedValue(MOCK_HISTORY);
     mocks.api.request.mockReset().mockResolvedValue({ items: [STANDARD] });
@@ -567,6 +574,121 @@ describe('TransactionsPage', () => {
     const firstKey = (confirmMock.mock.calls[0] as unknown[])[2] as string;
     const secondKey = (confirmMock.mock.calls[1] as unknown[])[2] as string;
     expect(secondKey).toBe(firstKey);
+  });
+
+  describe('when the answer to a confirmation is lost', () => {
+    const stored = () =>
+      window.localStorage.getItem('ipoint.merchant.unfinished-sales');
+    const lost = new ApiError(0, { code: 'NETWORK_OFFLINE' });
+    const finish = () =>
+      user.click(screen.getByRole('button', { name: 'Finish this sale' }));
+
+    async function reloadAfterLostAnswer() {
+      // The page goes away before the answer arrives.
+      confirmMock.mockReturnValueOnce(new Promise(() => undefined));
+      await goToPreview(user);
+      await user.click(screen.getByTestId('transaction-confirm'));
+      cleanup();
+      renderTransactionsPage();
+      return screen.findByTestId('unfinished-sale');
+    }
+
+    it('finishes the same sale after a reload instead of starting another', async () => {
+      const notice = await reloadAfterLostAnswer();
+      expect(notice).toHaveTextContent('MYR 120.5');
+      expect(notice).toHaveTextContent('may already be recorded');
+      // No form to charge again, and nothing about the member is stored.
+      await user.click(screen.getByRole('button', { name: 'New transaction' }));
+      expect(screen.getByTestId('unfinished-sale')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Amount')).toBeNull();
+      expect(stored()).not.toMatch(/qr-member-1|M-\*|1234/);
+
+      await finish();
+      expect(
+        await screen.findByTestId('transaction-receipt'),
+      ).toBeInTheDocument();
+      expect(confirmMock).toHaveBeenCalledTimes(2);
+      expect(confirmMock.mock.calls[1]).toEqual(confirmMock.mock.calls[0]);
+      expect(previewMock).toHaveBeenCalledTimes(1);
+      expect(stored()).toBeNull();
+    });
+
+    it('keeps the sale while there is still no answer', async () => {
+      await reloadAfterLostAnswer();
+      confirmMock.mockRejectedValueOnce(lost);
+      await finish();
+      expect(await screen.findByText('Still no result')).toBeInTheDocument();
+      expect(stored()).toContain('session-1');
+      await finish();
+      expect(
+        await screen.findByTestId('transaction-receipt'),
+      ).toBeInTheDocument();
+    });
+
+    it('allows a new sale once the server says the old one was not recorded', async () => {
+      await reloadAfterLostAnswer();
+      confirmMock.mockRejectedValueOnce(
+        new ApiError(409, { code: 'TRANSACTION_PREVIEW_EXPIRED' }),
+      );
+      await finish();
+      expect(
+        await screen.findByText('The sale was not recorded'),
+      ).toBeInTheDocument();
+      expect(stored()).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'New transaction' }));
+      expect(screen.getByLabelText('Amount')).toBeInTheDocument();
+    });
+
+    it('does not treat other refusals as proof that nothing was recorded', async () => {
+      await reloadAfterLostAnswer();
+      confirmMock.mockRejectedValueOnce(
+        new ApiError(409, { code: 'TRANSACTION_PREVIEW_ALREADY_CONFIRMED' }),
+      );
+      await finish();
+      expect(await screen.findByText('Still no result')).toBeInTheDocument();
+      expect(stored()).not.toBeNull();
+    });
+
+    it('can be closed after the cashier checked the sales', async () => {
+      await reloadAfterLostAnswer();
+      await user.click(
+        screen.getByRole('button', { name: 'Close, I checked Transactions' }),
+      );
+      expect(screen.queryByTestId('unfinished-sale')).toBeNull();
+      expect(stored()).toBeNull();
+      expect(confirmMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('also guards Start over in the same page', async () => {
+      confirmMock.mockRejectedValueOnce(lost);
+      await goToPreview(user);
+      await user.click(screen.getByTestId('transaction-confirm'));
+      await screen.findByText('You are offline');
+      await user.click(screen.getByTestId('transaction-start-over'));
+      expect(screen.getByTestId('unfinished-sale')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Amount')).toBeNull();
+    });
+
+    it('is not shown for another store', async () => {
+      await reloadAfterLostAnswer();
+      cleanup();
+      render(
+        <TransactionsPage context={{ ...CONTEXT, branchId: 'branch-2' }} />,
+      );
+      await screen.findAllByTestId('transaction-history-row');
+      expect(screen.queryByTestId('unfinished-sale')).toBeNull();
+    });
+
+    it.each([
+      ['a recorded sale', undefined],
+      ['a refused sale', 'TRANSACTION_INSUFFICIENT_MCP'],
+    ])('leaves nothing behind after %s', async (_, code) => {
+      if (code) confirmMock.mockRejectedValueOnce(new ApiError(409, { code }));
+      await goToPreview(user);
+      await user.click(screen.getByTestId('transaction-confirm'));
+      await waitFor(() => expect(stored()).toBeNull());
+      expect(confirmMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('asks for a new quote when the sale limits changed after the quote', async () => {

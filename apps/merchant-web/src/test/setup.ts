@@ -61,3 +61,34 @@ if (typeof crypto.randomUUID === 'undefined') {
       }),
   });
 }
+
+/** Browser storage, which this jsdom environment does not provide. */
+class MemoryStorage implements Storage {
+  [name: string]: unknown;
+  private items = new Map<string, string>();
+  get length() {
+    return this.items.size;
+  }
+  clear() {
+    this.items.clear();
+  }
+  getItem(key: string) {
+    return this.items.get(key) ?? null;
+  }
+  key(index: number) {
+    return [...this.items.keys()][index] ?? null;
+  }
+  removeItem(key: string) {
+    this.items.delete(key);
+  }
+  setItem(key: string, value: string) {
+    this.items.set(key, value);
+  }
+}
+if (typeof window !== 'undefined')
+  for (const name of ['localStorage', 'sessionStorage'] as const)
+    if (typeof window[name]?.getItem !== 'function')
+      Object.defineProperty(window, name, {
+        configurable: true,
+        value: new MemoryStorage(),
+      });

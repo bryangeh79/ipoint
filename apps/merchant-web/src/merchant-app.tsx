@@ -49,6 +49,16 @@ import { money, trimAmount } from './amount';
 import ipointWordmark from './assets/ipoint-wordmark.png';
 import ipointIcon from './assets/ipoint-icon.png';
 import { MerchantIndustryFields } from './merchant-industry-fields';
+import {
+  announceAccount,
+  onOtherTabAccountChange,
+  openStore,
+  savePage,
+  savedContext,
+  savedPage,
+  startSession,
+  type MerchantContext,
+} from './merchant-session';
 import { StorefrontPage, WalletTopups } from './merchant-commerce';
 import { useMerchantMobile } from './mobile';
 import { StoreListingStatus } from './store-listing';
@@ -65,12 +75,39 @@ type MerchantPage =
   | 'ads'
   | 'more';
 type JsonRecord = Record<string, unknown>;
-interface MerchantContext {
-  branchId: string;
-  marketId: string;
+interface SessionNotice {
+  tone: 'info' | 'warning' | 'error';
+  title: string;
+  detail: string;
 }
 
-const contextKey = 'ipoint.merchant.context';
+const signedOutElsewhere = 'SIGNED_OUT_IN_ANOTHER_TAB';
+function endedSessionNotice(code?: string): SessionNotice {
+  if (code === 'SESSION_ACCOUNT_CHANGED')
+    return {
+      tone: 'warning',
+      title: 'Another account signed in',
+      detail:
+        'Someone signed in with a different account in another tab. Sign in again to continue here.',
+    };
+  if (code === signedOutElsewhere)
+    return {
+      tone: 'info',
+      title: 'Signed out',
+      detail: 'You signed out in another tab.',
+    };
+  return {
+    tone: 'error',
+    title: 'Session expired',
+    detail: 'Sign in again to continue.',
+  };
+}
+
+async function signIn(email: string, password: string) {
+  const { accountId } = await api.login(email, password);
+  if (accountId) announceAccount(accountId);
+}
+
 const navigation: ReadonlyArray<NavigationItem> = [
   { id: 'overview', label: 'Overview' },
   { id: 'access', label: 'Access' },
@@ -81,6 +118,9 @@ const navigation: ReadonlyArray<NavigationItem> = [
   { id: 'mcp', label: 'MCP' },
   { id: 'ads', label: 'Storefront' },
 ];
+function isMerchantPage(value: string | null): value is MerchantPage {
+  return value === 'more' || navigation.some(({ id }) => id === value);
+}
 const mobileNavigation: ReadonlyArray<NavigationItem> = [
   { id: 'overview', label: 'Home', icon: <House size={20} /> },
   { id: 'transactions', label: 'Transaction', icon: <ScanLine size={20} /> },
@@ -91,55 +131,136 @@ const mobileNavigation: ReadonlyArray<NavigationItem> = [
 
 export function MerchantApp() {
   const mobile = useMerchantMobile();
-  const [page, setPage] = useState<MerchantPage>('overview');
+  const [page, setPageState] = useState<MerchantPage>('overview');
   const [startCheckout, setStartCheckout] = useState(false);
   const [sessionVersion, setSessionVersion] = useState(0);
-  const [context, setContextState] = useState<MerchantContext | undefined>(
-    readContext,
-  );
-  const [sessionExpired, setSessionExpired] = useState(false);
+  /** The open store. The server has confirmed it for this account. */
+  const [context, setContext] = useState<MerchantContext>();
+  const [storeRefused, setStoreRefused] = useState(false);
+  const [notice, setNotice] = useState<SessionNotice>();
   const forcedState = new URLSearchParams(window.location.search).get('state');
+  const [start, setStart] = useState<'restoring' | 'unavailable' | 'ready'>(
+    forcedState ? 'ready' : 'restoring',
+  );
   const items = navigation.map((item) => ({ ...item, href: `#${item.id}` }));
 
-  useEffect(() => {
-    const changed = () => setSessionVersion((value) => value + 1);
-    const expired = () => {
-      setSessionExpired(true);
-      setPage('access');
-      changed();
-    };
-    window.addEventListener('ipoint:session-changed', changed);
-    window.addEventListener('ipoint:session-expired', expired);
-    return () => {
-      window.removeEventListener('ipoint:session-changed', changed);
-      window.removeEventListener('ipoint:session-expired', expired);
-    };
+  const setPage = useCallback((next: MerchantPage) => {
+    savePage(next);
+    setPageState(next);
+  }, []);
+  /** Leaves nothing of the ended sign-in on the screen. */
+  const showSignIn = useCallback((reason?: SessionNotice) => {
+    savePage(null);
+    setPageState('access');
+    setStartCheckout(false);
+    setContext(undefined);
+    setStoreRefused(false);
+    setNotice(reason);
+    setStart('ready');
+    setSessionVersion((value) => value + 1);
   }, []);
 
-  const updateContext = (value: MerchantContext) => {
-    window.localStorage.setItem(contextKey, JSON.stringify(value));
-    setContextState(value);
+  useEffect(() => {
+    api.onSessionExpired = (code) => showSignIn(endedSessionNotice(code));
+    const stop = onOtherTabAccountChange((accountId) => {
+      if (api.tokens)
+        api.clearSession(
+          accountId ? 'SESSION_ACCOUNT_CHANGED' : signedOutElsewhere,
+        );
+    });
+    return () => {
+      api.onSessionExpired = null;
+      stop();
+    };
+  }, [showSignIn]);
+
+  useEffect(() => {
+    if (start !== 'restoring') return;
+    let active = true;
+    void startSession().then((result) => {
+      if (!active) return;
+      if (result.state === 'restored') {
+        const last = savedPage();
+        setContext(result.context);
+        setStoreRefused(result.refused);
+        if (isMerchantPage(last) && last !== 'access') setPageState(last);
+        setStart('ready');
+      } else if (result.state === 'unavailable') setStart('unavailable');
+      else {
+        setPageState('access');
+        setStart('ready');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [start]);
+
+  useEffect(() => {
+    if (start !== 'unavailable') return;
+    const retry = () => setStart('restoring');
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [start]);
+
+  const signOut = async () => {
+    const told = api.logout();
+    announceAccount(null);
+    showSignIn({
+      tone: 'info',
+      title: 'Signed out',
+      detail: 'You are signed out on this device.',
+    });
+    if (await told) return;
+    setNotice({
+      tone: 'warning',
+      title: 'Signed out on this device',
+      detail:
+        'iPoint could not be reached. The sign-out finishes when this app is opened with a connection.',
+    });
+  };
+
+  const enterStore = async (value: MerchantContext) => {
+    setContext(undefined);
+    const allowed = await openStore(value);
+    if (allowed) setContext(value);
+    setStoreRefused(!allowed);
   };
   const openPage = (next: MerchantPage) => {
     setStartCheckout(false);
     setPage(next);
-    if (api.tokens) setSessionExpired(false);
+    if (api.tokens) setNotice(undefined);
   };
   const navigate = (item: NavigationItem) => openPage(item.id as MerchantPage);
   const signInScreen =
     mobile && (!api.tokens || page === 'access') && !forcedState;
+
+  if (start !== 'ready')
+    return (
+      <AppShell
+        className="merchant-app merchant-app--starting"
+        topBar={<TopBar brand={<TopBrand />} />}
+      >
+        {start === 'restoring' ? (
+          <Loading />
+        ) : (
+          <EmptyState
+            title="iPoint cannot be reached"
+            description="You may still be signed in. Check the connection and try again."
+            action={
+              <Button onClick={() => setStart('restoring')}>Try again</Button>
+            }
+          />
+        )}
+      </AppShell>
+    );
 
   return (
     <AppShell
       className={`merchant-app${signInScreen ? ' merchant-app--access' : ''}`}
       topBar={
         <TopBar
-          brand={
-            <span className="merchant-top-brand">
-              <img src={ipointIcon} alt="" width={36} height={36} />
-              <span>iPoint Merchant</span>
-            </span>
-          }
+          brand={<TopBrand />}
           actions={
             !mobile ? (
               <Badge tone={api.tokens ? 'success' : 'warning'}>
@@ -172,9 +293,9 @@ export function MerchantApp() {
         ) : undefined
       }
     >
-      {sessionExpired ? (
-        <Alert tone="error" title="Session expired">
-          Automatic refresh failed. Sign in again to continue.
+      {notice ? (
+        <Alert tone={notice.tone} title={notice.title}>
+          {notice.detail}
         </Alert>
       ) : null}
       {forcedState ? (
@@ -186,7 +307,9 @@ export function MerchantApp() {
           context={context}
           mobile={mobile}
           startCheckout={startCheckout}
-          onContext={updateContext}
+          storeRefused={storeRefused}
+          onStore={enterStore}
+          onSignOut={() => void signOut()}
           onNavigate={openPage}
           onCheckout={() => {
             setStartCheckout(true);
@@ -203,20 +326,34 @@ export function MerchantApp() {
   );
 }
 
+function TopBrand() {
+  return (
+    <span className="merchant-top-brand">
+      <img src={ipointIcon} alt="" width={36} height={36} />
+      <span>iPoint Merchant</span>
+    </span>
+  );
+}
+
 function MerchantPageView(props: {
   page: MerchantPage;
   context?: MerchantContext;
+  storeRefused: boolean;
   mobile: boolean;
   startCheckout: boolean;
-  onContext: (context: MerchantContext) => void;
+  onStore: (context: MerchantContext) => Promise<void>;
+  onSignOut: () => void;
   onNavigate: (page: MerchantPage) => void;
   onCheckout: () => void;
 }) {
   if (props.page === 'access' || (props.mobile && !api.tokens))
-    return <AccessPage {...props} />;
+    return <AccessPage {...props} context={props.context ?? savedContext()} />;
   if (!api.tokens)
     return <SignInRequired onSignIn={() => props.onNavigate('access')} />;
-  if (!props.context) return <ContextRequired onSave={props.onContext} />;
+  if (!props.context)
+    return (
+      <ContextRequired refused={props.storeRefused} onSave={props.onStore} />
+    );
   switch (props.page) {
     case 'profile':
       return <ProfilePage context={props.context} />;
@@ -259,7 +396,8 @@ function MerchantPageView(props: {
 function AccessPage(props: {
   context?: MerchantContext;
   mobile: boolean;
-  onContext: (context: MerchantContext) => void;
+  onStore: (context: MerchantContext) => Promise<void>;
+  onSignOut: () => void;
   onNavigate: (page: MerchantPage) => void;
 }) {
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
@@ -343,8 +481,8 @@ function AccessPage(props: {
               submitLabel="Login"
               onSubmit={(data) =>
                 run(async () => {
-                  await api.login(text(data, 'email'), text(data, 'password'));
-                  props.onContext({
+                  await signIn(text(data, 'email'), text(data, 'password'));
+                  await props.onStore({
                     branchId: text(data, 'branchId'),
                     marketId: text(data, 'marketId'),
                   });
@@ -426,13 +564,7 @@ function AccessPage(props: {
               </p>
             ) : null}
             {api.tokens ? (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  api.clearSession();
-                  setNotice('Signed out locally.');
-                }}
-              >
+              <Button variant="secondary" onClick={props.onSignOut}>
                 Sign out
               </Button>
             ) : null}
@@ -496,11 +628,11 @@ function AccessPage(props: {
                       },
                     },
                   );
-                  props.onContext({
+                  await signIn(email, text(data, 'password'));
+                  await props.onStore({
                     branchId: registered.branch_id,
                     marketId: text(data, 'marketId'),
                   });
-                  await api.login(email, text(data, 'password'));
                   setNotice('Merchant registered and authenticated.');
                   props.onNavigate('profile');
                 })
@@ -1742,21 +1874,35 @@ function SignInRequired({ onSignIn }: { onSignIn: () => void }) {
   );
 }
 function ContextRequired({
+  refused,
   onSave,
 }: {
-  onSave: (context: MerchantContext) => void;
+  refused: boolean;
+  onSave: (context: MerchantContext) => Promise<void>;
 }) {
+  const [error, setError] = useState<unknown>();
   return (
     <Card>
       <SectionHeading title="Select branch context" />
+      {refused ? (
+        <Alert tone="warning">
+          This account cannot open that store. Enter a store you have access to.
+        </Alert>
+      ) : null}
+      {error ? <ErrorAlert error={error} /> : null}
       <LiveForm
         submitLabel="Load branch"
-        onSubmit={(data) =>
-          onSave({
-            branchId: text(data, 'branchId'),
-            marketId: text(data, 'marketId'),
-          })
-        }
+        onSubmit={async (data) => {
+          setError(undefined);
+          try {
+            await onSave({
+              branchId: text(data, 'branchId'),
+              marketId: text(data, 'marketId'),
+            });
+          } catch (caught) {
+            setError(caught);
+          }
+        }}
       >
         <Field name="branchId" label="Branch ID" required />
         <Field name="marketId" label="Market ID" required />
@@ -1899,15 +2045,6 @@ function Wordmark() {
       <small>Merchant</small>
     </span>
   );
-}
-function readContext(): MerchantContext | undefined {
-  const value = window.localStorage.getItem(contextKey);
-  if (!value) return undefined;
-  try {
-    return JSON.parse(value) as MerchantContext;
-  } catch {
-    return undefined;
-  }
 }
 function text(data: FormData, key: string): string {
   const value = data.get(key);
