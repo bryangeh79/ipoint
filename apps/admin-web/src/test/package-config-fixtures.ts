@@ -101,6 +101,11 @@ export const merchantBranchDetailFixture: AdminMerchantBranchDetailDto = {
     can_be_listed: true,
     reasons: ['NOT_LISTED_YET'],
   },
+  store_details: {
+    branch_id: '55555555-5555-4555-8555-555555555555',
+    approved: { category: null, business_mode: null, coordinates: null },
+    latest_request: null,
+  },
   application: {
     application_id: 'app-1',
     status: 'APPROVED',

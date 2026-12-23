@@ -19,6 +19,7 @@ import { merchantActivityFields } from '@ipoint/types';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { adminMerchantApi, adminMerchantListingApi } from './admin-api.js';
+import { StoreDetailsCard } from './store-details.js';
 import { useAdminSession } from './admin-session.js';
 import {
   describeMerchantActionError,
@@ -173,6 +174,11 @@ export function MerchantDetailPage() {
           <div className="admin-merchant-detail-grid">
             <StatusCard detail={detail} />
             <ListingCard listing={detail.listing} />
+            <StoreDetailsCard
+              marketId={detail.market_id}
+              details={detail.store_details}
+              canReview={permissions.includes('content.manage')}
+            />
             <ProfileCard detail={detail} />
             <ApplicationCard detail={detail} />
             <KycCard detail={detail} />

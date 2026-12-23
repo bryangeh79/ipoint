@@ -1295,3 +1295,24 @@
 .admin-access section > .ip-alert {
   margin-block: var(--ip-space-3);
 }
+
+.admin-store-details {
+  width: 100%;
+  overflow-wrap: break-word;
+  border-collapse: collapse;
+}
+
+.admin-store-details :is(th, td) {
+  padding: var(--ip-space-1);
+  border-bottom: 1px solid var(--ip-color-border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.commerce-queue-card h3 {
+  margin: 0;
+}
+
+.commerce-queue .commerce-queue > :is(h2, p) {
+  margin: 0;
+}

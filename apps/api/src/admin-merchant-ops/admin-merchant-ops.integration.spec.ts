@@ -567,6 +567,11 @@ describe.skipIf(!databaseUrl)(
 
       expect(response.status).toBe(200);
       expect(response.body.mcp).toBeNull();
+      expect(response.body.store_details).toEqual({
+        branch_id: noMcp.branchId,
+        approved: { category: null, business_mode: null, coordinates: null },
+        latest_request: null,
+      });
     });
 
     it('lists the selected-market application queue and merchant list (owner endpoints)', async () => {

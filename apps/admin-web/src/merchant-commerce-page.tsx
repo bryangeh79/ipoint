@@ -22,6 +22,7 @@ import {
   useAdminWriteEnvironment,
 } from './pwa-policy.js';
 import { stepUpMustRestart } from './step-up-error.js';
+import { StoreDetailsReview } from './store-details.js';
 
 function useReviewQueue<T>(path: string) {
   const [items, setItems] = useState<T[]>();
@@ -102,6 +103,7 @@ function StorefrontQueue({ marketId }: { marketId: string }) {
   const path = `/admin/markets/${marketId}/storefront`;
   const queue = useReviewQueue<MerchantStorefrontItemDto>(path);
   const writable = canPerformSensitiveAdminWrite(useAdminWriteEnvironment());
+  const [refreshes, setRefreshes] = useState(0);
   const [selectedId, select] = useState('');
   const [image, setImage] = useState('');
   const [reason, setReason] = useState('');
@@ -128,13 +130,21 @@ function StorefrontQueue({ marketId }: { marketId: string }) {
     <section className="commerce-queue">
       <PageHeader
         title="Store content review"
-        description="Review merchant images, products and store promotions before members see them."
+        description="Review store details, images, products and store promotions before members see them."
         actions={
-          <Button variant="secondary" onClick={queue.refresh}>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              queue.refresh();
+              setRefreshes((value) => value + 1);
+            }}
+          >
             Refresh
           </Button>
         }
       />
+      <StoreDetailsReview marketId={marketId} refreshes={refreshes} />
+      <h2>Store pages</h2>
       {queue.message ? (
         <Alert tone={queue.message.tone}>{queue.message.text}</Alert>
       ) : null}

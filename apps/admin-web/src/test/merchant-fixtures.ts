@@ -123,6 +123,11 @@ export function merchantBranchDetailFixture(): AdminMerchantBranchDetailDto {
       can_be_listed: true,
       reasons: ['NOT_LISTED_YET'],
     },
+    store_details: {
+      branch_id: merchantBranchA,
+      approved: { category: null, business_mode: null, coordinates: null },
+      latest_request: null,
+    },
     kyc: {
       current: {
         submission_id: 'kyc-1',

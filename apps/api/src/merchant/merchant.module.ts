@@ -45,6 +45,11 @@ import { PackageService } from './package.service.js';
       useClass: DevelopmentKycStorageAdapter,
     },
   ],
-  exports: [MerchantService, MerchantListingService, McpAdjustmentOwnerService],
+  exports: [
+    MerchantService,
+    MerchantListingService,
+    MerchantStoreDetailsService,
+    McpAdjustmentOwnerService,
+  ],
 })
 export class MerchantModule {}

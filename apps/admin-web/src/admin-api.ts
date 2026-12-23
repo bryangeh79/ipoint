@@ -16,6 +16,7 @@ import {
   AdminReportOpsApiClient,
   AdminRewardOpsApiClient,
   AdminSaleRefundApiClient,
+  AdminStoreDetailsApiClient,
   ApiClient,
 } from '@ipoint/api-client';
 
@@ -41,6 +42,10 @@ export const adminMerchantApi = new AdminMerchantApiClient(operationsApi);
 /** Staff, roles and market access (D-098). Not bound to the current market. */
 export const adminAccessApi = new AdminAccessApiClient(operationsApi);
 export const adminMerchantListingApi = new AdminMerchantListingApiClient(
+  operationsApi,
+);
+/** Category, way of selling and map location of stores (D-099). */
+export const adminStoreDetailsApi = new AdminStoreDetailsApiClient(
   operationsApi,
 );
 

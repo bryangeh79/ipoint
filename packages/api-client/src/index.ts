@@ -30,6 +30,7 @@ import type {
 } from '@ipoint/types';
 
 import type { MerchantListingDto } from './merchant-listing.js';
+import type { MerchantStoreDetailsDto } from './store-details.js';
 
 export * from './admin-access.js';
 export * from './merchant-listing.js';
@@ -2000,6 +2001,7 @@ export interface AdminMerchantBranchDetailDto {
     }>;
   };
   listing: MerchantListingDto;
+  store_details: MerchantStoreDetailsDto;
   kyc: {
     current: Record<string, unknown> | null;
     previous: Record<string, unknown> | null;

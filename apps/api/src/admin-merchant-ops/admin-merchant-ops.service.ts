@@ -9,6 +9,7 @@ import { desc, eq } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { McpService } from '../merchant/mcp.service.js';
 import { MerchantListingService } from '../merchant/merchant-listing.service.js';
+import { MerchantStoreDetailsService } from '../merchant/merchant-store-details.service.js';
 import { MerchantService } from '../merchant/merchant.service.js';
 import { adminMerchantBranchNotFound } from './admin-merchant-ops.errors.js';
 import type {
@@ -44,6 +45,8 @@ export class AdminMerchantOpsService {
     @Inject(MerchantService) private readonly merchants: MerchantService,
     @Inject(MerchantListingService)
     private readonly listings: MerchantListingService,
+    @Inject(MerchantStoreDetailsService)
+    private readonly storeDetails: MerchantStoreDetailsService,
     @Inject(McpService) private readonly mcp: McpService,
     @Inject(DatabaseService) private readonly database: DatabaseService,
   ) {}
@@ -61,13 +64,15 @@ export class AdminMerchantOpsService {
     if (profile.market_id !== marketId) {
       adminMerchantBranchNotFound();
     }
-    const [application, listing, kyc, packages, mcp] = await Promise.all([
-      this.merchants.getApplication(branchId),
-      this.listings.get(branchId),
-      this.merchants.getKyc(branchId),
-      this.packageHistory(branchId),
-      this.mcpSummary(marketId, branchId),
-    ]);
+    const [application, listing, storeDetails, kyc, packages, mcp] =
+      await Promise.all([
+        this.merchants.getApplication(branchId),
+        this.listings.get(branchId),
+        this.storeDetails.get(branchId),
+        this.merchants.getKyc(branchId),
+        this.packageHistory(branchId),
+        this.mcpSummary(marketId, branchId),
+      ]);
     return {
       branch_id: branchId,
       merchant_id: profile.merchant_id,
@@ -75,6 +80,7 @@ export class AdminMerchantOpsService {
       profile,
       application,
       listing,
+      store_details: storeDetails,
       kyc,
       packages,
       mcp,

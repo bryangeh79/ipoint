@@ -224,6 +224,54 @@ async function openDetail() {
   );
 }
 
+describe('store details', () => {
+  it('shows what is missing without blocking the listing', async () => {
+    mockDetailAdminApi();
+    await openDetail();
+    const missing = await screen.findByRole('list', {
+      name: 'Missing store details',
+    });
+    expect(within(missing).getAllByRole('listitem')).toHaveLength(3);
+    expect(
+      screen.getByText(/does not stop the store from being listed/u),
+    ).toBeVisible();
+  });
+
+  it('shows the current details and a change that waits', async () => {
+    const approved = {
+      category: { code: 'food-beverage', name: 'Food and drinks' },
+      business_mode: 'online',
+      coordinates: null,
+    };
+    mockDetailAdminApi({
+      permissions: ['merchant.view', 'content.manage'],
+      detail: {
+        ...merchantBranchDetailFixture(),
+        store_details: {
+          branch_id: merchantBranchA,
+          approved,
+          latest_request: {
+            id: 'r-1',
+            status: 'PENDING',
+            details: approved,
+            review_note: null,
+            submitted_at: '2026-12-23T01:02:03.004Z',
+            reviewed_at: null,
+          },
+        },
+      },
+    });
+    await openDetail();
+    expect(await screen.findByText('Food and drinks')).toBeVisible();
+    expect(
+      screen.queryByRole('list', { name: 'Missing store details' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Open Store content review' }),
+    ).toHaveAttribute('href', `/admin/${merchantMarketA}/storefront-review`);
+  });
+});
+
 describe('store listing', () => {
   const permissions = ['merchant.view', 'merchant.suspend'];
 
