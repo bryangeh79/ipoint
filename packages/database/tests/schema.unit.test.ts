@@ -443,6 +443,7 @@ describe('database foundation schema', () => {
       '0050_sale_refund_review.sql',
       '0051_refund_resubmission.sql',
       '0052_store_details.sql',
+      '0053_bank_account_changes.sql',
     ]);
     const migration = await readFile(
       `${migrationsDirectory}/0000_database_foundation.sql`,

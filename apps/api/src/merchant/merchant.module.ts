@@ -13,6 +13,8 @@ import { MerchantCommerceController } from './merchant-commerce.controller.js';
 import { MerchantListingService } from './merchant-listing.service.js';
 import { MerchantStoreDetailsService } from './merchant-store-details.service.js';
 import { MerchantStorefrontService } from './merchant-storefront.service.js';
+import { McpBankAccountController } from './mcp-bank-account.controller.js';
+import { McpBankAccountService } from './mcp-bank-account.service.js';
 import { McpBankTopupService } from './mcp-bank-topup.service.js';
 import { TransactionSecurityInterceptor } from '../transaction/transaction-security.interceptor.js';
 import { MerchantService } from './merchant.service.js';
@@ -28,6 +30,7 @@ import { PackageService } from './package.service.js';
     PackageController,
     McpController,
     MerchantCommerceController,
+    McpBankAccountController,
   ],
   providers: [
     MerchantService,
@@ -39,6 +42,7 @@ import { PackageService } from './package.service.js';
     MerchantStoreDetailsService,
     MerchantStorefrontService,
     McpBankTopupService,
+    McpBankAccountService,
     TransactionSecurityInterceptor,
     {
       provide: KYC_STORAGE_ADAPTER,

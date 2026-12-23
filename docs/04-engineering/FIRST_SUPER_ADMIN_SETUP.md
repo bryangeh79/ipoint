@@ -81,7 +81,13 @@ The business values are not chosen here. Each needs its own approval.
 | iPoint rate of the store or package (D-094)               | Admin, Reward rate management                                                                                            |
 | Package of the store                                      | Admin, Merchant package management. The seed adds the standard packages A to F.                                          |
 | Commission rates                                          | `MY` starts with rates from the migrations. Admin, Commission configuration adds versions.                               |
-| MCP balance of the store, at least 100 for the first time | Merchant bank top-up. **It has no setup:** see below.                                                                    |
+| MCP balance of the store, at least 100 for the first time | Merchant bank top-up, after the receiving bank account is approved: see below.                                           |
 | Redemption rate limits, MCP and iPoint adjustment limits  | The seed adds them only for `MY`. No page adds them for another market, where these functions stay blocked until seeded. |
 
-**Missing: the receiving bank account.** Merchants can top up MCP only when the market has an active row in `mcp_bank_topup_destinations` (bank, account name, account number, currency and MCP per currency unit). No page, command or seed writes this table. Until that is decided and added, bank top-up stays closed. An approved MCP adjustment is the only other way to add MCP, and it is meant for corrections.
+**The receiving bank account (D-100).** Merchants can top up MCP only while the market has an approved bank account. Set the sale limits first, because top-ups follow the same currency.
+
+1. A Finance Operator or Super Admin asks for the account: bank, account name, account number, MCP for one unit of the currency, and a reason. The MCP value has no default.
+2. A different person, a Finance Approver or Super Admin, approves or rejects it with a reason. Both steps need a new authenticator check. So a second staff account must exist before the first account can be approved.
+3. After approval merchants see the account. A later change works the same way, and merchants keep the current account until the change is approved.
+
+The server part is `/admin/markets/:marketId/mcp/bank-account`. The Admin page for it is separate work; see the progress board. Enter real bank details only in the running system, never in this repository, tests or chat.

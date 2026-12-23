@@ -35,6 +35,7 @@ import type { MerchantStoreDetailsDto } from './store-details.js';
 export * from './admin-access.js';
 export * from './merchant-listing.js';
 export * from './store-details.js';
+export * from './bank-account.js';
 
 export interface AuthTokens {
   accessToken: string;

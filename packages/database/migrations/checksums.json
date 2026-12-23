@@ -51,5 +51,6 @@
   "0049_daily_settlement_checkpoint.sql": "076111a80813310451ea4ae6d611bad4124e08dc8927ca5ee3dc7a8478c10f88",
   "0050_sale_refund_review.sql": "0b9490de4834ca3a54f89c92b5bb6203d975936b0733c36db020a94ac30ca0df",
   "0051_refund_resubmission.sql": "f45a075990f5d0b708471a9beb01ce57835c42642b71f8712ad61da31893c214",
-  "0052_store_details.sql": "0d318300cd9b14ad3b0a6b25354a186e2acbda28f550018de91e2dd4cce8bf3a"
+  "0052_store_details.sql": "0d318300cd9b14ad3b0a6b25354a186e2acbda28f550018de91e2dd4cce8bf3a",
+  "0053_bank_account_changes.sql": "8b2de4d3c9bacc987e27477890e9dd7baec8d3b00f9a45909296079c2834da26"
 }

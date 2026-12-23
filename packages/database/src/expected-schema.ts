@@ -1,4 +1,21 @@
 export const expectedSchema = {
+  mcp_bank_account_changes: [
+    'id',
+    'market_id',
+    'currency',
+    'bank_name',
+    'account_name',
+    'account_number',
+    'mcp_per_currency_unit',
+    'status',
+    'reason',
+    'requested_by_admin_user_id',
+    'requested_at',
+    'review_reason',
+    'reviewed_by_admin_user_id',
+    'reviewed_at',
+    'destination_id',
+  ],
   merchant_store_detail_requests: [
     'id',
     'merchant_branch_id',

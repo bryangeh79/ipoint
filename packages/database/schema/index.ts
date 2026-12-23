@@ -2510,6 +2510,68 @@ export const mcpBankTopupDestinations = pgTable(
   ],
 );
 
+export const mcpBankAccountChanges = pgTable(
+  'mcp_bank_account_changes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'restrict' }),
+    currency: char('currency', { length: 3 }).notNull(),
+    bankName: text('bank_name').notNull(),
+    accountName: text('account_name').notNull(),
+    accountNumber: text('account_number').notNull(),
+    mcpPerCurrencyUnit: numeric('mcp_per_currency_unit', {
+      precision: 18,
+      scale: 10,
+    }).notNull(),
+    status: text('status').notNull().default('PENDING'),
+    reason: text('reason').notNull(),
+    requestedByAdminUserId: uuid('requested_by_admin_user_id')
+      .notNull()
+      .references(() => adminUsers.id, { onDelete: 'restrict' }),
+    requestedAt: utcTimestamp('requested_at').notNull().defaultNow(),
+    reviewReason: text('review_reason'),
+    reviewedByAdminUserId: uuid('reviewed_by_admin_user_id').references(
+      () => adminUsers.id,
+      { onDelete: 'restrict' },
+    ),
+    reviewedAt: utcTimestamp('reviewed_at'),
+    destinationId: uuid('destination_id')
+      .unique()
+      .references(() => mcpBankTopupDestinations.id, { onDelete: 'restrict' }),
+  },
+  (table) => [
+    uniqueIndex('mcp_bank_account_changes_pending_unique')
+      .on(table.marketId)
+      .where(sql`${table.status} = 'PENDING'`),
+    index('mcp_bank_account_changes_market_idx').on(
+      table.marketId,
+      table.requestedAt.desc(),
+    ),
+    check(
+      'mcp_bank_account_changes_rate_check',
+      sql`${table.mcpPerCurrencyUnit} > 0 AND ${table.mcpPerCurrencyUnit} <= 1000000`,
+    ),
+    check(
+      'mcp_bank_account_changes_status_check',
+      sql`${table.status} IN ('PENDING', 'APPROVED', 'REJECTED')`,
+    ),
+    check(
+      'mcp_bank_account_changes_reason_check',
+      sql`btrim(${table.reason}) <> ''`,
+    ),
+    check(
+      'mcp_bank_account_changes_review_check',
+      sql`(${table.status} = 'PENDING') = (${table.reviewedByAdminUserId} IS NULL) AND (${table.status} = 'PENDING') = (${table.reviewedAt} IS NULL) AND (${table.status} = 'PENDING') = (btrim(coalesce(${table.reviewReason}, '')) = '') AND (${table.status} = 'APPROVED') = (${table.destinationId} IS NOT NULL)`,
+    ),
+    check(
+      'mcp_bank_account_changes_two_people_check',
+      sql`${table.reviewedByAdminUserId} <> ${table.requestedByAdminUserId}`,
+    ),
+  ],
+);
+
 export const mcpBankTopups = pgTable(
   'mcp_bank_topups',
   {
@@ -5627,6 +5689,7 @@ export const schema = {
   merchantStorefrontVersions,
   merchantStoreDetailRequests,
   mcpBankTopupDestinations,
+  mcpBankAccountChanges,
   mcpBankTopups,
   mcpRefundRequests,
   mcpAdjustmentRequests,

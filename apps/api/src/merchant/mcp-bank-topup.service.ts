@@ -17,6 +17,7 @@ import {
   type BankVerification,
   type CommerceFile,
 } from './merchant-commerce.dto.js';
+import { bankAccountErrorCodes } from './mcp-bank-account.service.js';
 import { MerchantService } from './merchant.service.js';
 
 const fields = sql`t.id, t.branch_id AS "branchId", b.name AS "branchName", t.amount::text, t.currency,
@@ -143,9 +144,11 @@ export class McpBankTopupService {
       `)
       ).rows[0];
       if (!destination)
-        throw new ConflictException(
-          'The receiving account changed or is unavailable. Reload the instructions.',
-        );
+        throw new ConflictException({
+          code: bankAccountErrorCodes.changed,
+          message:
+            'The receiving account changed or is unavailable. Reload the instructions.',
+        });
       if (
         new Decimal(input.amount).decimalPlaces() >
           destination.currency_scale ||
