@@ -136,7 +136,9 @@ function AddStaff({ onAdded }: { onAdded: () => void }) {
       if (found.is_admin)
         setProblem('This account is already on the staff list.');
       else if (found.status !== 'ACTIVE')
-        setProblem('This account is not active, so it cannot be added.');
+        setProblem(
+          'This account is not verified or not active, so it cannot be added yet.',
+        );
       else setAccount(found);
     } catch (error: unknown) {
       setProblem(describeAccessError(error));
@@ -166,8 +168,8 @@ function AddStaff({ onAdded }: { onAdded: () => void }) {
       <Card>
         <h2 className="admin-reward-section">Add staff</h2>
         <p className="admin-reward-muted">
-          The person must already have an iPoint account. New staff have no role
-          and no market until you give them.
+          The person must first register and verify their own iPoint account.
+          New staff have no role and no market until you give them.
         </p>
         <form
           className="admin-reward-form"

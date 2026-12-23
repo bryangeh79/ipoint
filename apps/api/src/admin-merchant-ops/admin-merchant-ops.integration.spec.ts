@@ -39,32 +39,33 @@ import {
 } from 'vitest';
 import { configureApplication } from '../app.setup.js';
 import { AuthService } from '../auth/auth.service.js';
+import { submitMerchantKycSchema } from '../merchant/dto/kyc.dto.js';
 import { DatabaseService } from '../database/database.service.js';
 import { AdminMerchantOpsModule } from './admin-merchant-ops.module.js';
 
 const databaseUrl = process.env['DATABASE_URL'];
 const password = 'Merchant-Ops-Password-123!';
 
-const FULL_KYC_DATA = {
+const FULL_KYC_DATA = submitMerchantKycSchema.parse({
   business_certification: {
-    legal_name: 'ACME Trading Sdn Bhd',
     registration_number: '202001012345',
+    business_name_registered: 'ACME Trading Sdn Bhd',
+    business_type: 'private_limited',
     tax_id: 'C-12345678',
-    country: 'MY',
+    registered_address: '1 Jalan Test',
+    proof_of_registration_document_id: randomUUID(),
   },
   pic_identity: {
-    full_name: 'Ahmad Bin Ali',
+    full_name: 'Synthetic Person',
+    identity_type: 'nric',
     identity_number: '900101-01-1234',
-    country: 'MY',
+    date_of_birth: '1990-01-01',
+    nationality: 'MY',
+    proof_of_identity_document_id: randomUUID(),
+    proof_of_address_document_id: randomUUID(),
   },
-  pic_contact: {
-    phone: '+60123456789',
-    email: 'owner@example.com',
-  },
-  pic_address: {
-    street: '1 Jalan Test',
-  },
-};
+  pic_contact: { phone: '+60123456789', email: 'owner@example.com' },
+});
 
 describe.skipIf(!databaseUrl)(
   'Admin Merchant Operations HTTP integration (P7-S5B)',

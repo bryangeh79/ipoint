@@ -58,7 +58,8 @@ const errors: Record<string, string> = {
   ADMIN_NOT_ELIGIBLE: 'Only an active account can be added as staff.',
   ADMIN_ACCOUNT_ARCHIVED:
     'This person was removed for good and cannot get access again.',
-  ACCOUNT_NOT_FOUND: 'No account uses this email.',
+  ACCOUNT_NOT_FOUND:
+    'No iPoint account uses this email. The person must register and verify their own account first.',
   MARKET_NOT_FOUND: 'This market is not active.',
   PERMISSION_DENIED: 'Your role does not allow this change.',
 };
