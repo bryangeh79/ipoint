@@ -1,4 +1,19 @@
 export const expectedSchema = {
+  merchant_store_detail_requests: [
+    'id',
+    'merchant_branch_id',
+    'market_id',
+    'category_id',
+    'is_online',
+    'is_offline',
+    'coordinates',
+    'status',
+    'review_note',
+    'submitted_by_account_id',
+    'reviewed_by_admin_user_id',
+    'created_at',
+    'reviewed_at',
+  ],
   merchant_storefront_versions: [
     'id',
     'item_id',

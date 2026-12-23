@@ -130,6 +130,7 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
       '0049_daily_settlement_checkpoint.sql',
       '0050_sale_refund_review.sql',
       '0051_refund_resubmission.sql',
+      '0052_store_details.sql',
     ]);
 
     const auditReferenceColumn = await connection.pool.query<{

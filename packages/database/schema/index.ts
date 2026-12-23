@@ -1005,7 +1005,9 @@ export const roleAssignments = pgTable(
 export const marketAccess = pgTable(
   'market_access',
   {
-    commissionDispatchControl: boolean('commission_dispatch_control').notNull().default(false),
+    commissionDispatchControl: boolean('commission_dispatch_control')
+      .notNull()
+      .default(false),
     id: uuid('id').primaryKey().defaultRandom(),
     adminUserId: uuid('admin_user_id')
       .notNull()
@@ -1031,11 +1033,15 @@ export const marketAccess = pgTable(
 export const commissionDispatchControl = pgTable(
   'commission_dispatch_control',
   {
-    marketId: uuid('market_id').notNull().references(() => markets.id, { onDelete: 'restrict' }),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'restrict' }),
     eventType: text('event_type').notNull(),
     phase: text('phase').notNull(),
     revision: integer('revision').notNull().default(0),
-    requestedBy: uuid('requested_by').references(() => adminUsers.id,{onDelete:'restrict'}),
+    requestedBy: uuid('requested_by').references(() => adminUsers.id, {
+      onDelete: 'restrict',
+    }),
     reason: text('reason'),
     reviewDigest: text('review_digest'),
     updatedAt: utcTimestamp('updated_at').notNull().defaultNow(),
@@ -1075,8 +1081,11 @@ export const auditLogs = pgTable(
       table.occurredAt,
     ),
     index('audit_logs_market_time_idx').on(table.marketId, table.occurredAt),
-    uniqueIndex('commission_dispatch_command_once').on(table.marketId,table.requestId)
-      .where(sql`${table.entityType}='commission_dispatch_control' AND ${table.result}='SUCCESS' AND ${table.requestId} IS NOT NULL`),
+    uniqueIndex('commission_dispatch_command_once')
+      .on(table.marketId, table.requestId)
+      .where(
+        sql`${table.entityType}='commission_dispatch_control' AND ${table.result}='SUCCESS' AND ${table.requestId} IS NOT NULL`,
+      ),
   ],
 );
 
@@ -1794,6 +1803,72 @@ export const merchantBranchCategories = pgTable(
     uniqueIndex('merchant_branch_categories_primary_unique')
       .on(table.merchantBranchId)
       .where(sql`${table.isPrimary} = true`),
+  ],
+);
+
+export const merchantStoreDetailRequests = pgTable(
+  'merchant_store_detail_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    merchantBranchId: uuid('merchant_branch_id').notNull(),
+    marketId: uuid('market_id').notNull(),
+    categoryId: uuid('category_id').notNull(),
+    isOnline: boolean('is_online').notNull(),
+    isOffline: boolean('is_offline').notNull(),
+    coordinates: point('coordinates', { mode: 'xy' }),
+    status: text('status').notNull().default('PENDING'),
+    reviewNote: text('review_note'),
+    submittedByAccountId: uuid('submitted_by_account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'restrict' }),
+    reviewedByAdminUserId: uuid('reviewed_by_admin_user_id').references(
+      () => adminUsers.id,
+      { onDelete: 'restrict' },
+    ),
+    createdAt: utcTimestamp('created_at').notNull().defaultNow(),
+    reviewedAt: utcTimestamp('reviewed_at'),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.merchantBranchId, table.marketId],
+      foreignColumns: [merchantBranches.id, merchantBranches.marketId],
+      name: 'merchant_store_detail_requests_branch_market_fk',
+    }).onDelete('restrict'),
+    foreignKey({
+      columns: [table.categoryId, table.marketId],
+      foreignColumns: [merchantCategories.id, merchantCategories.marketId],
+      name: 'merchant_store_detail_requests_category_market_fk',
+    }).onDelete('restrict'),
+    uniqueIndex('merchant_store_detail_requests_pending_unique')
+      .on(table.merchantBranchId)
+      .where(sql`${table.status} = 'PENDING'`),
+    index('merchant_store_detail_requests_branch_idx').on(
+      table.merchantBranchId,
+      table.createdAt.desc(),
+    ),
+    index('merchant_store_detail_requests_queue_idx')
+      .on(table.marketId, table.createdAt, table.id)
+      .where(sql`${table.status} = 'PENDING'`),
+    check(
+      'merchant_store_detail_requests_status_check',
+      sql`${table.status} IN ('PENDING', 'APPROVED', 'REJECTED')`,
+    ),
+    check(
+      'merchant_store_detail_requests_mode_check',
+      sql`${table.isOnline} OR ${table.isOffline}`,
+    ),
+    check(
+      'merchant_store_detail_requests_location_check',
+      sql`${table.isOffline} = (${table.coordinates} IS NOT NULL)`,
+    ),
+    check(
+      'merchant_store_detail_requests_coordinates_check',
+      sql`${table.coordinates} is null or (${table.coordinates}[0] between -180 and 180 and ${table.coordinates}[1] between -90 and 90)`,
+    ),
+    check(
+      'merchant_store_detail_requests_review_check',
+      sql`(${table.status} = 'PENDING') = (${table.reviewedAt} IS NULL) AND (${table.status} = 'PENDING') = (${table.reviewedByAdminUserId} IS NULL) AND (${table.status} <> 'REJECTED' OR btrim(coalesce(${table.reviewNote}, '')) <> '')`,
+    ),
   ],
 );
 
@@ -3054,19 +3129,27 @@ export const rewardRuleVersions = pgTable(
       table.effectiveFrom,
     ),
     index('reward_rule_versions_purchase_scope_idx')
-      .on(table.marketId, table.merchantBranchId, table.packageReference, table.effectiveFrom.desc())
+      .on(
+        table.marketId,
+        table.merchantBranchId,
+        table.packageReference,
+        table.effectiveFrom.desc(),
+      )
       .where(sql`${table.archivedAt} IS NULL`),
     foreignKey({
       columns: [table.merchantBranchId, table.marketId],
       foreignColumns: [merchantBranches.id, merchantBranches.marketId],
       name: 'reward_rule_versions_branch_market_fk',
     }).onDelete('restrict'),
-    check('reward_rule_versions_purchase_scope_check', sql`
+    check(
+      'reward_rule_versions_purchase_scope_check',
+      sql`
       (${table.packageReference} IS NULL AND ${table.merchantBranchId} IS NULL)
       OR (${table.marketId} IS NOT NULL AND (
         (${table.packageReference} IS NOT NULL AND ${table.packageReference} IN ('A','B','C','D','E','F') AND ${table.merchantBranchId} IS NULL)
         OR (${table.merchantBranchId} IS NOT NULL AND ${table.packageReference} IS NULL)
-      ))`),
+      ))`,
+    ),
     check('reward_rule_versions_rate_check', sql`${table.rewardRate} >= 0`),
     check(
       'reward_rule_versions_cap_value_check',
@@ -3132,8 +3215,11 @@ export const rewardPlans = pgTable(
       table.status,
     ),
     index('reward_plans_status_idx').on(table.status),
-    index('reward_plans_next_purchase_settlement_idx').on(table.marketId, table.nextSettlementBusinessDate)
-      .where(sql`${table.nextSettlementBusinessDate} IS NOT NULL AND ${table.status} IN ('SCHEDULED', 'ACTIVE')`),
+    index('reward_plans_next_purchase_settlement_idx')
+      .on(table.marketId, table.nextSettlementBusinessDate)
+      .where(
+        sql`${table.nextSettlementBusinessDate} IS NOT NULL AND ${table.status} IN ('SCHEDULED', 'ACTIVE')`,
+      ),
     check('reward_plans_total_earned_check', sql`${table.totalEarned} >= 0`),
   ],
 );
@@ -3279,7 +3365,10 @@ export const rewardDailyAccruals = pgTable(
       table.marketLocalDate,
     ),
     check('reward_daily_accruals_amount_check', sql`${table.amount} > 0`),
-    check('reward_daily_accruals_applied_rate_check', sql`${table.appliedRate} >= 0`),
+    check(
+      'reward_daily_accruals_applied_rate_check',
+      sql`${table.appliedRate} >= 0`,
+    ),
     check(
       'reward_daily_accruals_idempotency_check',
       sql`char_length(${table.idempotencyKey}) > 0`,
@@ -5536,6 +5625,7 @@ export const schema = {
   mcpLedgerEntries,
   mcpRechargeRequests,
   merchantStorefrontVersions,
+  merchantStoreDetailRequests,
   mcpBankTopupDestinations,
   mcpBankTopups,
   mcpRefundRequests,

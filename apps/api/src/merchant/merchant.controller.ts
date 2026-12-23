@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  DefaultValuePipe,
   Body,
   Controller,
   Get,
@@ -8,6 +9,7 @@ import {
   Inject,
   Ip,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Patch,
   Post,
@@ -38,6 +40,12 @@ import {
   type MerchantListingDto,
 } from './dto/listing.dto.js';
 import {
+  storeDetailsReviewSchema,
+  storeDetailsSchema,
+  type StoreDetailsDto,
+  type StoreDetailsReviewDto,
+} from './dto/store-details.dto.js';
+import {
   updateMerchantProfileSchema,
   type UpdateMerchantProfileDto,
 } from './dto/profile.dto.js';
@@ -58,6 +66,7 @@ import {
 import { MerchantOwnershipGuard } from './guards/merchant-ownership.guard.js';
 import { merchantBadRequest, merchantErrorCodes } from './merchant.errors.js';
 import { MerchantListingService } from './merchant-listing.service.js';
+import { MerchantStoreDetailsService } from './merchant-store-details.service.js';
 import {
   MerchantService,
   requireAccountActor,
@@ -71,6 +80,8 @@ export class MerchantController {
     @Inject(MerchantService) private readonly merchants: MerchantService,
     @Inject(MerchantListingService)
     private readonly listings: MerchantListingService,
+    @Inject(MerchantStoreDetailsService)
+    private readonly storeDetails: MerchantStoreDetailsService,
   ) {}
 
   @Post('merchant/register')
@@ -161,6 +172,35 @@ export class MerchantController {
   @UseGuards(AuthGuard, MerchantOwnershipGuard)
   getListing(@Param('branchId', new ParseUUIDPipe()) branchId: string) {
     return this.listings.get(branchId);
+  }
+
+  /** What members see now, and the last request with its review. */
+  @Get('merchant/branches/:branchId/store-details')
+  @UseGuards(AuthGuard, MerchantOwnershipGuard)
+  getStoreDetails(@Param('branchId', new ParseUUIDPipe()) branchId: string) {
+    return this.storeDetails.get(branchId);
+  }
+
+  @Post('merchant/branches/:branchId/store-details')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, MerchantOwnershipGuard)
+  submitStoreDetails(
+    @Param('branchId', new ParseUUIDPipe()) branchId: string,
+    @Headers('x-market-id') marketId: string,
+    @CurrentActor() actor: RequestActor | undefined,
+    @Body(new ZodValidationPipe(storeDetailsSchema)) input: StoreDetailsDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Ip() ipAddress: string,
+    @Req() request: Request,
+  ) {
+    return this.storeDetails.submit(
+      marketId,
+      branchId,
+      requireAccountActor(actor),
+      input,
+      requireIdempotencyKey(idempotencyKey),
+      requestContext(request, ipAddress),
+    );
   }
 
   @Post('merchant/branches/:branchId/kyc/submit')
@@ -375,6 +415,39 @@ export class MerchantController {
       requireAdminActor(actor),
       input,
       requireIdempotencyKey(idempotencyKey),
+      requestContext(request, ipAddress),
+    );
+  }
+
+  /** Reviewed by the same people as the store page. */
+  @Get('admin/markets/:marketId/store-details')
+  @UseGuards(AuthGuard, RbacGuard)
+  @RequirePermission('content.manage', { marketScoped: true })
+  listStoreDetails(
+    @Param('marketId', new ParseUUIDPipe()) marketId: string,
+    @Query('offset', new DefaultValuePipe(0), ParseIntPipe) offset: number,
+  ) {
+    return this.storeDetails.list(marketId, offset);
+  }
+
+  @Post('admin/markets/:marketId/store-details/:requestId/review')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, RbacGuard)
+  @RequirePermission('content.manage', { marketScoped: true })
+  reviewStoreDetails(
+    @Param('marketId', new ParseUUIDPipe()) marketId: string,
+    @Param('requestId', new ParseUUIDPipe()) requestId: string,
+    @CurrentActor() actor: RequestActor | undefined,
+    @Body(new ZodValidationPipe(storeDetailsReviewSchema))
+    input: StoreDetailsReviewDto,
+    @Ip() ipAddress: string,
+    @Req() request: Request,
+  ) {
+    return this.storeDetails.review(
+      marketId,
+      requestId,
+      requireAdminActor(actor),
+      input,
       requestContext(request, ipAddress),
     );
   }
