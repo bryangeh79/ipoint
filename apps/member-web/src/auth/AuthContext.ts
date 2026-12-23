@@ -16,13 +16,15 @@ export interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  /** The server could not say whether the member is still signed in. */
+  isUnavailable: boolean;
   error: string | null;
 }
 
 export interface AuthActions {
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
-  refresh: () => Promise<void>;
+  retryRestore: () => Promise<void>;
   clearError: () => void;
 }
 

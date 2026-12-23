@@ -71,6 +71,8 @@
     "somethingWentWrong": "Something went wrong. Please try again.",
     "networkError": "Network error. Please check your connection.",
     "retry": "Retry",
+    "restoreUnavailableTitle": "Cannot reach iPoint",
+    "restoreUnavailable": "The server is not responding or is busy. You have not been signed out. Please try again.",
     "emailPlaceholder": "you@example.com",
     "loginButton": "Log In",
     "loginSubmitting": "Logging in...",

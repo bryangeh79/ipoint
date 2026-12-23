@@ -8,7 +8,9 @@ import { ProtectedRoute } from '../../auth/ProtectedRoute';
 import { ApiClient } from '@ipoint/api-client';
 
 function createTestClient() {
-  return new ApiClient('http://localhost:3000/api/v1');
+  return new ApiClient('http://localhost:3000/api/v1', {
+    browserSession: 'member',
+  });
 }
 
 function CurrentLocation() {
@@ -95,12 +97,6 @@ describe('ProtectedRoute', () => {
   });
 
   it('redirects authenticated users away from guest pages', async () => {
-    // Setup: client has a token
-    client.setTokens({
-      accessToken: 'valid-token',
-      accessExpiresAt: new Date(Date.now() + 3600000).toISOString(),
-    });
-
     // Mock: refresh succeeds with user data
     const fetch = vi
       .spyOn(globalThis, 'fetch')
@@ -156,8 +152,8 @@ describe('ProtectedRoute', () => {
 
   it('keeps an invited guest on the registration URL when there is no session to restore', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ message: 'Missing refresh token' }), {
-        status: 400,
+      new Response(JSON.stringify({ code: 'AUTH_SESSION_INVALID' }), {
+        status: 401,
         headers: { 'content-type': 'application/json' },
       }),
     );
@@ -222,7 +218,7 @@ describe('ProtectedRoute', () => {
   });
 
   it('returns a signed-in member to login with the protected path when their session expires', async () => {
-    vi.spyOn(client, 'attemptSessionRestore').mockResolvedValue(true);
+    vi.spyOn(client, 'restoreSession').mockResolvedValue('restored');
     vi.spyOn(client, 'get').mockResolvedValue({
       data: { id: 'user-1', email: 'test@example.com' },
       requestId: 'test',

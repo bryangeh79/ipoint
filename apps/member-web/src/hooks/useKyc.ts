@@ -161,9 +161,6 @@ export function useKyc() {
         error: parsed.message,
         errorCode: parsed.code,
       });
-      if (error instanceof ApiError && error.status === 401) {
-        apiClient.clearSession();
-      }
     }
   }, []);
 

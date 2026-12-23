@@ -8,7 +8,9 @@ import { ApiClient } from '@ipoint/api-client';
 
 // Create a test client that doesn't actually make network requests
 function createTestClient() {
-  const client = new ApiClient('http://localhost:3000/api/v1');
+  const client = new ApiClient('http://localhost:3000/api/v1', {
+    browserSession: 'member',
+  });
   return client;
 }
 

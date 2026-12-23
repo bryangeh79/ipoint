@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './useAuth';
-import { Spinner } from '@ipoint/ui';
+import { Button, EmptyState, Spinner } from '@ipoint/ui';
 import { validateReturnUrl } from '../utils/url';
 
 interface ProtectedRouteProps {
@@ -13,35 +14,39 @@ interface ProtectedRouteProps {
 /**
  * Route guard that checks authentication state.
  * - If loading, shows a spinner.
+ * - If the server cannot be reached, offers a retry and redirects nowhere.
  * - If unauthenticated and requires auth, redirects to /login with returnUrl.
- * - If authenticated and requireGuest is true, redirects to home.
+ * - If authenticated and requireGuest is true, redirects to returnUrl or home.
  */
 export function ProtectedRoute({
   children,
   requireGuest = false,
 }: ProtectedRouteProps) {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { t } = useTranslation();
+  const { isAuthenticated, isLoading, isUnavailable, retryRestore } = useAuth();
+  const isSettled = !isLoading && !isUnavailable;
   const location = useLocation();
   const navigate = useNavigate();
 
-  // Guest-only pages — redirect to home via effect to avoid concurrent render
+  // Guest-only pages — redirect via effect to avoid concurrent render
   useEffect(() => {
-    if (!isLoading && requireGuest && isAuthenticated) {
-      navigate('/', { replace: true });
+    if (isSettled && requireGuest && isAuthenticated) {
+      const returnUrl = new URLSearchParams(location.search).get('returnUrl');
+      void navigate(validateReturnUrl(returnUrl) ?? '/', { replace: true });
     }
-  }, [isLoading, requireGuest, isAuthenticated, navigate]);
+  }, [isSettled, requireGuest, isAuthenticated, location, navigate]);
 
   // Protected pages — redirect to login via effect
   useEffect(() => {
-    if (!isLoading && !requireGuest && !isAuthenticated) {
+    if (isSettled && !requireGuest && !isAuthenticated) {
       const rawReturnUrl = location.pathname + location.search;
       const validatedReturnUrl = validateReturnUrl(rawReturnUrl);
       const redirectTo = validatedReturnUrl
         ? `/login?returnUrl=${encodeURIComponent(validatedReturnUrl)}`
         : '/login';
-      navigate(redirectTo, { replace: true });
+      void navigate(redirectTo, { replace: true });
     }
-  }, [isLoading, requireGuest, isAuthenticated, location, navigate]);
+  }, [isSettled, requireGuest, isAuthenticated, location, navigate]);
 
   if (isLoading) {
     return (
@@ -55,6 +60,22 @@ export function ProtectedRoute({
       >
         <Spinner size="lg" label="Loading" />
       </div>
+    );
+  }
+
+  if (isUnavailable) {
+    return (
+      <main role="alert">
+        <EmptyState
+          title={t('auth.restoreUnavailableTitle')}
+          description={t('auth.restoreUnavailable')}
+          action={
+            <Button onClick={() => void retryRestore()}>
+              {t('common.retry')}
+            </Button>
+          }
+        />
+      </main>
     );
   }
 

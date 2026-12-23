@@ -24,10 +24,12 @@ function getBaseUrl(): string {
 
 /**
  * Singleton API client instance for the member-web app.
- * Uses in-memory token storage only (never localStorage/sessionStorage).
- * On page load, session restore is attempted via the refresh endpoint.
+ * The access token stays in memory (never localStorage/sessionStorage). The
+ * sign-in survives a reload through an HttpOnly cookie this code cannot read.
  */
-export const apiClient = new ApiClient(getBaseUrl());
+export const apiClient = new ApiClient(getBaseUrl(), {
+  browserSession: 'member',
+});
 export const memberAdsContentApi = new MemberAdsContentApiClient(apiClient);
 export const memberWalletApi = new MemberWalletApiClient(apiClient);
 export const memberRewardApi = new MemberRewardApiClient(apiClient);

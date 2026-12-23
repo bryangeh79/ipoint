@@ -71,6 +71,8 @@
     "somethingWentWrong": "出了点问题，请重试。",
     "networkError": "网络错误，请检查网络连接。",
     "retry": "重试",
+    "restoreUnavailableTitle": "暂时连接不到 iPoint",
+    "restoreUnavailable": "服务器没有回应或正忙。您并没有被登出，请重试。",
     "emailPlaceholder": "you@example.com",
     "loginButton": "登录",
     "loginSubmitting": "登录中...",
