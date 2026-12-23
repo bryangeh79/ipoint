@@ -14,6 +14,7 @@ const { operationsApi, ...clients } = adminApiModule;
 const reads: Record<keyof typeof clients, () => Promise<unknown>> = {
   adminApi: () => clients.adminApi.bootstrap(),
   adminMerchantApi: () => clients.adminMerchantApi.merchantList(marketId),
+  adminAccessApi: () => clients.adminAccessApi.staff(),
   adminMerchantListingApi: () =>
     clients.adminMerchantListingApi.setListing(
       marketId,

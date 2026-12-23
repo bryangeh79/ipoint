@@ -24,6 +24,7 @@ import { AuthGuard } from '../auth/auth.guard.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import { AccessAdministrationService } from './access-administration.service.js';
 import {
+  accountLookupSchema,
   adminUserListQuerySchema,
   assignRoleSchema,
   changeAdminStatusSchema,
@@ -32,6 +33,7 @@ import {
   marketRevokeSchema,
   replaceRolePermissionsSchema,
   roleCommandSchema,
+  type AccountLookupDto,
   type AdminUserListQueryDto,
   type AssignRoleDto,
   type ChangeAdminStatusDto,
@@ -85,6 +87,16 @@ export class AccessAdministrationController {
       { accountId: input.account_id, displayName: input.display_name },
       this.action(actor, input.reason, request, ipAddress),
     );
+  }
+
+  /** Finds the account to add as staff. The email stays out of the address. */
+  @Post('users/account-lookup')
+  @HttpCode(200)
+  @RequirePermission('admin.user.read')
+  findAccount(
+    @Body(new ZodValidationPipe(accountLookupSchema)) input: AccountLookupDto,
+  ) {
+    return this.administration.findAccount(input.email);
   }
 
   @Patch('users/:adminUserId/status')
@@ -187,6 +199,13 @@ export class AccessAdministrationController {
       },
       this.action(actor, input.reason, request, ipAddress),
     );
+  }
+
+  /** Every active market, including those the current Admin cannot enter. */
+  @Get('access/markets')
+  @RequirePermission('rbac.market.read')
+  listGrantableMarkets() {
+    return this.administration.listGrantableMarkets();
   }
 
   @Get('users/:adminUserId/market-grants')

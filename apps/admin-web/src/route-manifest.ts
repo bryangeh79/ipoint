@@ -432,6 +432,17 @@ export const adminRouteManifest = [
     'read-only',
   ),
   route(
+    'admin-user-detail',
+    'Staff detail',
+    '/admin/access/admin-users/:adminUserId',
+    'Access Control',
+    'admin.user.read',
+    'none',
+    'read-only',
+    'bootstrap',
+    false,
+  ),
+  route(
     'roles',
     'Roles and permissions',
     '/admin/access/roles',
@@ -534,6 +545,7 @@ export type AdminRouteId =
   | 'reconciliation'
   | 'risk-review'
   | 'admin-users'
+  | 'admin-user-detail'
   | 'roles'
   | 'market-access'
   | 'sessions'

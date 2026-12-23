@@ -7,6 +7,8 @@ const endpoints = [
   [AccessAdministrationController, 'listUsers', 'users'],
   [AccessAdministrationController, 'userDetail', 'users/:adminUserId'],
   [AccessAdministrationController, 'createUser', 'users'],
+  [AccessAdministrationController, 'findAccount', 'users/account-lookup'],
+  [AccessAdministrationController, 'listGrantableMarkets', 'access/markets'],
   [AccessAdministrationController, 'changeStatus', 'users/:adminUserId/status'],
   [AccessAdministrationController, 'listRoles', 'roles'],
   [AccessAdministrationController, 'assignRole', 'users/:adminUserId/roles'],

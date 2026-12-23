@@ -1256,3 +1256,38 @@
   gap: var(--ip-space-3, 0.75rem);
   margin-top: var(--ip-space-3, 0.75rem);
 }
+
+/* Staff, roles and market access (D-098). */
+.admin-access {
+  display: grid;
+  gap: var(--ip-space-3);
+  min-width: 0;
+}
+
+.admin-access > * {
+  min-width: 0;
+}
+
+.admin-access-list {
+  list-style: none;
+  margin: 0 0 var(--ip-space-3);
+  padding: 0;
+}
+
+.admin-access-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ip-space-2);
+  padding-block: var(--ip-space-2);
+  border-bottom: 1px solid var(--ip-color-border);
+}
+
+.admin-access .admin-reward-section {
+  margin-top: 0;
+}
+
+.admin-access .ip-card > .ip-button,
+.admin-access form > .ip-button {
+  margin-top: var(--ip-space-2);
+}

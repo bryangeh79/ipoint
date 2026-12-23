@@ -31,7 +31,8 @@ import {
   MarketConfigSkeleton,
 } from './market-config-states.js';
 import { MarketSaleLimitsForm } from './market-sale-limits.js';
-import { MarketSaveStatus, useMarketSave } from './market-save.js';
+import { useMarketSave } from './market-save.js';
+import { VerifiedActionStatus } from './verified-action.js';
 import {
   canPerformSensitiveAdminWrite,
   useAdminWriteEnvironment,
@@ -208,7 +209,7 @@ export function MarketConfigPage() {
         description="Selected-market registry (market.read, all Admin roles). Managed only by Super Admin (market.manage, step-up required): name, currency code, IANA timezone, default locale and the ACTIVE ↔ INACTIVE status with explicit confirmation and a dependency gate. Markets that are not ACTIVE stay blocked — no fallback."
       />
 
-      <MarketSaveStatus save={save} />
+      <VerifiedActionStatus action={save} title="Market configuration" />
 
       {configLoad.status === 'loading' ? <MarketConfigSkeleton /> : null}
       {configLoad.status === 'error' ? (

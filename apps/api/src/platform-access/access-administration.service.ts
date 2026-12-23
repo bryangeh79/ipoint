@@ -25,6 +25,10 @@ import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from './audit.service.js';
 import type { AdminActionContext } from './market.service.js';
 
+type Transaction = Parameters<
+  Parameters<DatabaseService['db']['transaction']>[0]
+>[0];
+
 @Injectable()
 export class AccessAdministrationService {
   constructor(
@@ -41,11 +45,17 @@ export class AccessAdministrationService {
       status: string;
       created_at: Date;
       updated_at: Date;
+      mfa_enrolled: boolean;
       role_codes: string[];
+      market_codes: string[];
     }>(
       `SELECT au.id, au.account_id, a.email, au.display_name, au.status,
               au.created_at, au.updated_at,
-              COALESCE(array_agg(DISTINCT r.code) FILTER (WHERE r.code IS NOT NULL), '{}') role_codes
+              EXISTS (SELECT 1 FROM admin_mfa_factors f
+                WHERE f.admin_user_id = au.id AND f.status = 'ACTIVE') mfa_enrolled,
+              COALESCE(array_agg(DISTINCT r.code) FILTER (WHERE r.code IS NOT NULL), '{}') role_codes,
+              ARRAY(SELECT m.code FROM market_access ma JOIN markets m ON m.id = ma.market_id
+                WHERE ma.admin_user_id = au.id AND ma.revoked_at IS NULL ORDER BY m.code) market_codes
        FROM admin_users au
        JOIN accounts a ON a.id = au.account_id
        LEFT JOIN role_assignments ra ON ra.admin_user_id = au.id AND ra.revoked_at IS NULL
@@ -65,11 +75,14 @@ export class AccessAdministrationService {
       status: string;
       created_at: Date;
       updated_at: Date;
+      mfa_enrolled: boolean;
       roles: unknown;
       market_grants: unknown;
     }>(
       `SELECT au.id, au.account_id, a.email, au.display_name, au.status,
               au.created_at, au.updated_at,
+              EXISTS (SELECT 1 FROM admin_mfa_factors f
+                WHERE f.admin_user_id = au.id AND f.status = 'ACTIVE') mfa_enrolled,
               COALESCE((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'code', r.code))
                 FROM role_assignments ra JOIN roles r ON r.id = ra.role_id
                 WHERE ra.admin_user_id = au.id AND ra.revoked_at IS NULL AND r.archived_at IS NULL), '[]') roles,
@@ -84,6 +97,37 @@ export class AccessAdministrationService {
     const row = result.rows[0];
     if (!row) this.adminNotFound();
     return row;
+  }
+
+  async findAccount(email: string) {
+    const result = await this.database.pool.query<{
+      account_id: string;
+      email: string;
+      status: string;
+      is_admin: boolean;
+    }>(
+      `SELECT a.id AS account_id, a.email, a.status,
+              EXISTS (SELECT 1 FROM admin_users WHERE account_id = a.id) AS is_admin
+         FROM accounts a WHERE lower(a.email) = lower($1)`,
+      [email],
+    );
+    const account = result.rows[0];
+    if (!account) {
+      throw new NotFoundException({
+        code: 'ACCOUNT_NOT_FOUND',
+        message: 'Account not found.',
+      });
+    }
+    return account;
+  }
+
+  async listGrantableMarkets() {
+    const items = await this.database.db
+      .select({ id: markets.id, code: markets.code, name: markets.name })
+      .from(markets)
+      .where(eq(markets.status, 'ACTIVE'))
+      .orderBy(markets.name);
+    return { items };
   }
 
   async createAdminUser(
@@ -149,10 +193,12 @@ export class AccessAdministrationService {
     actor: AdminActionContext,
   ) {
     return this.database.db.transaction(async (tx) => {
+      await this.lockSuperAdmins(tx);
       const currentRows = await tx
         .select()
         .from(adminUsers)
         .where(eq(adminUsers.id, targetAdminUserId))
+        .for('update')
         .limit(1);
       const current = currentRows[0];
       if (!current) this.adminNotFound();
@@ -165,6 +211,9 @@ export class AccessAdministrationService {
           message: 'An archived Admin cannot be reactivated.',
         });
       }
+      if (current.status === input.status) return current;
+      if (input.status !== 'ACTIVE')
+        await this.assertAnotherSuperAdmin(tx, targetAdminUserId);
       const now = new Date();
       const updatedRows = await tx
         .update(adminUsers)
@@ -173,15 +222,9 @@ export class AccessAdministrationService {
           updatedAt: now,
           archivedAt: input.status === 'ARCHIVED' ? now : null,
         })
-        .where(
-          and(
-            eq(adminUsers.id, targetAdminUserId),
-            eq(adminUsers.updatedAt, input.expectedUpdatedAt),
-          ),
-        )
+        .where(eq(adminUsers.id, targetAdminUserId))
         .returning();
-      const updated = updatedRows[0];
-      if (!updated) this.versionConflict();
+      const updated = updatedRows[0]!;
       if (input.status !== 'ACTIVE') {
         await tx.execute(sql`
           update sessions s
@@ -264,9 +307,18 @@ export class AccessAdministrationService {
     actor: AdminActionContext,
   ): Promise<void> {
     await this.database.db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select id from admin_users where id = ${targetAdminUserId} for update`,
-      );
+      const target = await tx.execute<{ archived: boolean }>(sql`
+        select au.status = 'ARCHIVED' or a.status = 'ARCHIVED' as archived
+        from admin_users au join accounts a on a.id = au.account_id
+        where au.id = ${targetAdminUserId} for update of au
+      `);
+      if (!target.rows[0]) this.adminNotFound();
+      if (target.rows[0].archived) {
+        throw new ConflictException({
+          code: 'ADMIN_ACCOUNT_ARCHIVED',
+          message: 'An archived Admin cannot receive a role.',
+        });
+      }
       const roleRows = await tx
         .select({ code: roles.code })
         .from(roles)
@@ -304,6 +356,7 @@ export class AccessAdministrationService {
         .onConflictDoNothing()
         .returning({ id: roleAssignments.id });
       if (inserted.length === 0) return;
+      await this.revokeOpenStepUps(tx, targetAdminUserId);
       await this.audit.appendWithinTransaction(tx, {
         actor: { type: 'ADMIN_USER', id: actor.adminUserId },
         action: 'rbac.role.assign',
@@ -324,6 +377,16 @@ export class AccessAdministrationService {
     actor: AdminActionContext,
   ): Promise<boolean> {
     return this.database.db.transaction(async (tx) => {
+      await this.lockSuperAdmins(tx);
+      await tx.execute(
+        sql`select id from admin_users where id = ${targetAdminUserId} for update`,
+      );
+      const removed = await tx
+        .select({ code: roles.code })
+        .from(roles)
+        .where(eq(roles.id, roleId));
+      if (removed[0]?.code === 'SUPER_ADMIN')
+        await this.assertAnotherSuperAdmin(tx, targetAdminUserId);
       const revoked = await tx
         .update(roleAssignments)
         .set({ revokedAt: new Date() })
@@ -336,6 +399,7 @@ export class AccessAdministrationService {
         )
         .returning({ id: roleAssignments.id });
       if (revoked.length === 0) return false;
+      await this.revokeOpenStepUps(tx, targetAdminUserId);
       const remaining = await tx
         .select({ id: roleAssignments.id })
         .from(roleAssignments)
@@ -411,6 +475,7 @@ export class AccessAdministrationService {
         .onConflictDoNothing()
         .returning({ id: marketAccess.id });
       if (inserted.length === 0) return;
+      await this.revokeOpenStepUps(tx, targetAdminUserId);
       await this.audit.appendWithinTransaction(tx, {
         actor: { type: 'ADMIN_USER', id: actor.adminUserId },
         action: 'rbac.market.grant',
@@ -444,6 +509,7 @@ export class AccessAdministrationService {
         )
         .returning({ id: marketAccess.id });
       if (revoked.length === 0) return false;
+      await this.revokeOpenStepUps(tx, targetAdminUserId);
       const targetRows = await tx
         .select({ accountId: adminUsers.accountId })
         .from(adminUsers)
@@ -562,6 +628,56 @@ export class AccessAdministrationService {
       });
       return { roleId: role.id, permissionCodes: supplied, updatedAt: now };
     });
+  }
+
+  /** One change at a time to who is a Super Admin, so two cannot both remove one. */
+  private async lockSuperAdmins(tx: Transaction): Promise<void> {
+    await tx.execute(
+      sql`select id from roles where code = 'SUPER_ADMIN' for no key update`,
+    );
+  }
+
+  /** Refuses to take away the last Super Admin who can still sign in. */
+  private async assertAnotherSuperAdmin(
+    tx: Transaction,
+    targetAdminUserId: string,
+  ): Promise<void> {
+    const holders = await tx
+      .select({ id: adminUsers.id })
+      .from(adminUsers)
+      .innerJoin(accounts, eq(accounts.id, adminUsers.accountId))
+      .innerJoin(
+        roleAssignments,
+        and(
+          eq(roleAssignments.adminUserId, adminUsers.id),
+          isNull(roleAssignments.revokedAt),
+        ),
+      )
+      .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
+      .where(
+        and(
+          eq(roles.code, 'SUPER_ADMIN'),
+          eq(adminUsers.status, 'ACTIVE'),
+          eq(accounts.status, 'ACTIVE'),
+        ),
+      );
+    if (holders.length === 1 && holders[0]!.id === targetAdminUserId) {
+      throw new ConflictException({
+        code: 'LAST_SUPER_ADMIN',
+        message: 'The last active Super Admin must stay active.',
+      });
+    }
+  }
+
+  /** An identity check made before an access change no longer counts (P7-S1 B.5). */
+  private async revokeOpenStepUps(
+    tx: Transaction,
+    adminUserId: string,
+  ): Promise<void> {
+    await tx.execute(sql`
+      update admin_step_up_grants set revoked_at = now(), version = version + 1
+      where admin_user_id = ${adminUserId} and used_at is null and revoked_at is null
+    `);
   }
 
   private assertRoleCombination(

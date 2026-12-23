@@ -21,6 +21,9 @@ import {
   useRouteError,
   type RouteObject,
 } from 'react-router-dom';
+import { MarketAccessPage, RolesPage } from './access-overview-pages.js';
+import { StaffDetailPage } from './staff-detail-page.js';
+import { StaffPage } from './staff-page.js';
 import { AdminSessionProvider, useAdminSession } from './admin-session.js';
 import {
   LoginScreen,
@@ -254,6 +257,11 @@ function RouteContent({ route }: { route: AdminRoute }) {
   if (route.id === 'reports') return <ReportsPage />;
   if (route.id === 'reconciliation') return <ReconciliationPage />;
   if (route.id === 'risk-review') return <RiskReviewPage />;
+  /* D-098 staff, roles and market access. */
+  if (route.id === 'admin-users') return <StaffPage />;
+  if (route.id === 'admin-user-detail') return <StaffDetailPage />;
+  if (route.id === 'roles') return <RolesPage />;
+  if (route.id === 'market-access') return <MarketAccessPage />;
   return (
     <section aria-labelledby="admin-route-title">
       <PageHeader

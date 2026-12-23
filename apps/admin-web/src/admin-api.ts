@@ -1,4 +1,5 @@
 import {
+  AdminAccessApiClient,
   AdminAgentOpsApiClient,
   AdminAdsContentApiClient,
   AdminApiClient,
@@ -37,6 +38,8 @@ export const adminApi = new AdminApiClient(operationsApi);
  * against the Current Admin Market on every request.
  */
 export const adminMerchantApi = new AdminMerchantApiClient(operationsApi);
+/** Staff, roles and market access (D-098). Not bound to the current market. */
+export const adminAccessApi = new AdminAccessApiClient(operationsApi);
 export const adminMerchantListingApi = new AdminMerchantListingApiClient(
   operationsApi,
 );

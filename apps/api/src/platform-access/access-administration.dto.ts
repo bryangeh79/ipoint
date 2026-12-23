@@ -13,6 +13,10 @@ export const createAdminUserSchema = z.object({
   reason,
 });
 
+export const accountLookupSchema = z.object({
+  email: z.email().trim().toLowerCase(),
+});
+
 export const changeAdminStatusSchema = z.object({
   status: z.enum(['ACTIVE', 'SUSPENDED', 'ARCHIVED']),
   expected_updated_at: expectedUpdatedAt,
@@ -44,6 +48,7 @@ export const selectCurrentMarketSchema = z.object({
 
 export type AdminUserListQueryDto = z.infer<typeof adminUserListQuerySchema>;
 export type CreateAdminUserDto = z.infer<typeof createAdminUserSchema>;
+export type AccountLookupDto = z.infer<typeof accountLookupSchema>;
 export type ChangeAdminStatusDto = z.infer<typeof changeAdminStatusSchema>;
 export type RoleCommandDto = z.infer<typeof roleCommandSchema>;
 export type AssignRoleDto = z.infer<typeof assignRoleSchema>;
