@@ -403,7 +403,13 @@ function MerchantPageView(props: {
         />
       );
     case 'mcp':
-      return <McpPage context={props.context} mobile={props.mobile} />;
+      return (
+        <McpPage
+          key={props.context.branchId}
+          context={props.context}
+          mobile={props.mobile}
+        />
+      );
     case 'ads':
       return (
         <StorefrontPage
@@ -1624,8 +1630,16 @@ function McpPage({
   );
   const [error, setError] = useState<unknown>();
   const [notice, setNotice] = useState('');
+  // A refresh keeps the page, and with it a top-up that is being filled in.
+  const loaded = resource.data !== undefined;
   return (
-    <ResourceBoundary resource={resource}>
+    <ResourceBoundary
+      resource={{
+        ...resource,
+        loading: resource.loading && !loaded,
+        error: loaded ? undefined : resource.error,
+      }}
+    >
       {(data) => (
         <>
           <PageHeader
@@ -1638,6 +1652,7 @@ function McpPage({
             }
           />
           {error ? <ErrorAlert error={error} /> : null}
+          {resource.error ? <ErrorAlert error={resource.error} /> : null}
           {notice ? <Alert tone="success">{notice}</Alert> : null}
           {mobile ? (
             <Card className="merchant-wallet-balance">

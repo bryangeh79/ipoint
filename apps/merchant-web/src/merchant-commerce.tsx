@@ -1,4 +1,5 @@
 import {
+  ApiError,
   createIdempotencyKey,
   describeApiError,
   type CommerceEvidenceDto,
@@ -367,6 +368,31 @@ export function StorefrontPage({
   );
 }
 
+function BankAccount({ account }: { account: McpBankDestinationDto }) {
+  return (
+    <dl className="merchant-application-activity">
+      <div>
+        <dt>Bank</dt>
+        <dd>{account.bankName}</dd>
+      </div>
+      <div>
+        <dt>Account holder</dt>
+        <dd>{account.accountName}</dd>
+      </div>
+      <div>
+        <dt>Account number</dt>
+        <dd>{account.accountNumber}</dd>
+      </div>
+      <div>
+        <dt>Top-up rate</dt>
+        <dd>
+          1 {account.currency} = {trimAmount(account.mcpPerCurrencyUnit)} MCP
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
 export function WalletTopups({
   context,
   onBalanceRefresh,
@@ -388,9 +414,36 @@ export function WalletTopups({
     text: string;
   }>();
   const attempt = useRef<string | undefined>(undefined);
-  const destination = listing.data?.destination;
+  const current = listing.data?.destination;
+  /**
+   * The account the merchant was shown. A refresh never swaps it, because the
+   * money may already be on its way there.
+   */
+  const [shown, setShown] = useState<McpBankDestinationDto>();
+  /** The server refused the shown account; cleared by the next good read. */
+  const [refused, setRefused] = useState(false);
+  /** No clear answer to the last send: only the same request may follow. */
+  const [uncertain, setUncertain] = useState(false);
+  const destination = shown ?? current;
+  const changed =
+    shown !== undefined &&
+    !uncertain &&
+    (refused || (listing.data !== undefined && current?.id !== shown.id));
   const seenCredits = useRef<Set<string> | undefined>(undefined);
   const reloadTopups = listing.reload;
+
+  useEffect(() => {
+    if (open && !shown && current) setShown(current);
+  }, [open, shown, current]);
+
+  useEffect(() => setRefused(false), [listing.data]);
+
+  function acceptNewAccount() {
+    if (!current) return;
+    attempt.current = undefined;
+    setMessage(undefined);
+    setShown(current);
+  }
 
   useEffect(() => {
     if (
@@ -425,7 +478,7 @@ export function WalletTopups({
 
   async function request(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !destination) return;
+    if (busy || changed || !destination) return;
     const element = event.currentTarget;
     const form = new FormData(element);
     form.set('destinationId', destination.id);
@@ -438,14 +491,34 @@ export function WalletTopups({
         idempotencyKey: attempt.current,
       });
       attempt.current = undefined;
+      setUncertain(false);
       element.reset();
+      // The next top-up starts from the account in use then.
+      setShown(undefined);
+      setOpen(false);
       setMessage({
         tone: 'success',
         text: 'Transfer submitted for review. Your available MCP has not changed.',
       });
       listing.reload();
     } catch (error) {
-      setMessage({ tone: 'error', text: describeApiError(error).detail });
+      const answered =
+        error instanceof ApiError && error.status >= 400 && error.status < 500;
+      setUncertain(!answered);
+      if (
+        error instanceof ApiError &&
+        error.body.code === 'MCP_BANK_ACCOUNT_CHANGED'
+      ) {
+        attempt.current = undefined;
+        setRefused(true);
+        listing.reload();
+      } else
+        setMessage({
+          tone: 'error',
+          text: answered
+            ? describeApiError(error).detail
+            : 'It is not clear whether iPoint received this top-up. Submit it again without changing anything. It will not be recorded twice.',
+        });
     } finally {
       setBusy(false);
     }
@@ -479,33 +552,59 @@ export function WalletTopups({
         <div id={`${id}-manual`}>
           {destination ? (
             <>
-              <h3>Bank transfer details</h3>
-              <dl className="merchant-application-activity">
-                <div>
-                  <dt>Bank</dt>
-                  <dd>{destination.bankName}</dd>
-                </div>
-                <div>
-                  <dt>Account holder</dt>
-                  <dd>{destination.accountName}</dd>
-                </div>
-                <div>
-                  <dt>Account number</dt>
-                  <dd>{destination.accountNumber}</dd>
-                </div>
-                <div>
-                  <dt>Top-up rate</dt>
-                  <dd>
-                    1 {destination.currency} ={' '}
-                    {trimAmount(destination.mcpPerCurrencyUnit)} MCP
-                  </dd>
-                </div>
-              </dl>
+              {changed ? (
+                <Alert
+                  tone="error"
+                  title={
+                    current || refused
+                      ? 'The receiving account has changed'
+                      : 'Top-ups are not available right now'
+                  }
+                >
+                  <p>
+                    This top-up has not been sent. If you already transferred
+                    money to {shown.bankName}, account {shown.accountNumber}, do
+                    not transfer it again. Contact iPoint first.
+                  </p>
+                  {refused ? (
+                    <p>Reading the current account…</p>
+                  ) : current ? (
+                    <>
+                      <p>Check the new account and top-up rate:</p>
+                      <BankAccount account={current} />
+                      <Button type="button" onClick={acceptNewAccount}>
+                        Use the new account
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <p>This market has no receiving account now.</p>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={listing.reload}
+                      >
+                        Check again
+                      </Button>
+                    </>
+                  )}
+                </Alert>
+              ) : (
+                <>
+                  <h3>Bank transfer details</h3>
+                  <BankAccount account={destination} />
+                  <p>
+                    Submit only a transfer you made to this account. If you used
+                    an earlier account, contact iPoint first.
+                  </p>
+                </>
+              )}
               <form
                 className="merchant-commerce-form"
                 onSubmit={(event) => void request(event)}
                 onChange={() => {
                   attempt.current = undefined;
+                  setUncertain(false);
                 }}
               >
                 <FormField
@@ -541,7 +640,7 @@ export function WalletTopups({
                   />
                 </FormField>
                 <small>PNG, JPEG, WebP or PDF up to 5 MB.</small>
-                <Button type="submit" disabled={busy}>
+                <Button type="submit" disabled={busy || changed}>
                   Submit bank transfer
                 </Button>
               </form>
@@ -549,8 +648,10 @@ export function WalletTopups({
           ) : (
             <p>
               {listing.data
-                ? 'Bank transfer instructions are unavailable for this market.'
-                : 'Loading bank transfer instructions…'}
+                ? 'You cannot top up right now because this market has no receiving account. Do not transfer money to an earlier account. Contact iPoint if you need help.'
+                : listing.error
+                  ? 'The receiving account could not be loaded.'
+                  : 'Loading bank transfer instructions…'}
             </p>
           )}
         </div>
