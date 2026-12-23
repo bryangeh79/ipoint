@@ -178,10 +178,19 @@ export class AuthService {
     refreshToken: string,
     metadata: RequestMetadata = {},
   ): Promise<BrowserTokens> {
-    await this.enforceRefreshRateLimit(metadata);
+    const refreshTokenHash = hashBrowserToken(surface, refreshToken);
+    // People who share a network address must not use up each other's renewals,
+    // so only a token that cannot renew anything counts against the address.
+    const familyId = await this.store.findRenewableFamily(
+      refreshTokenHash,
+      new Date(),
+    );
+    await this.enforceRefreshRateLimit(
+      familyId ? `sign-in:${familyId}` : metadata.ipAddress,
+    );
     const tokens = this.generateTokens();
     const result = await this.store.rotateBrowserSession(
-      hashBrowserToken(surface, refreshToken),
+      refreshTokenHash,
       {
         ...this.newSession('', randomUUID(), tokens, metadata),
         refreshTokenHash: hashBrowserToken(surface, tokens.refreshToken),
@@ -382,7 +391,7 @@ export class AuthService {
     refreshToken: string,
     metadata: RequestMetadata = {},
   ): Promise<AuthTokens> {
-    await this.enforceRefreshRateLimit(metadata);
+    await this.enforceRefreshRateLimit(metadata.ipAddress);
     const tokens = this.generateTokens();
     const now = new Date();
     const replacement = this.newSession('', randomUUID(), tokens, metadata);
@@ -1464,12 +1473,12 @@ export class AuthService {
     }
   }
 
-  /** IP-based, configurable via env (default 30/60s). */
+  /** Per network address or sign-in, configurable via env (default 30/60s). */
   private async enforceRefreshRateLimit(
-    metadata: RequestMetadata,
+    subject: string | undefined,
   ): Promise<void> {
     await this.enforceRateLimit(
-      `refresh:${metadata.ipAddress ?? 'unknown'}`,
+      `refresh:${subject ?? 'unknown'}`,
       parseInt(process.env['AUTH_REFRESH_RATE_LIMIT_COUNT'] ?? '30', 10),
       parseInt(
         process.env['AUTH_REFRESH_RATE_LIMIT_WINDOW_SECONDS'] ?? '60',

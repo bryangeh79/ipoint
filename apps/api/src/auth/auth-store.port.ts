@@ -70,6 +70,14 @@ export interface AuthStorePort {
     now: Date,
   ): Promise<RotateSessionResult>;
   /**
+   * The sign-in that this token may still renew. Null for a token that is
+   * unknown or expired, or whose sign-in has ended.
+   */
+  findRenewableFamily(
+    refreshTokenHash: string,
+    now: Date,
+  ): Promise<string | null>;
+  /**
    * Renews a member or merchant web sign-in. Tabs that present the same token
    * within the grace period each receive their own session of the family.
    */

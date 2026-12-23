@@ -73,6 +73,7 @@ describe('Admin session policy', () => {
       findAccessSession: vi.fn(async () => session),
       touchAdminSession: vi.fn(),
       rotateSession: vi.fn(),
+      findRenewableFamily: vi.fn(),
       rotateBrowserSession: vi.fn(),
       revokeSessionFamily: vi.fn(),
       revokeSession: vi.fn(async () => true),

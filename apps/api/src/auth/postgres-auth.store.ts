@@ -391,6 +391,22 @@ export class PostgresAuthStore implements AuthStorePort {
     }
   }
 
+  async findRenewableFamily(
+    refreshTokenHash: string,
+    now: Date,
+  ): Promise<string | null> {
+    const result = await this.database.pool.query<{ family_id: string }>(
+      `SELECT s.family_id FROM sessions s
+        WHERE s.refresh_token_hash = $1 AND s.actor_purpose = 'ACCOUNT'
+          AND s.expires_at > $2
+          AND EXISTS (SELECT 1 FROM sessions live
+                       WHERE live.family_id = s.family_id
+                         AND live.revoked_at IS NULL)`,
+      [refreshTokenHash, now],
+    );
+    return result.rows[0]?.family_id ?? null;
+  }
+
   async rotateBrowserSession(
     refreshTokenHash: string,
     replacement: NewSession,

@@ -253,6 +253,93 @@ describe.skipIf(!databaseUrl)('Member and merchant web sign-in', () => {
     });
   });
 
+  // Every request here comes from one network address, as in a store's Wi-Fi.
+  describe('renewal limit', () => {
+    const limit = 30;
+
+    async function statuses(cookie: string, times: number) {
+      const seen: number[] = [];
+      for (let index = 0; index < times; index += 1)
+        seen.push((await post('member', 'refresh', cookie)).status);
+      return seen;
+    }
+
+    async function refusalsRecorded() {
+      const result = await database.pool.query<{ total: number }>(
+        `SELECT count(*)::int AS total FROM security_events
+          WHERE event_type IN ('AUTH_REFRESH_FAILED', 'AUTH_REFRESH_REUSE_DETECTED')`,
+      );
+      return result.rows[0]!.total;
+    }
+
+    const guess = () => `ipoint_member_session=${randomUUID()}${randomUUID()}`;
+
+    it('lets many members behind one address renew, whatever the others do', async () => {
+      const members: SignIn[] = [];
+      for (let index = 0; index < limit + 5; index += 1) {
+        rateLimiter.clear();
+        account = await createAccount();
+        members.push(await login('member'));
+      }
+      rateLimiter.clear();
+      const guesses = await statuses(guess(), limit + 5);
+      expect(guesses.filter((status) => status === 429)).toHaveLength(5);
+      for (const member of members) await renew('member', member.cookie);
+    }, 60_000);
+
+    it('limits one sign-in across its tabs without touching another', async () => {
+      const other = await login('member');
+      let { cookie } = await login('member');
+      for (let index = 0; index < limit; index += 1)
+        cookie = (await renew('member', cookie)).cookie;
+      expect(await statuses(cookie, 1)).toEqual([429]);
+      await renew('member', other.cookie);
+    });
+
+    it('stops recording guesses at the limit', async () => {
+      const before = await refusalsRecorded();
+      for (let index = 0; index < limit + 10; index += 1)
+        await post('member', 'refresh', guess());
+      expect((await refusalsRecorded()) - before).toBe(limit);
+    });
+
+    it('counts signed-out, expired and replayed cookies together by address', async () => {
+      const signedOut = await login('member');
+      await post('member', 'logout', signedOut.cookie).expect(204);
+      const replayed = await login('member');
+      const current = await renew('member', replayed.cookie);
+      await ageRotations(60);
+      const expired = await login('member');
+      await database.pool.query(
+        `UPDATE sessions SET created_at = now() - interval '2 days',
+           access_expires_at = now() - interval '1 day',
+           expires_at = now() - interval '1 day'
+          WHERE access_token_hash = encode(sha256($1::bytea), 'hex')`,
+        [expired.body.accessToken],
+      );
+      const live = await login('member');
+      const before = await refusalsRecorded();
+
+      // The replay ends its sign-in even when the address is at its limit.
+      await statuses(guess(), limit);
+      expect(await refused('member', replayed.cookie)).toBe(
+        'SESSION_REUSE_DETECTED',
+      );
+      expect(await canUse(current.body.accessToken)).toBe(false);
+      const recorded = await refusalsRecorded();
+      expect(recorded - before).toBe(limit + 1);
+
+      for (const { cookie } of [signedOut, replayed, current, expired])
+        expect(await statuses(cookie, 3)).toEqual([429, 429, 429]);
+      expect(await refusalsRecorded()).toBe(recorded);
+      await renew('member', live.cookie);
+
+      rateLimiter.clear();
+      for (const { cookie } of [signedOut, replayed, current, expired])
+        await refused('member', cookie);
+    });
+  });
+
   describe('ending the sign-in', () => {
     it('signs out every tab, with the cookie alone', async () => {
       const first = await login('member');
