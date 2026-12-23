@@ -90,4 +90,4 @@ The business values are not chosen here. Each needs its own approval.
 2. A different person, a Finance Approver or Super Admin, approves or rejects it with a reason. Both steps need a new authenticator check. So a second staff account must exist before the first account can be approved.
 3. After approval merchants see the account. A later change works the same way, and merchants keep the current account until the change is approved.
 
-The server part is `/admin/markets/:marketId/mcp/bank-account`. The Admin page for it is separate work; see the progress board. Enter real bank details only in the running system, never in this repository, tests or chat.
+The server part is `/admin/markets/:marketId/mcp/bank-account`. In Admin it is under Finance, MCP receiving bank account. Enter real bank details only in the running system, never in this repository, tests or chat.

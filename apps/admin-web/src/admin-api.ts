@@ -4,6 +4,7 @@ import {
   AdminAdsContentApiClient,
   AdminApiClient,
   AdminAuditOpsApiClient,
+  AdminBankAccountApiClient,
   AdminCommissionOpsApiClient,
   AdminIpointAdjustOpsApiClient,
   AdminKycOpsApiClient,
@@ -44,6 +45,8 @@ export const adminAccessApi = new AdminAccessApiClient(operationsApi);
 export const adminMerchantListingApi = new AdminMerchantListingApiClient(
   operationsApi,
 );
+/** Bank account that receives merchant MCP top-ups (D-100). */
+export const adminBankAccountApi = new AdminBankAccountApiClient(operationsApi);
 /** Category, way of selling and map location of stores (D-099). */
 export const adminStoreDetailsApi = new AdminStoreDetailsApiClient(
   operationsApi,

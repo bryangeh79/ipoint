@@ -211,6 +211,15 @@ export const adminRouteManifest = [
     'desktop-only',
   ),
   route(
+    'mcp-bank-account',
+    'MCP receiving bank account',
+    '/admin/:marketId/mcp-bank-account',
+    'Finance',
+    'merchant.mcp.topup.view',
+    'selected',
+    'desktop-only',
+  ),
+  route(
     'mcp',
     'MCP accounts and ledger',
     '/admin/:marketId/mcp',
@@ -523,6 +532,7 @@ export type AdminRouteId =
   | 'agent-detail'
   | 'mcp'
   | 'mcp-bank-topups'
+  | 'mcp-bank-account'
   | 'storefront-review'
   | 'mcp-adjustments'
   | 'ipoint-wallets'

@@ -15,6 +15,8 @@ const reads: Record<keyof typeof clients, () => Promise<unknown>> = {
   adminApi: () => clients.adminApi.bootstrap(),
   adminMerchantApi: () => clients.adminMerchantApi.merchantList(marketId),
   adminAccessApi: () => clients.adminAccessApi.staff(),
+  adminBankAccountApi: () =>
+    clients.adminBankAccountApi.getBankAccount(marketId),
   adminStoreDetailsApi: () =>
     clients.adminStoreDetailsApi.listStoreDetailsRequests(marketId),
   adminMerchantListingApi: () =>

@@ -259,7 +259,7 @@ function ReviewCard({
     <Card className="commerce-queue-card">
       <h3 id={`${id}-name`}>{item.branch_name}</h3>
       <p>Sent {formatMerchantTimestamp(item.submitted_at)}</p>
-      <table className="admin-store-details" aria-labelledby={`${id}-name`}>
+      <table className="admin-compare" aria-labelledby={`${id}-name`}>
         <thead>
           <tr>
             <th scope="col">Detail</th>

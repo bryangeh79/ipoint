@@ -1296,13 +1296,13 @@
   margin-block: var(--ip-space-3);
 }
 
-.admin-store-details {
+.admin-compare {
   width: 100%;
   overflow-wrap: break-word;
   border-collapse: collapse;
 }
 
-.admin-store-details :is(th, td) {
+.admin-compare :is(th, td) {
   padding: var(--ip-space-1);
   border-bottom: 1px solid var(--ip-color-border);
   text-align: start;
@@ -1315,4 +1315,17 @@
 
 .commerce-queue .commerce-queue > :is(h2, p) {
   margin: 0;
+}
+
+.admin-bank-account {
+  width: 100%;
+}
+
+.admin-account-number {
+  font-size: 1.125rem;
+  letter-spacing: 0.05em;
+}
+
+.commerce-queue > h2 {
+  margin: var(--ip-space-2) 0 0;
 }

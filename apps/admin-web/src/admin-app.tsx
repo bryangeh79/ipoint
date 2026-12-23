@@ -75,6 +75,7 @@ import { RedemptionRefundsPage } from './redemption-refunds-page.js';
 import { SaleRefundsPage } from './sale-refunds-page.js';
 import { RedemptionRefundDetailPage } from './redemption-refund-detail-page.js';
 import { AdsContentPage } from './ads-content-page.js';
+import { BankAccountPage } from './bank-account-page.js';
 import {
   BankTopupQueuePage,
   StorefrontReviewPage,
@@ -216,6 +217,7 @@ function RouteContent({ route }: { route: AdminRoute }) {
   if (route.id === 'content') return <AdsContentPage mode={'content'} />;
   if (route.id === 'storefront-review') return <StorefrontReviewPage />;
   if (route.id === 'mcp-bank-topups') return <BankTopupQueuePage />;
+  if (route.id === 'mcp-bank-account') return <BankAccountPage />;
   /* P7-S5A Member Operations (append-only route cases). */
   if (route.id === 'members') return <MemberListPage />;
   if (route.id === 'member-detail') return <MemberDetailPage />;
