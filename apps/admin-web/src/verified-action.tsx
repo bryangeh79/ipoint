@@ -1,6 +1,6 @@
 import { ApiError, createIdempotencyKey } from '@ipoint/api-client';
 import { Alert, Button, Card, FormField, Input } from '@ipoint/ui';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { adminApi } from './admin-api.js';
 import { stepUpMustRestart } from './step-up-error.js';
 
@@ -139,6 +139,7 @@ export function VerifiedActionStatus({
   title: string;
 }) {
   const [code, setCode] = useState('');
+  const field = useId();
   return (
     <>
       {action.message ? (
@@ -162,10 +163,10 @@ export function VerifiedActionStatus({
               <FormField
                 label="Authentication code"
                 hint="6 digits from your authenticator app."
-                htmlFor="step-up-code"
+                htmlFor={field}
               >
                 <Input
-                  id="step-up-code"
+                  id={field}
                   autoComplete="one-time-code"
                   inputMode="numeric"
                   maxLength={6}

@@ -276,12 +276,33 @@ describe.skipIf(!databaseUrl)('Admin MFA and session HTTP integration', () => {
         code: totpCode(secret, Math.floor(Date.now() / 30_000)),
       })
       .expect(200);
+    const confirmerSession = await auth.createAdminSession(
+      confirmer.accountId,
+      confirmer.adminUserId,
+      {},
+    );
+    const confirmationCode = `confirm-${randomUUID()}`;
+    await database.pool.query(
+      `INSERT INTO admin_step_up_grants
+        (grant_hash, session_id, admin_user_id, factor_id, action_class,
+         target_hash, expires_at)
+       SELECT $1, s.id, $2, $3, 'admin.mfa.reset.confirm', $4,
+              now() + interval '5 minutes'
+         FROM sessions s WHERE s.access_token_hash = $5`,
+      [
+        hashOpaqueToken(confirmationCode),
+        confirmer.adminUserId,
+        targetFactorId,
+        hashOpaqueToken(target.adminUserId),
+        hashOpaqueToken(confirmerSession.accessToken),
+      ],
+    );
     const assistedReset = await supertest(server)
       .post('/api/v1/auth/admin/mfa/reset')
       .set('Authorization', `Bearer ${accessToken}`)
       .send({
         target_admin_user_id: target.adminUserId,
-        confirming_admin_user_id: confirmer.adminUserId,
+        confirmation_code: confirmationCode,
         reason: 'Verified lost authenticator recovery',
         case_reference: 'CASE-P7-S2A-001',
         step_up_token: stepUpVerified.body.step_up_token,

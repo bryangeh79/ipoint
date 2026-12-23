@@ -131,7 +131,8 @@ export const adminStepUpStartSchema = z
 export const adminMfaResetSchema = z
   .object({
     target_admin_user_id: z.uuid(),
-    confirming_admin_user_id: z.uuid(),
+    /** Made by the second Super Admin with their own authenticator. */
+    confirmation_code: z.string().trim().min(32).max(512),
     reason: z.string().trim().min(8).max(512),
     case_reference: z.string().trim().min(3).max(128),
     step_up_token: z.string().trim().min(32).max(512),

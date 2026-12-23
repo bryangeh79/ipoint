@@ -22,6 +22,7 @@ const all = [
   'rbac.permission.read',
   'rbac.market.read',
   'rbac.market.grant',
+  'admin.mfa.reset',
 ];
 const roles = [
   { id: 'r-super', code: 'SUPER_ADMIN', name: 'x', permissions: ['a.read'] },
@@ -50,9 +51,14 @@ interface Sent {
 
 /** The shell mock, with the staff endpoints answered first. */
 function mockStaffApi({
+  enrolled = false,
+  others = [],
   permissions = all,
   refuse,
 }: {
+  enrolled?: boolean;
+  /** Further active Super Admins. */
+  others?: string[];
   permissions?: string[];
   refuse?: { status: number; code: string };
 } = {}) {
@@ -64,6 +70,7 @@ function mockStaffApi({
     const method = init?.method ?? 'GET';
     const access =
       /^\/admin\/(users|roles|permissions|access)/u.test(path) ||
+      path.endsWith('/mfa/reset') ||
       path.endsWith('/step-up/challenge');
     if (access && method !== 'GET')
       sent.push({
@@ -85,6 +92,13 @@ function mockStaffApi({
             role_codes: [],
             market_codes: ['SG'],
           },
+          ...others.map((name) => ({
+            ...person,
+            id: name,
+            display_name: name,
+            role_codes: ['SUPER_ADMIN'],
+            market_codes: [],
+          })),
         ],
       });
     if (path === '/admin/roles') return json({ items: roles });
@@ -104,6 +118,7 @@ function mockStaffApi({
     if (path === '/admin/users/staff-1')
       return json({
         ...person,
+        mfa_enrolled: enrolled,
         roles: [{ id: 'r-kyc', code: 'KYC_REVIEWER' }],
         market_grants: [
           { marketId: 'm-my', code: 'MY', revokedAt: null },
@@ -117,7 +132,7 @@ function mockStaffApi({
         status: 'ACTIVE',
         is_admin: false,
       });
-    if (path.startsWith('/admin/users'))
+    if (path.startsWith('/admin/users') || path.endsWith('/mfa/reset'))
       return refuse
         ? json({ error: { code: refuse.code, message: 'no' } }, refuse.status)
         : json({ id: 'done' });
@@ -284,6 +299,87 @@ describe('Staff pages', () => {
       await screen.findByText(/last active Super Admin.*Nothing was saved/u),
     ).toBeVisible();
     expect((await axe.run(document.body)).violations).toEqual([]);
+  });
+
+  const typeCode = async () => {
+    await userEvent.type(
+      await screen.findByLabelText('Authentication code'),
+      '654321',
+    );
+    await click('Confirm and save');
+  };
+
+  it('makes a confirmation code for a colleague and keeps it in memory', async () => {
+    const sent = mockStaffApi({ enrolled: true, others: ['Boss Two'] });
+    await open(`${LIST}/staff-1`);
+    await click('Get a confirmation code');
+    await typeCode();
+    expect(
+      await screen.findByLabelText('Confirmation code for Mei'),
+    ).toHaveValue('market-step-up');
+    expect(sent.map(({ body }) => body)).toEqual([
+      { action_class: 'admin.mfa.reset.confirm', target: 'staff-1' },
+    ]);
+    expect(
+      JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
+    ).not.toContain('market-step-up');
+    expect((await axe.run(document.body)).violations).toEqual([]);
+  });
+
+  it.each([undefined, { status: 403, code: 'MFA_RESET_NOT_CONFIRMED' }])(
+    'resets with the code of a second Super Admin (refused: %o)',
+    async (refuse) => {
+      const sent = mockStaffApi({
+        enrolled: true,
+        others: ['Boss Two'],
+        refuse,
+      });
+      await open(`${LIST}/staff-1`);
+      const code = 'c'.repeat(43);
+      const button = await screen.findByRole('button', {
+        name: 'Reset authenticator',
+      });
+      await userEvent.type(
+        screen.getByLabelText('Reason for the reset'),
+        'Phone was lost',
+      );
+      await userEvent.type(screen.getByLabelText('Case number'), 'CASE-7');
+      await userEvent.type(
+        screen.getByLabelText('Confirmation code from the second Super Admin'),
+        code,
+      );
+      expect(button).toBeDisabled();
+      await userEvent.click(screen.getByRole('checkbox'));
+      await userEvent.click(button);
+      await typeCode();
+      expect(
+        await screen.findByText(
+          refuse ? /confirmation code is not valid/u : /was signed out/u,
+        ),
+      ).toBeVisible();
+      expect(sent[0]!.body).toEqual({
+        action_class: 'admin.mfa.reset',
+        target: 'staff-1',
+      });
+      expect(sent[1]!.body).toEqual({
+        target_admin_user_id: 'staff-1',
+        confirmation_code: code,
+        reason: 'Phone was lost',
+        case_reference: 'CASE-7',
+        step_up_token: 'market-step-up',
+      });
+    },
+  );
+
+  it('says that a reset needs another Super Admin', async () => {
+    mockStaffApi({ enrolled: true });
+    await open(`${LIST}/staff-1`);
+    expect(
+      await screen.findByText('A second Super Admin is needed'),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: /reset|confirmation/iu }),
+    ).not.toBeInTheDocument();
   });
 
   it('shows what each role may do and who works in a market', async () => {

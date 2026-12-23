@@ -211,7 +211,7 @@ export class AdminMfaController {
         actor,
         {
           targetAdminUserId: input.target_admin_user_id,
-          confirmingAdminUserId: input.confirming_admin_user_id,
+          confirmationCode: input.confirmation_code,
           reason: input.reason,
           caseReference: input.case_reference,
           stepUpToken: input.step_up_token,
@@ -287,6 +287,7 @@ async function handleAuthError<T>(operation: () => Promise<T>): Promise<T> {
       error.code === 'MFA_ENROLLMENT_REQUIRED' ||
       error.code === 'MFA_FACTOR_DISABLED' ||
       error.code === 'MFA_STEP_UP_REQUIRED' ||
+      error.code === 'MFA_RESET_NOT_CONFIRMED' ||
       error.code === 'ADMIN_ACCESS_REMOVED'
     ) {
       throw new ForbiddenException({

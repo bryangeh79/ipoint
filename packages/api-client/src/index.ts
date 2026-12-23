@@ -1053,18 +1053,6 @@ export interface AdminStepUpVerificationDto {
   expires_at: string;
 }
 
-export interface AdminMfaResetRequest {
-  target_admin_user_id: string;
-  confirming_admin_user_id: string;
-  reason: string;
-  case_reference: string;
-  step_up_token: string;
-}
-
-export interface AdminMfaResetResultDto {
-  revokedSessions: number;
-}
-
 export interface AdminActorDto {
   id: string;
   accountId: string;
@@ -1366,15 +1354,6 @@ export class AdminApiClient {
     return (
       await this.client.post<AdminStepUpVerificationDto>(
         '/auth/admin/mfa/step-up/verify',
-        input,
-      )
-    ).data;
-  }
-
-  async resetMfa(input: AdminMfaResetRequest): Promise<AdminMfaResetResultDto> {
-    return (
-      await this.client.post<AdminMfaResetResultDto>(
-        '/auth/admin/mfa/reset',
         input,
       )
     ).data;

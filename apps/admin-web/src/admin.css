@@ -1291,3 +1291,7 @@
 .admin-access form > .ip-button {
   margin-top: var(--ip-space-2);
 }
+
+.admin-access section > .ip-alert {
+  margin-block: var(--ip-space-3);
+}

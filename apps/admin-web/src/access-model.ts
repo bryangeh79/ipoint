@@ -61,6 +61,9 @@ const errors: Record<string, string> = {
   ACCOUNT_NOT_FOUND:
     'No iPoint account uses this email. The person must register and verify their own account first.',
   MARKET_NOT_FOUND: 'This market is not active.',
+  MFA_RESET_NOT_CONFIRMED:
+    'The confirmation code is not valid for this person, has expired or was already used, or the person who made it is no longer signed in as a Super Admin. Ask for a new one. If a reset was sent before, check first whether the authenticator already shows as not set up.',
+  MFA_FACTOR_DISABLED: 'You are not allowed to reset this authenticator.',
   PERMISSION_DENIED: 'Your role does not allow this change.',
 };
 

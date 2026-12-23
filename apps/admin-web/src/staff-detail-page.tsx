@@ -3,7 +3,15 @@ import type {
   AdminStaffDetailDto,
   AdminStaffStatus,
 } from '@ipoint/api-client';
-import { Badge, Button, Card, FormField, PageHeader, Select } from '@ipoint/ui';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  FormField,
+  PageHeader,
+  Select,
+} from '@ipoint/ui';
 import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -14,6 +22,7 @@ import {
 } from './access-change.js';
 import { roleName, roleUse, statusLabel, statusTone } from './access-model.js';
 import { adminAccessApi } from './admin-api.js';
+import { AuthenticatorReset } from './authenticator-reset.js';
 import { routePath } from './route-manifest.js';
 import { ApiErrorState, ShellState } from './shell-states.js';
 import { useLoaded } from './use-loaded.js';
@@ -21,16 +30,18 @@ import { useLoaded } from './use-loaded.js';
 export function StaffDetailPage() {
   const { adminUserId = '' } = useParams();
   const load = useCallback(async () => {
-    const [person, roles, markets] = await Promise.all([
+    const [person, roles, markets, staff] = await Promise.all([
       adminAccessApi.staffDetail(adminUserId),
       adminAccessApi.roles(),
       adminAccessApi.markets(),
+      adminAccessApi.staff(),
     ]);
-    return { person, roles, markets };
+    return { person, roles, markets, staff };
   }, [adminUserId]);
   const { data, error, reload } = useLoaded(load);
   const rights = useAccessRights();
   const change = useAccessChange(reload);
+  const [wasReset, setWasReset] = useState(false);
 
   if (error) return <ApiErrorState error={error} retry={reload} />;
   if (!data) return <ShellState kind="loading" />;
@@ -106,6 +117,12 @@ export function StaffDetailPage() {
       />
       <Link to={routePath('admin-users')}>Back to staff</Link>
       <ViewOnlyNotice desktop={rights.desktop} />
+      {wasReset ? (
+        <Alert tone="success" title="Authenticator reset" role="status">
+          {name} was signed out everywhere and sets up a new authenticator at
+          the next sign-in.
+        </Alert>
+      ) : null}
       <AccessChangePanel change={change} />
       <div className="admin-merchant-detail-grid">
         <StatusCard
@@ -159,6 +176,25 @@ export function StaffDetailPage() {
           }
         />
       </div>
+      {rights.can('admin.mfa.reset') &&
+      person.mfa_enrolled &&
+      !self &&
+      !archived ? (
+        <AuthenticatorReset
+          person={person}
+          helpers={data.staff.filter(
+            ({ id, status, role_codes }) =>
+              id !== rights.ownId &&
+              id !== person.id &&
+              status === 'ACTIVE' &&
+              role_codes.includes('SUPER_ADMIN'),
+          )}
+          onReset={() => {
+            setWasReset(true);
+            reload();
+          }}
+        />
+      ) : null}
     </section>
   );
 }

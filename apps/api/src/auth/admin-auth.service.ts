@@ -71,6 +71,9 @@ interface ChallengeFactorRow {
   lockedUntil: Date | null;
 }
 
+/** The identity check by which a second Super Admin confirms a reset. */
+const RESET_CONFIRMATION_ACTION = 'admin.mfa.reset.confirm';
+
 @Injectable()
 export class AdminAuthService {
   private readonly passwordHasher = new PasswordHasher();
@@ -605,11 +608,18 @@ export class AdminAuthService {
     return { revokedCount };
   }
 
+  /**
+   * Removes the authenticator of someone who lost it (P7-S1 B.3). Two other
+   * Super Admins take part: one resets, the other has confirmed this reset
+   * with their own sign-in and authenticator. That confirmation is an unused
+   * identity check for `RESET_CONFIRMATION_ACTION` on the same person, so the
+   * server, not the request, says who confirmed.
+   */
   async assistedReset(
     actor: RequestActor,
     input: {
       targetAdminUserId: string;
-      confirmingAdminUserId: string;
+      confirmationCode: string;
       reason: string;
       caseReference: string;
       stepUpToken: string;
@@ -617,74 +627,165 @@ export class AdminAuthService {
     metadata: RequestMetadata = {},
   ): Promise<{ revokedSessions: number }> {
     const helperId = this.requireAdminActor(actor);
-    if (
-      helperId === input.targetAdminUserId ||
-      helperId === input.confirmingAdminUserId ||
-      input.targetAdminUserId === input.confirmingAdminUserId
-    ) {
+    const targetId = input.targetAdminUserId;
+    if (helperId === targetId) {
       throw new AuthError(
         'MFA_FACTOR_DISABLED',
-        'Assisted recovery requires distinct identities.',
+        'You cannot reset your own authenticator.',
       );
     }
-    if (
-      !(await this.hasSuperAdminRecoveryPermission(helperId)) ||
-      !(await this.hasSuperAdminRecoveryPermission(input.confirmingAdminUserId))
-    ) {
-      throw new AuthError(
-        'MFA_FACTOR_DISABLED',
-        'Admin-assisted recovery is not permitted.',
-      );
-    }
-    await this.consumeStepUpGrant(
-      actor,
-      input.stepUpToken,
-      'admin.mfa.reset',
-      input.targetAdminUserId,
-    );
     const client = await this.database.pool.connect();
-    let revokedSessions = 0;
     try {
       await client.query('BEGIN');
+      const confirmed = await client.query<{ admin_user_id: string }>(
+        `SELECT admin_user_id FROM admin_step_up_grants
+          WHERE grant_hash = $1 AND action_class = $2`,
+        [hashOpaqueToken(input.confirmationCode), RESET_CONFIRMATION_ACTION],
+      );
+      const confirmerId = confirmed.rows[0]?.admin_user_id;
+      if (!confirmerId || confirmerId === helperId || confirmerId === targetId)
+        this.resetNotConfirmed();
+      // Changing the status or a role of any of the three waits for this reset,
+      // so both Super Admins are still entitled when it is committed.
+      const locked = await client.query(
+        `SELECT id FROM admin_users WHERE id = ANY($1::uuid[])
+          ORDER BY id FOR UPDATE`,
+        [[helperId, confirmerId, targetId]],
+      );
+      if (
+        locked.rowCount !== 3 ||
+        !(await this.hasSuperAdminRecoveryPermission(helperId, client))
+      ) {
+        throw new AuthError(
+          'MFA_FACTOR_DISABLED',
+          'Admin-assisted recovery is not permitted.',
+        );
+      }
+      if (!(await this.hasSuperAdminRecoveryPermission(confirmerId, client)))
+        this.resetNotConfirmed();
+      if (
+        !(await this.useResetCheck(
+          client,
+          input.stepUpToken,
+          'admin.mfa.reset',
+          helperId,
+          targetId,
+          actor.sessionId,
+        ))
+      ) {
+        throw new AuthError(
+          'MFA_STEP_UP_REQUIRED',
+          'Verify your identity again to continue.',
+        );
+      }
+      if (
+        !(await this.useResetCheck(
+          client,
+          input.confirmationCode,
+          RESET_CONFIRMATION_ACTION,
+          confirmerId,
+          targetId,
+        ))
+      )
+        this.resetNotConfirmed();
       const factors = await client.query<{ id: string }>(
         `UPDATE admin_mfa_factors SET status = 'REVOKED', revoked_at = now(), version = version + 1
          WHERE admin_user_id = $1 AND status IN ('ACTIVE','DISABLED') RETURNING id`,
-        [input.targetAdminUserId],
+        [targetId],
       );
-      if (factors.rows.length > 0) {
-        await client.query(
-          `UPDATE admin_mfa_recovery_codes SET revoked_at = now()
-           WHERE factor_id = ANY($1::uuid[]) AND consumed_at IS NULL AND revoked_at IS NULL`,
-          [factors.rows.map((row) => row.id)],
-        );
-      }
+      await client.query(
+        `UPDATE admin_mfa_recovery_codes SET revoked_at = now()
+         WHERE factor_id = ANY($1::uuid[]) AND consumed_at IS NULL AND revoked_at IS NULL`,
+        [factors.rows.map((row) => row.id)],
+      );
+      await client.query(
+        `UPDATE admin_step_up_grants SET revoked_at = now(), version = version + 1
+         WHERE admin_user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`,
+        [targetId],
+      );
       const sessions = await client.query(
         `UPDATE sessions SET revoked_at = now(), revoke_reason = 'MFA_RESET'
          WHERE admin_user_id = $1 AND actor_purpose = 'ADMIN' AND revoked_at IS NULL`,
-        [input.targetAdminUserId],
+        [targetId],
       );
-      revokedSessions = sessions.rowCount ?? 0;
+      await client.query(
+        `INSERT INTO security_events
+          (account_id, event_type, result, ip_address, user_agent, request_id, metadata)
+         VALUES ($1,'ADMIN_MFA_ASSISTED_RESET','SUCCESS',$2,$3,$4,$5)`,
+        [
+          actor.accountId,
+          metadata.ipAddress ?? null,
+          metadata.userAgent ?? null,
+          metadata.requestId ?? null,
+          JSON.stringify({
+            helperAdminUserId: helperId,
+            confirmingAdminUserId: confirmerId,
+            targetAdminUserId: targetId,
+            reason: input.reason,
+            caseReference: input.caseReference,
+          }),
+        ],
+      );
       await client.query('COMMIT');
+      return { revokedSessions: sessions.rowCount ?? 0 };
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
     } finally {
       client.release();
     }
-    await this.securityEvent(
-      actor.accountId,
-      'ADMIN_MFA_ASSISTED_RESET',
-      'SUCCESS',
-      metadata,
-      {
-        helperAdminUserId: helperId,
-        confirmingAdminUserId: input.confirmingAdminUserId,
-        targetAdminUserId: input.targetAdminUserId,
-        reason: input.reason,
-        caseReference: input.caseReference,
-      },
+  }
+
+  /**
+   * Uses one identity check, once, while its owner is still signed in. A
+   * renewed sign-in keeps its family, so it still counts for a confirmation;
+   * `sessionId` asks for exactly the session that made the check.
+   */
+  private async useResetCheck(
+    client: PoolClient,
+    token: string,
+    actionClass: string,
+    adminUserId: string,
+    targetId: string,
+    sessionId?: string,
+  ): Promise<boolean> {
+    // The share lock makes a sign-out wait for this reset, or stop it.
+    const signedIn = await client.query(
+      `SELECT live.id FROM admin_step_up_grants g
+         JOIN sessions made ON made.id = g.session_id
+         JOIN sessions live ON live.family_id = made.family_id
+          AND live.admin_user_id = g.admin_user_id
+        WHERE g.grant_hash = $1 AND g.admin_user_id = $2
+          AND live.actor_purpose = 'ADMIN' AND live.revoked_at IS NULL
+          AND live.idle_expires_at > now()
+          AND live.absolute_expires_at > now()
+          AND ($3::uuid IS NULL OR live.id = $3)
+        FOR SHARE OF live`,
+      [hashOpaqueToken(token), adminUserId, sessionId ?? null],
     );
-    return { revokedSessions };
+    if (!signedIn.rowCount) return false;
+    const used = await client.query(
+      `UPDATE admin_step_up_grants SET used_at = now(), version = version + 1
+       WHERE grant_hash = $1 AND admin_user_id = $2
+         AND action_class = $3 AND target_hash = $4 AND market_id IS NULL
+         AND ($5::uuid IS NULL OR session_id = $5)
+         AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()`,
+      [
+        hashOpaqueToken(token),
+        adminUserId,
+        actionClass,
+        hashOpaqueToken(targetId),
+        sessionId ?? null,
+      ],
+    );
+    return used.rowCount === 1;
+  }
+
+  private resetNotConfirmed(): never {
+    throw new AuthError(
+      'MFA_RESET_NOT_CONFIRMED',
+      'Another Super Admin must confirm this reset with a new code.',
+    );
   }
 
   private async authenticateEligibleAdmin(
@@ -1006,37 +1107,11 @@ export class AdminAuthService {
     );
   }
 
-  private async consumeStepUpGrant(
-    actor: RequestActor,
-    token: string,
-    actionClass: string,
-    target: string,
-  ): Promise<void> {
-    const normalizedActionClass = normalizeActionClass(actionClass);
-    const result = await this.database.pool.query(
-      `UPDATE admin_step_up_grants SET used_at = now(), version = version + 1
-       WHERE grant_hash = $1 AND session_id = $2 AND admin_user_id = $3
-         AND action_class = $4 AND target_hash = $5
-         AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()`,
-      [
-        hashOpaqueToken(token),
-        actor.sessionId,
-        actor.adminUserId,
-        normalizedActionClass,
-        hashOpaqueToken(target),
-      ],
-    );
-    if (result.rowCount !== 1)
-      throw new AuthError(
-        'MFA_STEP_UP_REQUIRED',
-        'Verify your identity again to continue.',
-      );
-  }
-
   private async hasSuperAdminRecoveryPermission(
     adminUserId: string,
+    client: PoolClient,
   ): Promise<boolean> {
-    const result = await this.database.pool.query(
+    const result = await client.query(
       `SELECT 1 FROM admin_users au
        JOIN accounts a ON a.id = au.account_id
        JOIN role_assignments ra ON ra.admin_user_id = au.id AND ra.revoked_at IS NULL

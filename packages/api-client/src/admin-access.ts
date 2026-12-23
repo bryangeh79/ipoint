@@ -156,6 +156,28 @@ export class AdminAccessApiClient {
     );
   }
 
+  /**
+   * Remove the authenticator of someone who lost it. Identity check:
+   * `admin.mfa.reset` for the staff id. The confirmation code is the token of
+   * another Super Admin's check for `admin.mfa.reset.confirm` on that id.
+   */
+  async resetAuthenticator(
+    id: string,
+    input: { reason: string; caseReference: string; confirmationCode: string },
+    stepUpToken: string,
+  ): Promise<{ revokedSessions: number }> {
+    return this.client.request('/auth/admin/mfa/reset', {
+      method: 'POST',
+      body: {
+        target_admin_user_id: id,
+        confirmation_code: input.confirmationCode,
+        reason: input.reason,
+        case_reference: input.caseReference,
+        step_up_token: stepUpToken,
+      },
+    });
+  }
+
   private async items<T>(path: string): Promise<T[]> {
     return (await this.client.request<{ items: T[] }>(path)).items;
   }
