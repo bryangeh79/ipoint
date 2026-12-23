@@ -402,7 +402,11 @@
     "sortNewest": "Newest",
     "sortRelevance": "Relevance",
     "sortDistance": "Distance",
-    "backToNearby": "Back to nearby merchants"
+    "backToNearby": "Back to nearby merchants",
+    "today": "Today",
+    "dayOff": "Day off",
+    "hoursSameDay": "{{opens}} – {{closes}}",
+    "hoursOvernight": "{{opens}} – {{closes}} next day"
   },
   "nearby": {
     "title": "Nearby Merchants",
@@ -748,5 +752,14 @@
     "myOrders": "My orders",
     "historyUnavailable": "Order history is not available yet",
     "historyUnavailableDescription": "Your confirmed orders are being processed. Order history will appear here once the member order-history surface is available."
+  },
+  "weekdays": {
+    "monday": "Monday",
+    "tuesday": "Tuesday",
+    "wednesday": "Wednesday",
+    "thursday": "Thursday",
+    "friday": "Friday",
+    "saturday": "Saturday",
+    "sunday": "Sunday"
   }
 }

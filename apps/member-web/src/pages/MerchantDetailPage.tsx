@@ -31,6 +31,7 @@ import {
   merchantChannelKey,
   publicHttpUrl,
 } from '../utils/merchantPresentation';
+import { MerchantBusinessHours } from '../components/MerchantBusinessHours';
 import { useCategoryName } from '../hooks/useCategoryName';
 import type { MerchantDetailResponse } from '../api/types';
 
@@ -459,7 +460,11 @@ export function MerchantDetailPage() {
             <Clock size={16} aria-hidden="true" />
             {t('merchants.operatingHours')}
           </h2>
-          <MerchantBusinessHours hours={merchant.businessHours} />
+          <MerchantBusinessHours
+            hours={merchant.businessHours}
+            today={merchant.today}
+            status={openNowBadge()}
+          />
         </Card>
       )}
 
@@ -576,84 +581,6 @@ export function MerchantDetailPage() {
           </div>
         </Card>
       )}
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Business Hours Display                                             */
-/* ------------------------------------------------------------------ */
-
-interface WeeklyInterval {
-  open: string;
-  close: string;
-}
-
-type WeeklySchedule = Partial<Record<string, WeeklyInterval[]>>;
-
-const DAY_ORDER = [
-  'monday',
-  'tuesday',
-  'wednesday',
-  'thursday',
-  'friday',
-  'saturday',
-  'sunday',
-];
-
-const DAY_LABELS: Record<string, string> = {
-  monday: 'Monday',
-  tuesday: 'Tuesday',
-  wednesday: 'Wednesday',
-  thursday: 'Thursday',
-  friday: 'Friday',
-  saturday: 'Saturday',
-  sunday: 'Sunday',
-};
-
-function MerchantBusinessHours({ hours }: { hours: unknown }) {
-  const { t } = useTranslation();
-
-  if (!hours || typeof hours !== 'object' || Array.isArray(hours)) {
-    return <p className="ip-text-muted">{t('merchants.unknownStatus')}</p>;
-  }
-
-  const schedule = hours as WeeklySchedule;
-  const hasSchedule = Object.values(schedule).some(Array.isArray);
-
-  if (!hasSchedule) {
-    return <p className="ip-text-muted">{t('merchants.unknownStatus')}</p>;
-  }
-
-  const today = new Date()
-    .toLocaleDateString('en-US', { weekday: 'long' })
-    .toLowerCase();
-
-  return (
-    <div className="ip-merchant-detail__hours">
-      {DAY_ORDER.map((day) => {
-        const intervals = schedule[day];
-        const isToday = day === today;
-
-        return (
-          <div
-            key={day}
-            className={`ip-merchant-detail__hours-row ${isToday ? 'ip-merchant-detail__hours-row--today' : ''}`}
-          >
-            <span className="ip-merchant-detail__hours-day">
-              {DAY_LABELS[day] ?? day}
-              {isToday && <Badge tone="brand">{t('merchants.open')}</Badge>}
-            </span>
-            <span className="ip-merchant-detail__hours-time">
-              {Array.isArray(intervals) && intervals.length > 0
-                ? intervals
-                    .map((interval) => `${interval.open} – ${interval.close}`)
-                    .join(', ')
-                : '—'}
-            </span>
-          </div>
-        );
-      })}
     </div>
   );
 }

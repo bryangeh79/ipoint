@@ -1781,10 +1781,29 @@
   color: var(--ip-color-text-muted);
 }
 
+.ip-merchant-detail__hours {
+  display: grid;
+  gap: var(--ip-space-1);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
 .ip-merchant-detail__hours-row {
   display: flex;
   justify-content: space-between;
   gap: var(--ip-space-1);
+}
+
+.ip-merchant-detail__hours-day {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ip-space-0-5);
+}
+
+.ip-merchant-detail__hours-time {
+  text-align: end;
 }
 
 /* ---- Member wallets ---- */

@@ -402,7 +402,11 @@
     "sortNewest": "最新",
     "sortRelevance": "相关性",
     "sortDistance": "距离",
-    "backToNearby": "返回附近商户"
+    "backToNearby": "返回附近商户",
+    "today": "今天",
+    "dayOff": "休息",
+    "hoursSameDay": "{{opens}} – {{closes}}",
+    "hoursOvernight": "{{opens}} – 次日 {{closes}}"
   },
   "nearby": {
     "title": "附近商户",
@@ -748,5 +752,14 @@
     "myOrders": "我的订单",
     "historyUnavailable": "订单记录暂不可用",
     "historyUnavailableDescription": "您已确认的订单正在处理中。会员订单记录功能上线后，将显示在此处。"
+  },
+  "weekdays": {
+    "monday": "星期一",
+    "tuesday": "星期二",
+    "wednesday": "星期三",
+    "thursday": "星期四",
+    "friday": "星期五",
+    "saturday": "星期六",
+    "sunday": "星期日"
   }
 }

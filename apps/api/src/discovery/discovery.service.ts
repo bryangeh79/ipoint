@@ -71,9 +71,10 @@ interface DiscoveryRow extends QueryResultRow {
   latitude: number | null;
 }
 
+/** Business hours as the merchant profile saves them. */
 interface WeeklyInterval {
-  open: string;
-  close: string;
+  opens: string;
+  closes: string;
 }
 
 type WeeklySchedule = Partial<Record<string, WeeklyInterval[]>>;
@@ -87,6 +88,8 @@ const WEEKDAYS = [
   'friday',
   'saturday',
 ] as const;
+
+type Weekday = (typeof WEEKDAYS)[number];
 
 function isTime(value: unknown): value is string {
   return (
@@ -194,6 +197,7 @@ export class DiscoveryService {
       aboutUs: row.about_us,
       address: row.address,
       businessHours: row.business_hours,
+      today: this.marketClock(market.timezone)?.weekday ?? null,
       phone: row.phone,
       whatsapp: row.whatsapp,
       website: row.website,
@@ -282,36 +286,10 @@ export class DiscoveryService {
     const hasSchedule = Object.values(schedule).some(Array.isArray);
     if (!hasSchedule) return OpenNowStatus.UNKNOWN;
 
-    let weekday: string;
-    let currentMinutes: number;
-    try {
-      const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone: marketTimezone,
-        weekday: 'long',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      }).formatToParts(new Date());
-      weekday =
-        parts.find((part) => part.type === 'weekday')?.value.toLowerCase() ??
-        '';
-      const hour = Number(
-        parts.find((part) => part.type === 'hour')?.value ?? Number.NaN,
-      );
-      const minute = Number(
-        parts.find((part) => part.type === 'minute')?.value ?? Number.NaN,
-      );
-      if (!weekday || !Number.isFinite(hour) || !Number.isFinite(minute)) {
-        return OpenNowStatus.UNKNOWN;
-      }
-      currentMinutes = hour * 60 + minute;
-    } catch {
-      return OpenNowStatus.UNKNOWN;
-    }
-
-    const dayIndex = WEEKDAYS.indexOf(weekday as (typeof WEEKDAYS)[number]);
-    if (dayIndex < 0) return OpenNowStatus.UNKNOWN;
-    const previousDay = WEEKDAYS[(dayIndex + 6) % 7];
+    const clock = this.marketClock(marketTimezone);
+    if (!clock) return OpenNowStatus.UNKNOWN;
+    const { weekday, minutes: currentMinutes } = clock;
+    const previousDay = WEEKDAYS[(WEEKDAYS.indexOf(weekday) + 6) % 7];
     const todayIntervals = schedule[weekday] ?? [];
     const previousIntervals = schedule[previousDay ?? ''] ?? [];
     if (!Array.isArray(todayIntervals) || !Array.isArray(previousIntervals)) {
@@ -319,7 +297,10 @@ export class DiscoveryService {
     }
 
     const validInterval = (interval: WeeklyInterval): boolean =>
-      isTime(interval?.open) && isTime(interval?.close);
+      isTime(interval?.opens) &&
+      isTime(interval?.closes) &&
+      // Could mean the whole day or no time at all.
+      interval.opens !== interval.closes;
     if (
       !todayIntervals.every(validInterval) ||
       !previousIntervals.every(validInterval)
@@ -328,21 +309,42 @@ export class DiscoveryService {
     }
 
     const openToday = todayIntervals.some((interval) => {
-      const open = minutesFromTime(interval.open);
-      const close = minutesFromTime(interval.close);
-      if (close > open) return currentMinutes >= open && currentMinutes < close;
-      if (close < open) return currentMinutes >= open;
-      return false;
+      const open = minutesFromTime(interval.opens);
+      const close = minutesFromTime(interval.closes);
+      return currentMinutes >= open && (close < open || currentMinutes < close);
     });
     const openFromPreviousDay = previousIntervals.some((interval) => {
-      const open = minutesFromTime(interval.open);
-      const close = minutesFromTime(interval.close);
+      const open = minutesFromTime(interval.opens);
+      const close = minutesFromTime(interval.closes);
       return close < open && currentMinutes < close;
     });
 
     return openToday || openFromPreviousDay
       ? OpenNowStatus.OPEN
       : OpenNowStatus.CLOSED;
+  }
+
+  /** The weekday and time of day where the market is. */
+  private marketClock(
+    timezone: string,
+  ): { weekday: Weekday; minutes: number } | null {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: timezone,
+        weekday: 'long',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).formatToParts(new Date());
+      const read = (type: Intl.DateTimeFormatPartTypes) =>
+        parts.find((part) => part.type === type)?.value ?? '';
+      const name = read('weekday').toLowerCase();
+      const weekday = WEEKDAYS.find((day) => day === name);
+      const minutes = minutesFromTime(`${read('hour')}:${read('minute')}`);
+      return weekday && Number.isFinite(minutes) ? { weekday, minutes } : null;
+    } catch {
+      return null;
+    }
   }
 
   private validateCoordinatesAndRadius(filters: MerchantListQuery): void {

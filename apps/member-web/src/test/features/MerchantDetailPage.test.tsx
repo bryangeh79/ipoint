@@ -71,8 +71,8 @@ function mockDetail(
     aboutUs: 'A great place to shop.',
     address: '123 Main Street, Kuala Lumpur',
     businessHours: {
-      monday: [{ open: '09:00', close: '18:00' }],
-      tuesday: [{ open: '09:00', close: '18:00' }],
+      monday: [{ opens: '09:00', closes: '18:00' }],
+      tuesday: [{ opens: '09:00', closes: '18:00' }],
     },
     phone: '+60123456789',
     email: 'info@testmerchant.com',

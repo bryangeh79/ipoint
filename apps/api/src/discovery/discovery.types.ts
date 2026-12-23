@@ -75,6 +75,8 @@ export interface MerchantDetailResponse extends MerchantListItemResponse {
   aboutUs: string | null;
   address: unknown;
   businessHours: unknown;
+  /** Weekday now in the store's market, such as `monday`. */
+  today: string | null;
   phone: string | null;
   whatsapp: string | null;
   website: string | null;

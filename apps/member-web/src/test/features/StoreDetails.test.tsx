@@ -216,6 +216,72 @@ describe('Store details', () => {
     ).toBeNull();
   });
 
+  describe('business hours', () => {
+    const DAY = [{ opens: '09:00', closes: '18:00' }];
+
+    async function hours(
+      businessHours: unknown,
+      openNow: string,
+      today = 'wednesday',
+    ) {
+      store = { ...store, businessHours, openNow, today };
+      open('/merchants/M1');
+      await screen.findByRole('heading', { name: 'Paws' });
+      return screen.queryAllByRole('listitem').map((row) => row.textContent);
+    }
+
+    it('shows the state of the page on the row of the market weekday', async () => {
+      const rows = await hours({ tuesday: DAY, wednesday: DAY }, 'CLOSED');
+      expect(rows).toHaveLength(7);
+      expect(rows[1]).toBe('Tuesday09:00 – 18:00');
+      expect(rows[2]).toBe('WednesdayTodayClosed09:00 – 18:00');
+      expect(screen.getAllByText('Closed')).toHaveLength(2);
+      expect(screen.queryByText('Open')).toBeNull();
+    });
+
+    it('translates weekdays and shows a day off', async () => {
+      await i18n.changeLanguage('zh');
+      const rows = await hours({ monday: DAY, wednesday: [] }, 'CLOSED');
+      expect(rows[0]).toBe('星期一09:00 – 18:00');
+      expect(rows[2]).toBe('星期三今天已打烊休息');
+      expect(rows[6]).toBe('星期日休息');
+    });
+
+    it('shows several times and closing after midnight', async () => {
+      const rows = await hours(
+        {
+          tuesday: [{ opens: '18:00', closes: '02:00' }],
+          wednesday: [
+            { opens: '09:00', closes: '12:00' },
+            { opens: '14:00', closes: '18:00' },
+          ],
+        },
+        'OPEN',
+      );
+      expect(rows[1]).toBe('Tuesday18:00 – 02:00 next day');
+      expect(rows[2]).toBe('WednesdayTodayOpen09:00 – 12:00, 14:00 – 18:00');
+    });
+
+    it('claims neither open nor closed when the hours are unclear', async () => {
+      const rows = await hours(
+        { tuesday: [{}], wednesday: [{ opens: '00:00', closes: '00:00' }] },
+        'UNKNOWN',
+      );
+      expect(rows[1]).toBe('TuesdayUnknown');
+      expect(rows[2]).toBe('WednesdayTodayUnknown');
+      expect(screen.queryByText(/^(Open|Closed)$/u)).toBeNull();
+    });
+
+    it.each([
+      ['no hours', null, 0],
+      ['no days', {}, 1],
+    ])('shows no timetable with %s', async (_, businessHours, sections) => {
+      expect(await hours(businessHours, 'UNKNOWN')).toEqual([]);
+      expect(screen.queryAllByText('Operating Hours')).toHaveLength(sections);
+      expect(screen.queryByText(/^(Open|Closed)$/u)).toBeNull();
+    });
+  });
+
   it('says when a store sells both ways, and leads to it', async () => {
     store = { ...store, isOnline: true };
     open('/merchants/M1');

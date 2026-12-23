@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseService } from '../database/database.service.js';
 import type { MarketService } from '../market/market.service.js';
 import type { MerchantListQuery } from './discovery.dto.js';
+import { businessHoursSchema } from '../merchant/dto/profile.dto.js';
 import { DiscoveryService } from './discovery.service.js';
 import type { MerchantDiscoveryError } from './discovery.types.js';
 import { OpenNowStatus } from './discovery.types.js';
@@ -33,7 +34,7 @@ function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     banner_url: null,
     about_us: 'Public about text',
     address: { city: 'Kuala Lumpur', region: 'W.P.' },
-    business_hours: { monday: [{ open: '09:00', close: '18:00' }] },
+    business_hours: { monday: [{ opens: '09:00', closes: '18:00' }] },
     phone: '+60312345678',
     whatsapp: '+60123456789',
     website: 'https://example.com',
@@ -247,13 +248,81 @@ describe('DiscoveryService', () => {
     const { service } = makeService();
     expect(
       service.isOpenNow(
-        { monday: [{ open: '22:00', close: '02:00' }] },
+        { monday: [{ opens: '22:00', closes: '02:00' }] },
         'Asia/Kuala_Lumpur',
       ),
     ).toBe(OpenNowStatus.OPEN);
     expect(service.isOpenNow(null, 'Asia/Kuala_Lumpur')).toBe(
       OpenNowStatus.UNKNOWN,
     );
+  });
+
+  it.each([
+    // Monday 13:30 in Kuala Lumpur.
+    [
+      'open between two breaks',
+      'CLOSED',
+      {
+        monday: [
+          { opens: '09:00', closes: '13:00' },
+          { opens: '14:00', closes: '18:00' },
+        ],
+      },
+    ],
+    [
+      'in the second of two times',
+      'OPEN',
+      {
+        monday: [
+          { opens: '09:00', closes: '12:00' },
+          { opens: '13:00', closes: '18:00' },
+        ],
+      },
+    ],
+    [
+      'on a day off',
+      'CLOSED',
+      { monday: [], tuesday: [{ opens: '09:00', closes: '18:00' }] },
+    ],
+    [
+      'on a day that is left out',
+      'CLOSED',
+      { tuesday: [{ opens: '09:00', closes: '18:00' }] },
+    ],
+    ['without any day', 'UNKNOWN', {}],
+    [
+      'with equal times',
+      'UNKNOWN',
+      { monday: [{ opens: '00:00', closes: '00:00' }] },
+    ],
+    [
+      'with an unreadable time',
+      'UNKNOWN',
+      { monday: [{ opens: '9am', closes: '18:00' }] },
+    ],
+  ])('is right %s', (_, expected, hours) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-20T05:30:00.000Z'));
+    const { service } = makeService();
+    expect(service.isOpenNow(hours, 'Asia/Kuala_Lumpur')).toBe(expected);
+  });
+
+  it('accepts the hours that the merchant profile saves', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-20T05:30:00.000Z'));
+    const { service } = makeService();
+    const saved = businessHoursSchema.parse({
+      monday: [{ opens: '09:00', closes: '18:00' }],
+    });
+    expect(service.isOpenNow(saved, 'Asia/Kuala_Lumpur')).toBe('OPEN');
+  });
+
+  it('takes the weekday from the market, not from UTC', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-19T17:00:00.000Z'));
+    const { service } = makeService();
+    const detail = await service.getMerchant(accountId, 'MY-M-000001');
+    expect(detail.today).toBe('monday');
   });
 
   it('nearby applies radius and current market isolation', async () => {
