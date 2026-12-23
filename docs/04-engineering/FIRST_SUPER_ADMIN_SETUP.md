@@ -1,16 +1,20 @@
-# First Super Admin Setup
+# First Super Admin and Market Setup
 
-Create the first Super Admin of a new installation. Authority: D-098.
+Create the first Super Admin and the first market of a new installation. Authority: D-098 and D-099.
 
-The command runs only on the server. No page or API endpoint can do this. It works once: after anyone has held the Super Admin role, it refuses, so it is not a way to add staff or to recover access.
+Both commands run only on the server. No page or API endpoint can do this.
 
-## Before you start
+## First Super Admin
+
+This command works once: after anyone has held the Super Admin role, it refuses, so it is not a way to add staff or to recover access.
+
+### Before you start
 
 - You can run commands on the server and `DATABASE_URL` points to the right database.
 - The person has an email that has no iPoint account yet, and an authenticator app.
 - The person who will use the account types the password.
 
-## Steps
+### Steps
 
 1. Prepare the database. The seed creates the roles.
 
@@ -34,7 +38,7 @@ The command runs only on the server. No page or API endpoint can do this. It wor
 
 The audit log records the creation as `admin.super_admin.first_created`, with the system as actor.
 
-## If the command refuses
+### If the command refuses
 
 | Message                              | What to do                                                    |
 | ------------------------------------ | ------------------------------------------------------------- |
@@ -44,12 +48,40 @@ The audit log records the creation as `admin.super_admin.first_created`, with th
 | The password must have 12 to 256 ... | Try again with a longer password.                             |
 | The database refused the request     | Nothing was changed. Check `DATABASE_URL` and the shown code. |
 
-## Not yet possible: the first market
+## First market
 
-A new installation has no market, and no command, seed or page creates one. Until this is decided and added, the new Super Admin can sign in and manage staff but cannot select a market, so market pages stay closed.
+This command works while the installation has no market at all. It creates the market, activates it and writes `market.first_created` to the audit log with the system as actor. The database adds the store categories in the same step. It does not set sale limits, rates or bank details.
 
-- `pnpm db:seed` adds Malaysia (`MY`) adjustment and redemption rules, but not the market itself.
-- The API code can create a market (inactive) and activate it, with an audit record, but nothing that an operator can use calls it.
-- The Admin market page only changes a market that is already active and granted to the signed-in Admin.
+1. Create the market. The seed can run before or after this step.
 
-Once a market exists and is active, a Super Admin grants access to it on the staff pages, including their own access.
+   ```powershell
+   pnpm market:create-first --code MY --name "Malaysia" --currency MYR --timezone Asia/Kuala_Lumpur --locale en-MY
+   ```
+
+   The code has two characters, because commission rates keep the market in two characters. The command cannot change a market afterwards. The Admin market page can change the name, timezone and locale. The currency is fixed once the sale limits use it.
+
+2. Sign in to Admin as the Super Admin. On the staff pages, open your own account and give yourself the market.
+3. Select the market. The market pages open.
+
+| Message                          | What to do                                                    |
+| -------------------------------- | ------------------------------------------------------------- |
+| A market already exists          | Nothing was changed. The command cannot add more markets.     |
+| Usage: ...                       | A value is missing or an option is unknown. Give all five.    |
+| Use a market code of two ...     | Nothing was changed. Use a two-character code.                |
+| Another message about a value    | Nothing was changed. Correct the named value.                 |
+| The database refused the request | Nothing was changed. Check `DATABASE_URL` and the shown code. |
+
+## Settings before the first sale
+
+The business values are not chosen here. Each needs its own approval.
+
+| Setting                                                   | Where                                                                                                                    |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Smallest and largest sale                                 | Admin, Market configuration                                                                                              |
+| iPoint rate of the store or package (D-094)               | Admin, Reward rate management                                                                                            |
+| Package of the store                                      | Admin, Merchant package management. The seed adds the standard packages A to F.                                          |
+| Commission rates                                          | `MY` starts with rates from the migrations. Admin, Commission configuration adds versions.                               |
+| MCP balance of the store, at least 100 for the first time | Merchant bank top-up. **It has no setup:** see below.                                                                    |
+| Redemption rate limits, MCP and iPoint adjustment limits  | The seed adds them only for `MY`. No page adds them for another market, where these functions stay blocked until seeded. |
+
+**Missing: the receiving bank account.** Merchants can top up MCP only when the market has an active row in `mcp_bank_topup_destinations` (bank, account name, account number, currency and MCP per currency unit). No page, command or seed writes this table. Until that is decided and added, bank top-up stays closed. An approved MCP adjustment is the only other way to add MCP, and it is meant for corrections.

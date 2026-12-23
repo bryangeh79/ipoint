@@ -14,7 +14,8 @@
     "test:transaction": "vitest run src/transaction/__tests__/transaction-read.spec.ts src/transaction/__tests__/transaction-hardening.spec.ts && vitest run src/transaction/__tests__/transaction-preview.integration.spec.ts && vitest run src/transaction/__tests__/transaction-correction.acceptance.integration.spec.ts && vitest run src/transaction/__tests__/sale-refund-decision.integration.spec.ts && vitest run src/transaction/__tests__/checkout-package-rate.integration.spec.ts",
     "test:watch": "vitest",
     "openapi:validate": "tsx dist/__scripts__/openapi-validate.js",
-    "admin:create-first": "tsx src/cli/create-first-super-admin.ts"
+    "admin:create-first": "tsx src/cli/create-first-super-admin.ts",
+    "market:create-first": "tsx src/cli/create-first-market.ts"
   },
   "dependencies": {
     "@ipoint/config": "workspace:*",
