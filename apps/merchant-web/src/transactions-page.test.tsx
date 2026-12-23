@@ -438,6 +438,7 @@ describe('TransactionsPage', () => {
     expect(within(quote).getByText('1.205 iPoint')).toBeInTheDocument();
     expect(within(quote).getByText('10 iPoint')).toBeInTheDocument();
     expect(quote.textContent).toContain('M-****-1234');
+    expect(quote.textContent).toContain('MY (Asia/Kuala_Lumpur)');
     expect(quote.textContent).toContain('10%');
   });
 

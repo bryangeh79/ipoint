@@ -67,6 +67,11 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+/* Quote values such as time zones have no spaces to wrap at. */
+.merchant-app [data-testid='transaction-preview-quote'] {
+  overflow-wrap: anywhere;
+}
+
 .merchant-two-column {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(280px, 0.8fr);
@@ -810,7 +815,6 @@
 
   .merchant-app [data-testid='transaction-preview-quote'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    overflow-wrap: anywhere;
   }
 }
 

@@ -20,6 +20,7 @@ import {
   type MerchantTransactionReceiptDto,
 } from '@ipoint/api-client';
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -667,7 +668,9 @@ function PreviewView(props: {
         <LiveCard title="Member" value={quote.protectedMemberReference} />
         <LiveCard
           title="Market"
-          value={`${quote.transactionMarket.code} (${quote.transactionMarket.timezone})`}
+          value={wrapTimezone(
+            `${quote.transactionMarket.code} (${quote.transactionMarket.timezone})`,
+          )}
         />
         <LiveCard
           title="Quote expires"
@@ -952,7 +955,18 @@ function SectionHeading({ title }: { title: string }) {
   );
 }
 
-function LiveCard({ title, value }: { title: string; value: string }) {
+/** Prefer line breaks after "/" and "_" so place names stay whole. */
+function wrapTimezone(value: string): ReactNode {
+  // The capture group keeps the separators, at the odd positions.
+  return value.split(/([/_])/).map((part, index) => (
+    <Fragment key={index}>
+      {part}
+      {index % 2 === 1 ? <wbr /> : null}
+    </Fragment>
+  ));
+}
+
+function LiveCard({ title, value }: { title: string; value: ReactNode }) {
   return (
     <Card>
       <small>{title}</small>
