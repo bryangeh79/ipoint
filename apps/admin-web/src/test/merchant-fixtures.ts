@@ -80,9 +80,15 @@ export function merchantBranchDetailFixture(): AdminMerchantBranchDetailDto {
       display_name: 'Kopitiam Sdn Bhd',
       primary_email: 'owner@kopitiam.example',
       phone: '+60123456789',
-      address: '1 Jalan Kopi, Kuala Lumpur',
+      address: {
+        line_1: '1 Jalan Kopi',
+        city: 'Kuala Lumpur',
+        state: 'Kuala Lumpur',
+        postcode: '50000',
+        country_code: 'MY',
+      },
       about: 'Family kopitiam.',
-      business_hours: '07:00-22:00',
+      business_hours: { monday: [{ opens: '07:00', closes: '22:00' }] },
       website: 'https://kopitiam.example',
       whatsapp: '+60123456789',
       socials: null,
@@ -109,6 +115,13 @@ export function merchantBranchDetailFixture(): AdminMerchantBranchDetailDto {
           decided_at: '2026-07-11T02:00:00.000Z',
         },
       ],
+    },
+    listing: {
+      branch_id: merchantBranchA,
+      is_listed: false,
+      visible_to_members: false,
+      can_be_listed: true,
+      reasons: ['NOT_LISTED_YET'],
     },
     kyc: {
       current: {

@@ -27,6 +27,10 @@ import type {
   MerchantBusinessMode,
 } from '@ipoint/types';
 
+import type { MerchantListingDto } from './merchant-listing.js';
+
+export * from './merchant-listing.js';
+
 export interface AuthTokens {
   accessToken: string;
   refreshToken?: string;
@@ -1735,6 +1739,20 @@ export interface AdminMerchantPackageHistoryDto {
   offset: number;
 }
 
+export interface MerchantAddressDto {
+  line_1: string;
+  line_2?: string;
+  city: string;
+  state: string;
+  postcode: string;
+  country_code: string;
+}
+
+/** Opening times by weekday name. A day without times is closed. */
+export type MerchantBusinessHoursDto = Partial<
+  Record<string, Array<{ opens: string; closes: string }>>
+>;
+
 export interface AdminMerchantBranchDetailDto {
   branch_id: string;
   merchant_id: string;
@@ -1746,9 +1764,9 @@ export interface AdminMerchantBranchDetailDto {
     display_name: string;
     primary_email: string;
     phone: string | null;
-    address: string | null;
+    address: MerchantAddressDto | null;
     about: string | null;
-    business_hours: string | null;
+    business_hours: MerchantBusinessHoursDto | null;
     website: string | null;
     whatsapp: string | null;
     socials: Record<string, unknown> | null;
@@ -1774,6 +1792,7 @@ export interface AdminMerchantBranchDetailDto {
       decided_at: string;
     }>;
   };
+  listing: MerchantListingDto;
   kyc: {
     current: Record<string, unknown> | null;
     previous: Record<string, unknown> | null;

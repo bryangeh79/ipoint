@@ -14,6 +14,13 @@ const { operationsApi, ...clients } = adminApiModule;
 const reads: Record<keyof typeof clients, () => Promise<unknown>> = {
   adminApi: () => clients.adminApi.bootstrap(),
   adminMerchantApi: () => clients.adminMerchantApi.merchantList(marketId),
+  adminMerchantListingApi: () =>
+    clients.adminMerchantListingApi.setListing(
+      marketId,
+      marketId,
+      { listed: true, reason: 'Ready' },
+      'listing-key',
+    ),
   adminKycOpsApi: () => clients.adminKycOpsApi.memberKycList(),
   adminPackageOpsApi: () => clients.adminPackageOpsApi.packageCatalog(marketId),
   adminRewardOpsApi: () => clients.adminRewardOpsApi.listRules(marketId),

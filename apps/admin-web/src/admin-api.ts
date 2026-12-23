@@ -8,6 +8,7 @@ import {
   AdminKycOpsApiClient,
   AdminMarketOpsApiClient,
   AdminMerchantApiClient,
+  AdminMerchantListingApiClient,
   AdminPackageOpsApiClient,
   AdminRedemptionFulfilmentOpsApiClient,
   AdminRedemptionOpsApiClient,
@@ -36,6 +37,9 @@ export const adminApi = new AdminApiClient(operationsApi);
  * against the Current Admin Market on every request.
  */
 export const adminMerchantApi = new AdminMerchantApiClient(operationsApi);
+export const adminMerchantListingApi = new AdminMerchantListingApiClient(
+  operationsApi,
+);
 
 /**
  * P7-S5C selected-market Admin KYC review + privacy client.

@@ -3,6 +3,7 @@ import type { Database } from '@ipoint/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseService } from '../database/database.service.js';
 import type { McpService } from '../merchant/mcp.service.js';
+import type { MerchantListingService } from '../merchant/merchant-listing.service.js';
 import type { MerchantService } from '../merchant/merchant.service.js';
 import { AdminMerchantOpsService } from './admin-merchant-ops.service.js';
 
@@ -60,6 +61,14 @@ const mcpAccount = {
   version: 1,
 };
 
+const listing = {
+  branch_id: 'branch-a',
+  is_listed: false,
+  visible_to_members: false,
+  can_be_listed: false,
+  reasons: ['NOT_LISTED_YET', 'STORE_NOT_ACTIVE'],
+};
+
 function mcpNotFound(): NotFoundException {
   return new NotFoundException({ code: 'MCP_ACCOUNT_NOT_FOUND' });
 }
@@ -113,6 +122,9 @@ describe('AdminMerchantOpsService (P7-S5B)', () => {
     database = { db: { select: vi.fn().mockReturnValue(chainable) } };
     service = new AdminMerchantOpsService(
       merchants as unknown as MerchantService,
+      {
+        get: vi.fn().mockResolvedValue(listing),
+      } as unknown as MerchantListingService,
       mcp as unknown as McpService,
       database as unknown as DatabaseService,
     );
@@ -168,6 +180,7 @@ describe('AdminMerchantOpsService (P7-S5B)', () => {
 
     expect(detail.profile.display_name).toBe('Branch A');
     expect(detail.application.status).toBe('SUBMITTED');
+    expect(detail.listing).toEqual(listing);
     expect(detail.kyc.current?.data).toEqual({
       pic_identity: { identity_number: '***1234' },
     });

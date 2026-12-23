@@ -13,6 +13,7 @@ import type {
   MerchantApplicationActivity,
   MerchantBusinessMode,
 } from '@ipoint/types';
+import type { MerchantListing } from '../merchant/merchant-listing.service.js';
 
 /** Owner `MerchantService.getProfile` output (passthrough). */
 export interface AdminMerchantProfileDto {
@@ -22,9 +23,9 @@ export interface AdminMerchantProfileDto {
   display_name: string;
   primary_email: string;
   phone: string | null;
-  address: string | null;
+  address: Record<string, unknown> | null;
   about: string | null;
-  business_hours: string | null;
+  business_hours: Record<string, unknown> | null;
   website: string | null;
   whatsapp: string | null;
   socials: Record<string, unknown> | null;
@@ -136,6 +137,7 @@ export interface AdminMerchantBranchDetailDto {
   market_id: string;
   profile: AdminMerchantProfileDto;
   application: AdminMerchantApplicationDetailDto;
+  listing: MerchantListing;
   kyc: AdminMerchantKycDetailDto;
   packages: AdminMerchantPackageHistoryDto;
   mcp: AdminMerchantMcpSummaryDto | null;

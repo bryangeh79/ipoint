@@ -12,6 +12,7 @@ export const merchantErrorCodes = {
   invalidTransition: 'MERCHANT_INVALID_TRANSITION',
   idempotencyRequired: 'IDEMPOTENCY_KEY_REQUIRED',
   idempotencyConflict: 'IDEMPOTENCY_KEY_CONFLICT',
+  listingRequirements: 'MERCHANT_LISTING_REQUIREMENTS_NOT_MET',
   galleryLimit: 'MERCHANT_GALLERY_LIMIT_REACHED',
   registrationConflict: 'MERCHANT_REGISTRATION_CONFLICT',
   otpInvalid: 'MERCHANT_REGISTRATION_OTP_INVALID',

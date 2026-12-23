@@ -4,6 +4,7 @@ import {
   type AdminMerchantReviewDecision,
 } from '@ipoint/api-client';
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -15,20 +16,24 @@ import {
   Textarea,
 } from '@ipoint/ui';
 import { merchantActivityFields } from '@ipoint/types';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { adminMerchantApi } from './admin-api.js';
+import { adminMerchantApi, adminMerchantListingApi } from './admin-api.js';
 import { useAdminSession } from './admin-session.js';
 import {
   describeMerchantActionError,
   describeMerchantReadError,
+  formatMerchantAddress,
+  formatMerchantHours,
   formatMerchantTimestamp,
   merchantActionAvailability,
   merchantApplicationStatusLabel,
   merchantKycStatusLabel,
+  merchantListingReasonText,
   merchantOperationalStatusLabel,
   merchantPackageStatusLabel,
   merchantReviewDecisionOptions,
+  type MerchantActionAvailability,
 } from './merchant-model.js';
 import {
   MerchantActionSuccessBanner,
@@ -39,6 +44,10 @@ import {
   MerchantListSkeleton,
   MerchantSuspendedBanner,
 } from './merchant-states.js';
+import {
+  canPerformSensitiveAdminWrite,
+  useAdminWriteEnvironment,
+} from './pwa-policy.js';
 
 /**
  * P7-S5B selected-market merchant branch detail page.
@@ -163,6 +172,7 @@ export function MerchantDetailPage() {
 
           <div className="admin-merchant-detail-grid">
             <StatusCard detail={detail} />
+            <ListingCard listing={detail.listing} />
             <ProfileCard detail={detail} />
             <ApplicationCard detail={detail} />
             <KycCard detail={detail} />
@@ -223,6 +233,39 @@ function StatusCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
   );
 }
 
+function ListingCard({
+  listing,
+}: {
+  listing: AdminMerchantBranchDetailDto['listing'];
+}) {
+  return (
+    <Card className="admin-merchant-section">
+      <h2>Store listing</h2>
+      <dl className="admin-merchant-definition">
+        <div>
+          <dt>Listing</dt>
+          <dd>
+            <Badge tone={listing.is_listed ? 'success' : 'info'}>
+              {listing.is_listed ? 'Listed' : 'Not listed'}
+            </Badge>
+          </dd>
+        </div>
+        <div>
+          <dt>Members can find it</dt>
+          <dd>{listing.visible_to_members ? 'Yes' : 'No'}</dd>
+        </div>
+      </dl>
+      {listing.reasons.length > 0 ? (
+        <ul aria-label="Why members cannot find this store">
+          {listing.reasons.map((reason) => (
+            <li key={reason}>{merchantListingReasonText[reason]}</li>
+          ))}
+        </ul>
+      ) : null}
+    </Card>
+  );
+}
+
 function ProfileCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
   const profile = detail.profile;
   return (
@@ -243,7 +286,7 @@ function ProfileCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
         </div>
         <div>
           <dt>Address</dt>
-          <dd>{profile.address ?? '—'}</dd>
+          <dd>{formatMerchantAddress(profile.address)}</dd>
         </div>
         <div>
           <dt>Website</dt>
@@ -255,7 +298,11 @@ function ProfileCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
         </div>
         <div>
           <dt>Business hours</dt>
-          <dd>{profile.business_hours ?? '—'}</dd>
+          <dd>
+            {formatMerchantHours(profile.business_hours).map((line) => (
+              <div key={line}>{line}</div>
+            ))}
+          </dd>
         </div>
       </dl>
     </Card>
@@ -526,13 +573,7 @@ function McpCard({ detail }: { detail: AdminMerchantBranchDetailDto }) {
 
 interface ActionProps {
   detail: AdminMerchantBranchDetailDto;
-  availability: {
-    canReviewApplication: boolean;
-    canReviewKyc: boolean;
-    canSuspend: boolean;
-    canReactivate: boolean;
-    canClose: boolean;
-  };
+  availability: MerchantActionAvailability;
   onCompleted: (message: string) => void;
 }
 
@@ -544,14 +585,23 @@ function ActionsCard({ detail, availability, onCompleted }: ActionProps) {
     description: string;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  // D-046: other devices are view only.
+  const canWrite = canPerformSensitiveAdminWrite(useAdminWriteEnvironment());
 
-  const noneAvailable = !(
-    availability.canReviewApplication ||
-    availability.canReviewKyc ||
-    availability.canSuspend ||
-    availability.canReactivate ||
-    availability.canClose
-  );
+  const noneAvailable = !Object.values(availability).some(Boolean);
+
+  function setListing(listed: boolean, reason: string) {
+    return runAction(
+      () =>
+        adminMerchantListingApi.setListing(
+          marketId ?? '',
+          branchId,
+          { listed, reason },
+          createIdempotencyKey(),
+        ),
+      listed ? 'Store listed' : 'Store unlisted',
+    );
+  }
 
   async function runAction(
     operation: () => Promise<unknown>,
@@ -567,6 +617,14 @@ function ActionsCard({ detail, availability, onCompleted }: ActionProps) {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (!canWrite) {
+    return (
+      <Alert title="View only">
+        Merchant decisions can be made only in a desktop browser that is online.
+      </Alert>
+    );
   }
 
   return (
@@ -628,6 +686,24 @@ function ActionsCard({ detail, availability, onCompleted }: ActionProps) {
                 'KYC review submitted',
               )
             }
+          />
+        ) : null}
+
+        {availability.canList ? (
+          <StatusActionForm
+            label="List store for members"
+            buttonLabel="List store"
+            busy={busy}
+            onSubmit={(reason) => setListing(true, reason)}
+          />
+        ) : null}
+
+        {availability.canUnlist ? (
+          <StatusActionForm
+            label="Take store off the list"
+            buttonLabel="Unlist store"
+            busy={busy}
+            onSubmit={(reason) => setListing(false, reason)}
           />
         ) : null}
 
@@ -861,6 +937,7 @@ function StatusActionForm({
 }) {
   const [reason, setReason] = useState('');
   const valid = reason.trim().length > 0;
+  const reasonId = useId();
   return (
     <form
       className="admin-merchant-action-form"
@@ -871,9 +948,9 @@ function StatusActionForm({
       }}
     >
       <h3>{label}</h3>
-      <FormField label="Reason" htmlFor="status-action-reason">
+      <FormField label="Reason" htmlFor={reasonId}>
         <Textarea
-          id="status-action-reason"
+          id={reasonId}
           aria-label={`${label} reason`}
           value={reason}
           onChange={(event) => setReason(event.target.value)}

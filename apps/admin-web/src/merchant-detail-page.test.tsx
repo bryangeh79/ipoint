@@ -41,6 +41,8 @@ interface MockOptions {
   actionError?: { code: string; message: string; status: number };
 }
 
+const { listing } = merchantBranchDetailFixture();
+
 function mockDetailAdminApi(options: MockOptions = {}) {
   const {
     permissions = ['merchant.view'],
@@ -177,6 +179,15 @@ function mockDetailAdminApi(options: MockOptions = {}) {
           reviewed_at: '2026-08-01T12:00:00.000Z',
         });
       }
+      if (/\/listing$/u.test(url) && method === 'POST') {
+        if (actionError) {
+          return json(
+            { code: actionError.code, message: actionError.message },
+            actionError.status,
+          );
+        }
+        return json({ ...listing, is_listed: true, reasons: [] });
+      }
       if (/\/suspend$/u.test(url) && method === 'POST') {
         return json({
           branch_id: merchantBranchA,
@@ -212,6 +223,109 @@ async function openDetail() {
     screen.getByRole('button', { name: 'Open Admin workspace' }),
   );
 }
+
+describe('store listing', () => {
+  const permissions = ['merchant.view', 'merchant.suspend'];
+
+  it('lists a store with a reason', async () => {
+    const { calls } = mockDetailAdminApi({ permissions });
+    await openDetail();
+    expect(
+      await screen.findByText('The store has not been listed yet.'),
+    ).toBeVisible();
+    // Stored addresses and opening hours are structured values.
+    expect(
+      screen.getByText('1 Jalan Kopi, 50000 Kuala Lumpur, Kuala Lumpur, MY'),
+    ).toBeVisible();
+    expect(screen.getByText('Monday: 07:00–22:00')).toBeVisible();
+
+    const button = screen.getByRole('button', { name: 'List store' });
+    expect(button).toBeDisabled();
+    await userEvent.type(
+      screen.getByLabelText('List store for members reason'),
+      'Store page checked',
+    );
+    await userEvent.click(button);
+    await waitFor(() =>
+      expect(calls.find((call) => call.url.endsWith('/listing'))?.body).toEqual(
+        { listed: true, reason: 'Store page checked' },
+      ),
+    );
+  });
+
+  it('says what is missing and offers no listing', async () => {
+    mockDetailAdminApi({
+      permissions,
+      detail: {
+        ...merchantBranchDetailFixture(),
+        listing: {
+          ...listing,
+          can_be_listed: false,
+          reasons: [
+            'NOT_LISTED_YET',
+            'STORE_NOT_ACTIVE',
+            'STORE_PAGE_NOT_APPROVED',
+            'NO_ACTIVE_PACKAGE',
+          ],
+        },
+      },
+    });
+    await openDetail();
+    const missing = await screen.findByRole('list', {
+      name: 'Why members cannot find this store',
+    });
+    expect(within(missing).getAllByRole('listitem')).toHaveLength(4);
+    expect(
+      screen.queryByRole('button', { name: 'List store' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('offers unlisting for a listed store and shows a server refusal', async () => {
+    mockDetailAdminApi({
+      permissions,
+      detail: {
+        ...merchantBranchDetailFixture(),
+        listing: {
+          ...listing,
+          is_listed: true,
+          visible_to_members: true,
+          can_be_listed: false,
+          reasons: [],
+        },
+      },
+      actionError: {
+        code: 'MERCHANT_LISTING_REQUIREMENTS_NOT_MET',
+        message: 'The store is not active.',
+        status: 409,
+      },
+    });
+    await openDetail();
+    await userEvent.type(
+      await screen.findByLabelText('Take store off the list reason'),
+      'Owner asked',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Unlist store' }));
+    expect(await screen.findByText('The store is not active.')).toBeVisible();
+  });
+
+  it('is view only outside a desktop browser', async () => {
+    mockDetailAdminApi({ permissions });
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: false,
+          media: query,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }) as unknown as MediaQueryList,
+    );
+    await openDetail();
+    expect(await screen.findByText('View only')).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: /list store|suspend/iu }),
+    ).not.toBeInTheDocument();
+  });
+});
 
 describe('P7-S5B merchant detail page', () => {
   it('renders profile, status, masked KYC, package history, and MCP summary', async () => {

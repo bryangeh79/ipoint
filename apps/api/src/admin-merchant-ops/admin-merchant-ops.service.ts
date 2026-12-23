@@ -8,6 +8,7 @@ import {
 import { desc, eq } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { McpService } from '../merchant/mcp.service.js';
+import { MerchantListingService } from '../merchant/merchant-listing.service.js';
 import { MerchantService } from '../merchant/merchant.service.js';
 import { adminMerchantBranchNotFound } from './admin-merchant-ops.errors.js';
 import type {
@@ -41,6 +42,8 @@ const RECENT_LEDGER_LIMIT = 10;
 export class AdminMerchantOpsService {
   constructor(
     @Inject(MerchantService) private readonly merchants: MerchantService,
+    @Inject(MerchantListingService)
+    private readonly listings: MerchantListingService,
     @Inject(McpService) private readonly mcp: McpService,
     @Inject(DatabaseService) private readonly database: DatabaseService,
   ) {}
@@ -58,8 +61,9 @@ export class AdminMerchantOpsService {
     if (profile.market_id !== marketId) {
       adminMerchantBranchNotFound();
     }
-    const [application, kyc, packages, mcp] = await Promise.all([
+    const [application, listing, kyc, packages, mcp] = await Promise.all([
       this.merchants.getApplication(branchId),
+      this.listings.get(branchId),
       this.merchants.getKyc(branchId),
       this.packageHistory(branchId),
       this.mcpSummary(marketId, branchId),
@@ -70,6 +74,7 @@ export class AdminMerchantOpsService {
       market_id: profile.market_id,
       profile,
       application,
+      listing,
       kyc,
       packages,
       mcp,

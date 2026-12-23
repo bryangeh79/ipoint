@@ -84,7 +84,7 @@ export const merchantBranchDetailFixture: AdminMerchantBranchDetailDto = {
     display_name: 'Acme Package Co',
     primary_email: 'owner@example.com',
     phone: '+60123456789',
-    address: '1 Jalan Test',
+    address: null,
     about: null,
     business_hours: null,
     website: null,
@@ -93,6 +93,13 @@ export const merchantBranchDetailFixture: AdminMerchantBranchDetailDto = {
     logo_object_key: null,
     banner_object_key: null,
     gallery: [],
+  },
+  listing: {
+    branch_id: '55555555-5555-4555-8555-555555555555',
+    is_listed: false,
+    visible_to_members: false,
+    can_be_listed: true,
+    reasons: ['NOT_LISTED_YET'],
   },
   application: {
     application_id: 'app-1',

@@ -4,6 +4,9 @@ import {
   type AdminMerchantBranchDetailDto,
   type AdminMerchantListStatus,
   type AdminMerchantReviewDecision,
+  type MerchantAddressDto,
+  type MerchantBusinessHoursDto,
+  type MerchantListingReason,
 } from '@ipoint/api-client';
 
 /**
@@ -115,6 +118,8 @@ export interface MerchantActionAvailability {
   canSuspend: boolean;
   canReactivate: boolean;
   canClose: boolean;
+  canList: boolean;
+  canUnlist: boolean;
 }
 
 /**
@@ -142,11 +147,62 @@ export function merchantActionAvailability(
     canReviewKyc: has('merchant.kyc.approve') && kycStatus === 'SUBMITTED',
     canSuspend: has('merchant.suspend') && operationalStatus === 'ACTIVE',
     canReactivate: has('merchant.suspend') && operationalStatus === 'SUSPENDED',
+    canList: has('merchant.suspend') && detail.listing.can_be_listed,
+    canUnlist: has('merchant.suspend') && detail.listing.is_listed,
     canClose:
       has('merchant.close') &&
       operationalStatus !== 'CLOSED' &&
       operationalStatus !== 'CLOSURE_PENDING',
   };
+}
+
+/** What still keeps members from finding the store, in plain words. */
+export const merchantListingReasonText: Record<MerchantListingReason, string> =
+  {
+    NOT_LISTED_YET: 'The store has not been listed yet.',
+    UNLISTED: 'The store was taken off the list.',
+    STORE_NOT_ACTIVE: 'The store is not active.',
+    STORE_PAGE_NOT_APPROVED:
+      'The store page has no approved content. Review it under Store content review.',
+    NO_ACTIVE_PACKAGE:
+      'The store has no package in effect. Members cannot find it until it has one.',
+  };
+
+export function formatMerchantAddress(
+  address: MerchantAddressDto | null,
+): string {
+  if (!address) return '—';
+  return [
+    address.line_1,
+    address.line_2,
+    `${address.postcode} ${address.city}`,
+    address.state,
+    address.country_code,
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+const weekdays = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+];
+
+export function formatMerchantHours(
+  hours: MerchantBusinessHoursDto | null,
+): string[] {
+  if (!hours) return ['—'];
+  return weekdays.map((day) => {
+    const times = (hours[day] ?? [])
+      .map(({ opens, closes }) => `${opens}–${closes}`)
+      .join(', ');
+    return `${day[0]!.toUpperCase()}${day.slice(1)}: ${times || 'Closed'}`;
+  });
 }
 
 export interface MerchantPageErrorCopy {
@@ -216,6 +272,11 @@ export function describeMerchantActionError(
         return {
           title: 'State conflict',
           description: `${actionLabel} is not valid for the current merchant state. Refresh and review the current state before trying again.`,
+        };
+      case 'MERCHANT_LISTING_REQUIREMENTS_NOT_MET':
+        return {
+          title: 'Store not listed',
+          description: String(error.body.message ?? error.message),
         };
       case 'MERCHANT_VERSION_CONFLICT':
         return {

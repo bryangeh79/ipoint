@@ -34,6 +34,10 @@ import {
   type SubmitMerchantApplicationDto,
 } from './dto/application.dto.js';
 import {
+  merchantListingSchema,
+  type MerchantListingDto,
+} from './dto/listing.dto.js';
+import {
   updateMerchantProfileSchema,
   type UpdateMerchantProfileDto,
 } from './dto/profile.dto.js';
@@ -53,6 +57,7 @@ import {
 } from './dto/registration.dto.js';
 import { MerchantOwnershipGuard } from './guards/merchant-ownership.guard.js';
 import { merchantBadRequest, merchantErrorCodes } from './merchant.errors.js';
+import { MerchantListingService } from './merchant-listing.service.js';
 import {
   MerchantService,
   requireAccountActor,
@@ -64,6 +69,8 @@ import {
 export class MerchantController {
   constructor(
     @Inject(MerchantService) private readonly merchants: MerchantService,
+    @Inject(MerchantListingService)
+    private readonly listings: MerchantListingService,
   ) {}
 
   @Post('merchant/register')
@@ -147,6 +154,13 @@ export class MerchantController {
   @UseGuards(AuthGuard, MerchantOwnershipGuard)
   getApplication(@Param('branchId', new ParseUUIDPipe()) branchId: string) {
     return this.merchants.getApplication(branchId);
+  }
+
+  /** Whether members can find the store, and why not. */
+  @Get('merchant/branches/:branchId/listing')
+  @UseGuards(AuthGuard, MerchantOwnershipGuard)
+  getListing(@Param('branchId', new ParseUUIDPipe()) branchId: string) {
+    return this.listings.get(branchId);
   }
 
   @Post('merchant/branches/:branchId/kyc/submit')
@@ -356,6 +370,34 @@ export class MerchantController {
     @Req() request: Request,
   ) {
     return this.merchants.reactivate(
+      marketId,
+      branchId,
+      requireAdminActor(actor),
+      input,
+      requireIdempotencyKey(idempotencyKey),
+      requestContext(request, ipAddress),
+    );
+  }
+
+  /**
+   * Lists a store for members or takes it off the list. Suspending and
+   * reactivating a store changes the same thing, so the permission is shared.
+   */
+  @Post('admin/markets/:marketId/merchants/:branchId/listing')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, RbacGuard)
+  @RequirePermission('merchant.suspend', { marketScoped: true })
+  setListing(
+    @Param('marketId', new ParseUUIDPipe()) marketId: string,
+    @Param('branchId', new ParseUUIDPipe()) branchId: string,
+    @CurrentActor() actor: RequestActor | undefined,
+    @Body(new ZodValidationPipe(merchantListingSchema))
+    input: MerchantListingDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Ip() ipAddress: string,
+    @Req() request: Request,
+  ) {
+    return this.listings.set(
       marketId,
       branchId,
       requireAdminActor(actor),

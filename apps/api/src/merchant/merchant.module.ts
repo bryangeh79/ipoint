@@ -10,6 +10,7 @@ import {
 import { McpAdjustmentOwnerService } from './mcp-adjustment.owner.service.js';
 import { MerchantController } from './merchant.controller.js';
 import { MerchantCommerceController } from './merchant-commerce.controller.js';
+import { MerchantListingService } from './merchant-listing.service.js';
 import { MerchantStorefrontService } from './merchant-storefront.service.js';
 import { McpBankTopupService } from './mcp-bank-topup.service.js';
 import { TransactionSecurityInterceptor } from '../transaction/transaction-security.interceptor.js';
@@ -33,6 +34,7 @@ import { PackageService } from './package.service.js';
     McpService,
     McpAdjustmentOwnerService,
     MerchantOwnershipGuard,
+    MerchantListingService,
     MerchantStorefrontService,
     McpBankTopupService,
     TransactionSecurityInterceptor,
@@ -41,6 +43,6 @@ import { PackageService } from './package.service.js';
       useClass: DevelopmentKycStorageAdapter,
     },
   ],
-  exports: [MerchantService, McpAdjustmentOwnerService],
+  exports: [MerchantService, MerchantListingService, McpAdjustmentOwnerService],
 })
 export class MerchantModule {}

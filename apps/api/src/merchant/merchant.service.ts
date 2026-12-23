@@ -1888,10 +1888,7 @@ export class MerchantService {
     return response;
   }
 
-  private assertMarket(
-    branchMarketId: string,
-    requestedMarketId: string,
-  ): void {
+  assertMarket(branchMarketId: string, requestedMarketId: string): void {
     if (branchMarketId !== requestedMarketId) {
       merchantForbidden(
         merchantErrorCodes.marketMismatch,
@@ -1900,7 +1897,7 @@ export class MerchantService {
     }
   }
 
-  private async idempotent<T>(
+  async idempotent<T>(
     scope: string,
     key: string,
     payload: unknown,
