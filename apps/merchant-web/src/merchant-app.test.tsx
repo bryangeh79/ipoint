@@ -28,6 +28,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./api/client', () => ({
   api: mocks.api,
+  merchantStoreDetailsApi: {
+    getStoreDetails: () => new Promise(() => undefined),
+  },
   merchantTransactionApi: {
     list: mocks.list,
     detail: mocks.detail,

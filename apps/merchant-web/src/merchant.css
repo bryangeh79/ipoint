@@ -917,3 +917,45 @@
 .merchant-app--starting > .ip-app-shell__main {
   grid-column: 1 / -1;
 }
+
+.merchant-listing-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ip-space-1);
+  color: var(--ip-color-text);
+}
+
+.merchant-listing-hint span {
+  flex: 1 1 16rem;
+}
+
+.merchant-store-details,
+.merchant-store-details > .ip-card,
+.merchant-store-details-form,
+.merchant-store-details-form fieldset {
+  display: grid;
+  gap: var(--ip-space-3);
+  min-width: 0;
+}
+
+.merchant-store-details h2,
+.merchant-store-details p {
+  margin: 0;
+}
+
+.merchant-store-details-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.merchant-store-details-form legend {
+  padding: 0 0 var(--ip-space-1);
+  font-weight: 600;
+}
+
+.merchant-store-details-form .ip-button {
+  justify-self: start;
+}

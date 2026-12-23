@@ -6,7 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StoreListingStatus } from './store-listing';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock('./api/client', () => ({ api: { request: mocks.request } }));
+vi.mock('./api/client', () => ({
+  api: { request: mocks.request },
+  // The details hint has its own tests.
+  merchantStoreDetailsApi: {
+    getStoreDetails: () => new Promise(() => undefined),
+  },
+}));
 
 const context = { branchId: 'branch-1', marketId: 'market-1' };
 const navigate = vi.fn();

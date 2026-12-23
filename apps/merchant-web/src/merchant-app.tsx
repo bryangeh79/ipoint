@@ -63,6 +63,7 @@ import {
 } from './merchant-session';
 import { StorefrontPage, WalletTopups } from './merchant-commerce';
 import { useMerchantMobile } from './mobile';
+import { StoreDetailsPage } from './store-details';
 import { StoreListingStatus } from './store-listing';
 import { TransactionsPage } from './transactions-page';
 
@@ -70,6 +71,7 @@ type MerchantPage =
   | 'overview'
   | 'access'
   | 'profile'
+  | 'store-details'
   | 'verification'
   | 'packages'
   | 'transactions'
@@ -114,6 +116,7 @@ const navigation: ReadonlyArray<NavigationItem> = [
   { id: 'overview', label: 'Overview' },
   { id: 'access', label: 'Access' },
   { id: 'profile', label: 'Profile' },
+  { id: 'store-details', label: 'Store details' },
   { id: 'verification', label: 'Verification' },
   { id: 'packages', label: 'Packages' },
   { id: 'transactions', label: 'Transactions' },
@@ -302,7 +305,9 @@ export function MerchantApp() {
           <BottomNavigation
             items={mobileNavigation.filter(allowed)}
             activeId={
-              ['profile', 'verification', 'packages'].includes(page)
+              ['profile', 'store-details', 'verification', 'packages'].includes(
+                page,
+              )
                 ? 'more'
                 : page
             }
@@ -378,6 +383,13 @@ function MerchantPageView(props: {
   switch (props.page) {
     case 'profile':
       return <ProfilePage context={props.context} />;
+    case 'store-details':
+      return (
+        <StoreDetailsPage
+          key={props.context.branchId}
+          context={props.context}
+        />
+      );
     case 'verification':
       return <VerificationPage context={props.context} />;
     case 'packages':
@@ -786,6 +798,7 @@ function MerchantMore({
 }) {
   const sections: Array<{ page: MerchantPage; label: string }> = [
     { page: 'profile', label: 'Merchant Profile' },
+    { page: 'store-details', label: 'Store details' },
     { page: 'ads', label: 'Store content' },
     { page: 'verification', label: 'KYC Verification' },
     { page: 'packages', label: 'Service Fee Profiles' },

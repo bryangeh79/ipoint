@@ -1,4 +1,8 @@
-import { ApiClient, MerchantTransactionApiClient } from '@ipoint/api-client';
+import {
+  ApiClient,
+  MerchantStoreDetailsApiClient,
+  MerchantTransactionApiClient,
+} from '@ipoint/api-client';
 
 /**
  * Singleton API clients for the merchant-web app.
@@ -16,3 +20,4 @@ const apiBaseUrl: string =
 /** The sign-in survives a reload through an HttpOnly cookie (D-098). */
 export const api = new ApiClient(apiBaseUrl, { browserSession: 'merchant' });
 export const merchantTransactionApi = new MerchantTransactionApiClient(api);
+export const merchantStoreDetailsApi = new MerchantStoreDetailsApiClient(api);

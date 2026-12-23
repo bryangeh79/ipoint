@@ -3,8 +3,14 @@ import { Button, Card } from '@ipoint/ui';
 import { CircleCheck } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { api } from './api/client';
+import { StoreDetailsHint } from './store-details';
 
-export type StoreListingPage = 'verification' | 'ads' | 'packages' | 'mcp';
+export type StoreListingPage =
+  | 'verification'
+  | 'ads'
+  | 'packages'
+  | 'mcp'
+  | 'store-details';
 
 interface Step {
   text: string;
@@ -16,6 +22,7 @@ const pageLinks: Record<StoreListingPage, string> = {
   ads: 'Open store content',
   packages: 'Open packages',
   mcp: 'Open MCP',
+  'store-details': 'Open store details',
 };
 
 const suspended: Step = {
@@ -181,6 +188,10 @@ export function StoreListingStatus({
           ))}
         </ul>
       )}
+      <StoreDetailsHint
+        context={context}
+        onOpen={() => onNavigate('store-details')}
+      />
     </Card>
   );
 }
