@@ -26,7 +26,7 @@ import {
   type FormEvent,
 } from 'react';
 import { api } from './api/client';
-import { trimAmount } from './amount';
+import { money, trimAmount } from './amount';
 import { StoreListingStatus, type StoreListingPage } from './store-listing';
 
 type Context = { branchId: string; marketId: string };
@@ -572,7 +572,8 @@ export function WalletTopups({
       {listing.data?.items.map((item) => (
         <article className="merchant-commerce-row" key={item.id}>
           <strong>
-            {item.currency} {item.amount} · {trimAmount(item.mcpAmount)} MCP
+            {money(item.currency, item.amount)} · {trimAmount(item.mcpAmount)}{' '}
+            MCP
           </strong>
           <p>{states[item.status]}</p>
           {item.reviewNote ? <p>{item.reviewNote}</p> : null}

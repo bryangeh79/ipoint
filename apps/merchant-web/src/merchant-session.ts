@@ -94,6 +94,21 @@ export function onOtherTabAccountChange(
   return () => window.removeEventListener('storage', changed);
 }
 
+/**
+ * What the server lets this account do in the store. It decides which pages are
+ * offered; the server still checks every request.
+ */
+export type StoreAccess =
+  /** The store owner: every page. */
+  | 'full'
+  /** Cashiers and other staff: sales only. */
+  | 'sales';
+
+export interface OpenStore {
+  context: MerchantContext;
+  access: StoreAccess;
+}
+
 /** The answer is a refusal, not a lost connection or a busy server. */
 function isRefusal(error: unknown): error is ApiError {
   return (
@@ -105,42 +120,45 @@ function isRefusal(error: unknown): error is ApiError {
  * Asks the server whether the signed-in account may open this store. Throws
  * when there is no answer, because that says nothing about the access.
  */
-async function canOpen({
+async function storeAccess({
   branchId,
   marketId,
-}: MerchantContext): Promise<boolean> {
+}: MerchantContext): Promise<StoreAccess | undefined> {
   try {
     await api.request(
       `/merchant/branches/${encodeURIComponent(branchId)}/profile`,
       { marketId },
     );
-    return true;
+    return 'full';
   } catch (error) {
     if (!isRefusal(error)) throw error;
-    if (error.body.code !== 'MERCHANT_OWNERSHIP_DENIED') return false;
+    if (error.body.code !== 'MERCHANT_OWNERSHIP_DENIED') return undefined;
   }
   // Cashiers cannot read the profile, but can work with the store's sales.
   try {
     await merchantTransactionApi.list({ branchId, limit: 1 });
-    return true;
+    return 'sales';
   } catch (error) {
     if (!isRefusal(error)) throw error;
-    return false;
+    return undefined;
   }
 }
 
 /** Remembers the store only once the server allows this account to open it. */
-export async function openStore(context: MerchantContext): Promise<boolean> {
-  const allowed = await canOpen(context);
-  if (allowed) saveContext(context);
-  return allowed;
+export async function openStore(
+  context: MerchantContext,
+): Promise<OpenStore | undefined> {
+  const access = await storeAccess(context);
+  if (!access) return undefined;
+  saveContext(context);
+  return { context, access };
 }
 
 export type SessionStart =
   | { state: 'signed-out' }
   | { state: 'unavailable' }
-  /** `context` is missing when the account cannot open the saved store. */
-  | { state: 'restored'; context?: MerchantContext; refused: boolean };
+  /** `store` is missing when the account cannot open the saved store. */
+  | { state: 'restored'; store?: OpenStore; refused: boolean };
 
 /** Restores the sign-in and the store after a page load. */
 export async function startSession(): Promise<SessionStart> {
@@ -148,9 +166,10 @@ export async function startSession(): Promise<SessionStart> {
   if (restored !== 'restored') return { state: restored };
   const contexts = savedContexts();
   try {
-    for (const context of contexts)
-      if (await openStore(context))
-        return { state: 'restored', context, refused: false };
+    for (const context of contexts) {
+      const store = await openStore(context);
+      if (store) return { state: 'restored', store, refused: false };
+    }
   } catch {
     // The sign-in may also have ended while the store was being checked.
     return { state: api.tokens ? 'unavailable' : 'signed-out' };

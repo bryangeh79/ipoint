@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import { ApiError } from '@ipoint/api-client';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MerchantApp } from './merchant-app';
@@ -163,6 +170,66 @@ describe('staying signed in', () => {
     save(store, 'transactions');
     render(<MerchantApp />);
     expect(await heading('Transactions')).toBeInTheDocument();
+  });
+
+  describe('sales staff', () => {
+    const menu = (name: string) =>
+      within(screen.getByLabelText(name))
+        .getAllByRole('link', { hidden: true })
+        .map((link) => link.textContent);
+
+    beforeEach(() => {
+      api.request.mockRejectedValue(denied('MERCHANT_OWNERSHIP_DENIED'));
+    });
+
+    it('start on Transactions after sign-in and see only pages they can open', async () => {
+      restore('signed-out');
+      save();
+      api.login.mockImplementation(() => {
+        api.tokens = {};
+        return Promise.resolve({ accountId: 'cashier-1' });
+      });
+      render(<MerchantApp />);
+      await user.type(await loginEmail(), 'cashier@example.test');
+      await user.type(
+        screen.getAllByLabelText('Password')[0]!,
+        'test-only-value',
+      );
+      await user.click(screen.getByRole('button', { name: 'Login' }));
+      expect(await heading('Transactions')).toBeInTheDocument();
+      expect(screen.queryByText('Permission denied')).toBeNull();
+      expect(menu('Merchant navigation')).toEqual(['Access', 'Transactions']);
+      expect(menu('Merchant mobile navigation')).toEqual([
+        'Transaction',
+        'More',
+      ]);
+      // Only the access check asked for the profile; no other page was tried.
+      expect(api.request).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['overview', 'mcp'])(
+      'open Transactions when the last page was %s',
+      async (page) => {
+        restore('restored');
+        save(store, page);
+        render(<MerchantApp />);
+        expect(await heading('Transactions')).toBeInTheDocument();
+      },
+    );
+
+    it('find only account access under More', async () => {
+      restore('restored');
+      save();
+      render(<MerchantApp />);
+      await heading('Transactions');
+      await user.click(screen.getByText('More'));
+      await heading('More');
+      expect(
+        within(screen.getByRole('main'))
+          .getAllByRole('button')
+          .map((button) => button.textContent),
+      ).toEqual(['Account Access']);
+    });
   });
 
   it('keeps the store when the check gets no answer', async () => {

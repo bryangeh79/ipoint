@@ -61,6 +61,7 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--ip-space-2);
   margin-bottom: var(--ip-space-4);
+  overflow-wrap: anywhere;
 }
 
 .merchant-stat-grid--mcp {

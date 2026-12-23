@@ -58,6 +58,8 @@ import {
   savedPage,
   startSession,
   type MerchantContext,
+  type OpenStore,
+  type StoreAccess,
 } from './merchant-session';
 import { StorefrontPage, WalletTopups } from './merchant-commerce';
 import { useMerchantMobile } from './mobile';
@@ -121,6 +123,17 @@ const navigation: ReadonlyArray<NavigationItem> = [
 function isMerchantPage(value: string | null): value is MerchantPage {
   return value === 'more' || navigation.some(({ id }) => id === value);
 }
+const salesPages: ReadonlyArray<MerchantPage> = [
+  'transactions',
+  'access',
+  'more',
+];
+/** The page to show: staff who only handle sales go to Transactions instead. */
+function pageFor(page: MerchantPage, access?: StoreAccess): MerchantPage {
+  return access === 'sales' && !salesPages.includes(page)
+    ? 'transactions'
+    : page;
+}
 const mobileNavigation: ReadonlyArray<NavigationItem> = [
   { id: 'overview', label: 'Home', icon: <House size={20} /> },
   { id: 'transactions', label: 'Transaction', icon: <ScanLine size={20} /> },
@@ -131,18 +144,24 @@ const mobileNavigation: ReadonlyArray<NavigationItem> = [
 
 export function MerchantApp() {
   const mobile = useMerchantMobile();
-  const [page, setPageState] = useState<MerchantPage>('overview');
+  const [requestedPage, setPageState] = useState<MerchantPage>('overview');
   const [startCheckout, setStartCheckout] = useState(false);
   const [sessionVersion, setSessionVersion] = useState(0);
   /** The open store. The server has confirmed it for this account. */
-  const [context, setContext] = useState<MerchantContext>();
+  const [store, setStore] = useState<OpenStore>();
+  const context = store?.context;
   const [storeRefused, setStoreRefused] = useState(false);
   const [notice, setNotice] = useState<SessionNotice>();
   const forcedState = new URLSearchParams(window.location.search).get('state');
   const [start, setStart] = useState<'restoring' | 'unavailable' | 'ready'>(
     forcedState ? 'ready' : 'restoring',
   );
-  const items = navigation.map((item) => ({ ...item, href: `#${item.id}` }));
+  const page = pageFor(requestedPage, store?.access);
+  const allowed = ({ id }: NavigationItem) =>
+    pageFor(id as MerchantPage, store?.access) === id;
+  const items = navigation
+    .filter(allowed)
+    .map((item) => ({ ...item, href: `#${item.id}` }));
 
   const setPage = useCallback((next: MerchantPage) => {
     savePage(next);
@@ -153,7 +172,7 @@ export function MerchantApp() {
     savePage(null);
     setPageState('access');
     setStartCheckout(false);
-    setContext(undefined);
+    setStore(undefined);
     setStoreRefused(false);
     setNotice(reason);
     setStart('ready');
@@ -181,7 +200,7 @@ export function MerchantApp() {
       if (!active) return;
       if (result.state === 'restored') {
         const last = savedPage();
-        setContext(result.context);
+        setStore(result.store);
         setStoreRefused(result.refused);
         if (isMerchantPage(last) && last !== 'access') setPageState(last);
         setStart('ready');
@@ -221,10 +240,10 @@ export function MerchantApp() {
   };
 
   const enterStore = async (value: MerchantContext) => {
-    setContext(undefined);
-    const allowed = await openStore(value);
-    if (allowed) setContext(value);
-    setStoreRefused(!allowed);
+    setStore(undefined);
+    const opened = await openStore(value);
+    setStore(opened);
+    setStoreRefused(!opened);
   };
   const openPage = (next: MerchantPage) => {
     setStartCheckout(false);
@@ -281,7 +300,7 @@ export function MerchantApp() {
       bottomNavigation={
         api.tokens && !signInScreen ? (
           <BottomNavigation
-            items={mobileNavigation}
+            items={mobileNavigation.filter(allowed)}
             activeId={
               ['profile', 'verification', 'packages'].includes(page)
                 ? 'more'
@@ -305,6 +324,7 @@ export function MerchantApp() {
           key={`${page}-${sessionVersion}-${startCheckout}`}
           page={page}
           context={context}
+          access={store?.access}
           mobile={mobile}
           startCheckout={startCheckout}
           storeRefused={storeRefused}
@@ -338,6 +358,7 @@ function TopBrand() {
 function MerchantPageView(props: {
   page: MerchantPage;
   context?: MerchantContext;
+  access?: StoreAccess;
   storeRefused: boolean;
   mobile: boolean;
   startCheckout: boolean;
@@ -380,7 +401,9 @@ function MerchantPageView(props: {
         />
       );
     case 'more':
-      return <MerchantMore onNavigate={props.onNavigate} />;
+      return (
+        <MerchantMore access={props.access} onNavigate={props.onNavigate} />
+      );
     default:
       return (
         <OverviewPage
@@ -755,8 +778,10 @@ function AccessPage(props: {
 }
 
 function MerchantMore({
+  access,
   onNavigate,
 }: {
+  access?: StoreAccess;
   onNavigate: (page: MerchantPage) => void;
 }) {
   const sections: Array<{ page: MerchantPage; label: string }> = [
@@ -770,12 +795,14 @@ function MerchantMore({
     <section className="merchant-phone-section">
       <PageHeader title="More" />
       <Card className="merchant-more">
-        {sections.map(({ page, label }) => (
-          <button type="button" key={page} onClick={() => onNavigate(page)}>
-            {label}
-            <ChevronRight size={18} aria-hidden="true" />
-          </button>
-        ))}
+        {sections
+          .filter(({ page }) => pageFor(page, access) === page)
+          .map(({ page, label }) => (
+            <button type="button" key={page} onClick={() => onNavigate(page)}>
+              {label}
+              <ChevronRight size={18} aria-hidden="true" />
+            </button>
+          ))}
       </Card>
     </section>
   );
@@ -873,7 +900,7 @@ function OverviewPage({
               <LiveCard title="KYC" value={nestedStatus(data.kyc)} />
               <LiveCard
                 title="MCP available"
-                value={display(data.mcp.available_balance, '0')}
+                value={mcpAmount(data.mcp.available_balance)}
               />
             </div>
             <StoreListingStatus
@@ -1614,11 +1641,11 @@ function McpPage({
             <div className="merchant-stat-grid">
               <LiveCard
                 title="Available"
-                value={display(data.summary.available_balance, '0')}
+                value={mcpAmount(data.summary.available_balance)}
               />
               <LiveCard
                 title="Total"
-                value={display(data.summary.total_balance, '0')}
+                value={mcpAmount(data.summary.total_balance)}
               />
               <LiveCard title="Status" value={display(data.summary.status)} />
             </div>
@@ -1678,7 +1705,7 @@ function McpPage({
                       <td>{String(item.sequence)}</td>
                       <td>{String(item.entryType ?? item.entry_type)}</td>
                       <td>{String(item.direction)}</td>
-                      <td>{String(item.amount)}</td>
+                      <td>{mcpAmount(item.amount)}</td>
                       <td>{String(item.createdAt ?? item.created_at)}</td>
                     </tr>
                   ))}
@@ -2027,7 +2054,16 @@ function VerificationDetails({
 
 function JsonDetails({ value }: { value: unknown }) {
   return (
-    <pre className="merchant-live-json">{JSON.stringify(value, null, 2)}</pre>
+    <pre className="merchant-live-json">
+      {JSON.stringify(
+        value,
+        (key, item: unknown) =>
+          key.endsWith('_balance') && typeof item === 'string'
+            ? trimAmount(item)
+            : item,
+        2,
+      )}
+    </pre>
   );
 }
 function SectionHeading({ title }: { title: string }) {
@@ -2055,6 +2091,10 @@ function nullableText(data: FormData, key: string): string | null {
 }
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+/** An MCP balance or entry without the zeros at the end. */
+function mcpAmount(value: unknown): string {
+  return trimAmount(display(value, '0'));
 }
 function display(value: unknown, fallback = ''): string {
   if (typeof value === 'string') return value;

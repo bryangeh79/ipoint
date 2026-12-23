@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
       refreshExpiresAt: '2099-01-01T00:00:00.000Z',
     },
     request: vi.fn(),
+    get: vi.fn(),
     login: vi.fn(),
     clearSession: vi.fn(),
     restoreSession: vi.fn(),
@@ -59,6 +60,7 @@ function createStorageMock() {
 describe('MerchantApp navigation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
     mocks.api.restoreSession.mockResolvedValue('restored');
     const storage = createStorageMock();
     vi.stubGlobal('localStorage', storage);
@@ -117,6 +119,50 @@ describe('MerchantApp navigation', () => {
         .getAllByRole('link', { hidden: true })
         .map((tab) => tab.textContent),
     ).toEqual(['Home', 'Transaction', 'Wallet', 'Ads', 'More']);
+  });
+
+  it('shows MCP without the zeros at the end and keeps the exact value', async () => {
+    const answer = requestMock.getMockImplementation() as (
+      path: string,
+    ) => Promise<unknown>;
+    requestMock.mockImplementation((path: string) => {
+      if (path.endsWith('/mcp'))
+        return Promise.resolve({
+          available_balance: '5000.0000000000',
+          total_balance: '5000.1234567891',
+          status: 'ACTIVE',
+        });
+      if (path.endsWith('/mcp/ledger'))
+        return Promise.resolve({
+          items: [
+            {
+              id: '1',
+              sequence: '1',
+              direction: 'DEBIT',
+              amount: '10.5000000000',
+            },
+          ],
+        });
+      return answer(path);
+    });
+    mocks.api.get.mockResolvedValue({ data: { destination: null, items: [] } });
+    const user = userEvent.setup();
+    render(<MerchantApp />);
+    expect(
+      await screen.findByRole('heading', { name: '5000' }),
+    ).toBeInTheDocument();
+    const page = screen.getByRole('main');
+    expect(page).toHaveTextContent('5000.1234567891');
+    expect(page).not.toHaveTextContent('5000.0000000000');
+
+    await user.click(
+      within(screen.getByLabelText('Merchant navigation')).getByText('MCP'),
+    );
+    expect(
+      await screen.findByRole('heading', { name: '5000.1234567891' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '10.5' })).toBeInTheDocument();
+    expect(page).not.toHaveTextContent('0000');
   });
 
   it('keeps the overview and scanning when only the listing check fails', async () => {
