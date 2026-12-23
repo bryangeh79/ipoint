@@ -3723,6 +3723,24 @@ describe('MerchantTransactionApiClient (P8-S5C merchant transaction surface)', (
     expect(url).toBe(`${BASE_URL}/merchant/transactions/7`);
   });
 
+  it('reads the packages a store can sell', async () => {
+    const item = {
+      id: 'assignment-1',
+      name: 'Standard',
+      rate: '10.000000',
+      isDefault: true,
+    };
+    const mock = mockFetch(200, { items: [item] });
+    expect(await transactionApi.packages('branch/1', 'market-1')).toEqual({
+      items: [item],
+    });
+    const { url, init } = lastCall(mock);
+    expect(url).toBe(
+      `${BASE_URL}/merchant/transactions/packages?branchId=branch%2F1`,
+    );
+    expect((init.headers as Headers).get('x-market-id')).toBe('market-1');
+  });
+
   it('creates a preview with Idempotency-Key and x-market-id headers', async () => {
     const mock = mockFetch(200, {
       previewSessionId: 'session-1',

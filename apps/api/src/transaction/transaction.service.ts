@@ -31,6 +31,7 @@ import type {
   TransactionMemberLookupDto,
   TransactionPreviewDto,
   TransactionPreviewResponse,
+  TransactionPackage,
 } from './transaction.dto.js';
 import { TransactionConfirmationRewardWriter } from './transaction-confirmation-reward.writer.js';
 import { TransactionCommissionDispatchWriter } from './transaction-commission-dispatch.writer.js';
@@ -79,6 +80,7 @@ interface PackageRow {
   packageName: string | null;
   packageReference: string | null;
   specialName: string | null;
+  isDefault: boolean;
   rate: string;
 }
 
@@ -217,6 +219,34 @@ export class TransactionService {
     return {
       displayName: member.displayName,
       protectedMemberReference: maskMemberReference(member.publicMemberId),
+    };
+  }
+
+  /** What this store can sell now: the packages a quote would accept. */
+  async listPackages(
+    staffAccountId: string,
+    branchId: string,
+    marketId: string,
+  ): Promise<{ items: TransactionPackage[] }> {
+    const merchant = await this.resolveMerchantContext(
+      staffAccountId,
+      marketId,
+      undefined,
+      branchId,
+    );
+    this.assertMerchantActive(merchant);
+    const packages = await this.activePackages(
+      merchant.branchId,
+      merchant.marketId,
+      new Date(),
+    );
+    return {
+      items: packages.map((item) => ({
+        id: item.assignmentId,
+        name: packageDisplayName(item),
+        rate: item.rate,
+        isDefault: item.isDefault,
+      })),
     };
   }
 
@@ -363,10 +393,7 @@ export class TransactionService {
     ).toFixed(settings.currencyScale);
     const normalizedRewardCap = rewardCap.toFixed(10);
     const normalizedDailyReward = dailyRewardAmount;
-    const packageName =
-      selectedPackage.packageName ??
-      selectedPackage.specialName ??
-      'Custom package';
+    const packageName = packageDisplayName(selectedPackage);
     const packageSnapshot = {
       assignmentId: selectedPackage.assignmentId,
       assignmentVersion: selectedPackage.assignmentVersion,
@@ -1450,12 +1477,12 @@ export class TransactionService {
     return member;
   }
 
-  private async resolvePackage(
+  /** The store's packages that checkout accepts at `now`, default first. */
+  private async activePackages(
     branchId: string,
     marketId: string,
-    requestedPackageId: string | undefined,
     now: Date,
-  ): Promise<PackageRow> {
+  ): Promise<PackageRow[]> {
     const result = await this.database.db.execute<PackageRow>(sql`
       SELECT
         balance.available_balance AS "availableBalance",
@@ -1466,6 +1493,7 @@ export class TransactionService {
         profile.name AS "packageName",
         profile.code AS "packageReference",
         special.description AS "specialName",
+        assignment.is_default AS "isDefault",
         COALESCE(version.rate, special.rate) AS rate
       FROM merchant_package_assignments assignment
       LEFT JOIN mcp_accounts balance
@@ -1495,7 +1523,16 @@ export class TransactionService {
         )
       ORDER BY assignment.is_default DESC, assignment.created_at, assignment.id
     `);
-    const packages = result.rows;
+    return result.rows;
+  }
+
+  private async resolvePackage(
+    branchId: string,
+    marketId: string,
+    requestedPackageId: string | undefined,
+    now: Date,
+  ): Promise<PackageRow> {
+    const packages = await this.activePackages(branchId, marketId, now);
     if (packages.length === 0) {
       transactionNotFound(
         transactionErrorCodes.packageMissing,
@@ -1543,6 +1580,12 @@ export class TransactionService {
       'The effective reward rule must define a transaction reward cap.',
     );
   }
+}
+
+function packageDisplayName(
+  item: Pick<PackageRow, 'packageName' | 'specialName'>,
+): string {
+  return item.packageName ?? item.specialName ?? 'Custom package';
 }
 
 function maskMemberReference(publicMemberId: string): string {

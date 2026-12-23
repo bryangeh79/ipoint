@@ -17,6 +17,23 @@ export type TransactionMemberLookupDto = z.infer<
   typeof transactionMemberLookupSchema
 >;
 
+export const transactionPackagesQuerySchema = z
+  .object({ branchId: z.string().uuid() })
+  .strict();
+
+export type TransactionPackagesQueryDto = z.infer<
+  typeof transactionPackagesQuerySchema
+>;
+
+export interface TransactionPackage {
+  /** What a quote takes as `packageId`. */
+  id: string;
+  name: string;
+  /** Service fee in percent, as in the quote. */
+  rate: string;
+  isDefault: boolean;
+}
+
 export const transactionPreviewSchema = z
   .object({
     amount: decimalString,

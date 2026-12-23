@@ -28,6 +28,8 @@ import {
   type TransactionConfirmDto,
   transactionMemberLookupSchema,
   type TransactionMemberLookupDto,
+  transactionPackagesQuerySchema,
+  type TransactionPackagesQueryDto,
   transactionPreviewReferenceSchema,
   transactionPreviewSchema,
   type TransactionPreviewDto,
@@ -67,6 +69,21 @@ export class TransactionController {
     return this.transactionReads.listMerchantTransactions(
       actor.accountId,
       parseMerchantTransactionListQuery(query),
+    );
+  }
+
+  @Get('packages')
+  @UseGuards(AuthGuard)
+  packages(
+    @CurrentActor() actor: RequestActor | undefined,
+    @Query(new ZodValidationPipe(transactionPackagesQuerySchema))
+    query: TransactionPackagesQueryDto,
+    @Headers('x-market-id') marketContext: string | undefined,
+  ) {
+    return this.transactions.listPackages(
+      this.checkoutStaff(actor),
+      query.branchId,
+      this.checkoutMarket(marketContext),
     );
   }
 
@@ -175,20 +192,11 @@ export class TransactionController {
     input: TransactionMemberLookupDto,
     @Headers('x-market-id') marketContext: string | undefined,
   ) {
-    if (!actor || actor.type !== 'ACCOUNT') {
-      transactionForbidden(
-        transactionErrorCodes.merchantAccessDenied,
-        'An authenticated merchant staff account is required.',
-      );
-    }
-    const marketId = marketContext?.trim();
-    if (!marketId) {
-      transactionForbidden(
-        transactionErrorCodes.marketMismatch,
-        'Merchant market context is required to identify a member.',
-      );
-    }
-    return this.transactions.lookupMember(actor.accountId, input, marketId);
+    return this.transactions.lookupMember(
+      this.checkoutStaff(actor),
+      input,
+      this.checkoutMarket(marketContext),
+    );
   }
 
   @Post('preview')
@@ -271,6 +279,27 @@ export class TransactionController {
       key,
       context,
     );
+  }
+
+  private checkoutStaff(actor: RequestActor | undefined): string {
+    if (!actor || actor.type !== 'ACCOUNT') {
+      transactionForbidden(
+        transactionErrorCodes.merchantAccessDenied,
+        'An authenticated merchant staff account is required.',
+      );
+    }
+    return actor.accountId;
+  }
+
+  private checkoutMarket(header: string | undefined): string {
+    const marketId = header?.trim();
+    if (!marketId) {
+      transactionForbidden(
+        transactionErrorCodes.marketMismatch,
+        'Merchant market context is required.',
+      );
+    }
+    return marketId;
   }
 
   private assertMerchantActor(

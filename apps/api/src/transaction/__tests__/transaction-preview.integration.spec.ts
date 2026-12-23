@@ -362,6 +362,129 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
     expectErrorCode(response.body, 'TRANSACTION_PACKAGE_INVALID');
   });
 
+  describe('packages for checkout', () => {
+    const packages = (
+      token = fixture.merchantToken,
+      marketId = fixture.marketId,
+      branchId = fixture.branchId,
+    ) =>
+      supertest(server)
+        .get('/api/v1/merchant/transactions/packages')
+        .query({ branchId })
+        .set('authorization', `Bearer ${token}`)
+        .set('x-market-id', marketId);
+    const code = async (request: supertest.Test, status: number) =>
+      ((await request.expect(status)).body as { error: { code: string } }).error
+        .code;
+
+    async function giveOutsiderAccess(accessType: string) {
+      await database.pool.query(
+        `INSERT INTO merchant_account_access (account_id, merchant_group_id, access_type)
+         SELECT a.id, b.merchant_group_id, $1 FROM accounts a, merchant_branches b
+          WHERE b.id = $2 AND a.id = (SELECT account_id FROM sessions
+            WHERE access_token_hash = $3)
+         ON CONFLICT DO NOTHING`,
+        [
+          accessType,
+          fixture.branchId,
+          createHash('sha256').update(fixture.outsiderToken).digest('hex'),
+        ],
+      );
+    }
+
+    it('gives every role that can sell the packages a quote accepts', async () => {
+      const second = await addSecondPackage();
+      const special = await addSpecialFee();
+      const expected = {
+        items: [
+          {
+            id: fixture.assignmentId,
+            name: 'Preview Package',
+            rate: '10.000000',
+            isDefault: true,
+          },
+          {
+            id: second,
+            name: 'Second Preview Package',
+            rate: '20.000000',
+            isDefault: false,
+          },
+          {
+            id: special,
+            name: 'Synthetic special fee',
+            rate: '3.000000',
+            isDefault: false,
+          },
+        ],
+      };
+      const response = await packages().expect(200);
+      expect(response.body).toEqual(expected);
+      expect(response.headers['cache-control']).toBe('no-store');
+      for (const role of ['OWNER', 'ADMIN', 'CASHIER']) {
+        await database.pool.query(
+          `DELETE FROM merchant_account_access WHERE access_type <> 'PRIMARY_OWNER'`,
+        );
+        await giveOutsiderAccess(role);
+        expect(
+          (await packages(fixture.outsiderToken).expect(200)).body,
+        ).toEqual(expected);
+      }
+      // Reading them does not open the owner's package page.
+      await supertest(server)
+        .get(`/api/v1/merchant/branches/${fixture.branchId}/packages`)
+        .set('authorization', `Bearer ${fixture.outsiderToken}`)
+        .set('x-market-id', fixture.marketId)
+        .expect(403);
+    });
+
+    it('leaves out what checkout would refuse', async () => {
+      const second = await addSecondPackage();
+      await database.db
+        .update(merchantPackageAssignments)
+        .set({ status: 'PAUSED' })
+        .where(eq(merchantPackageAssignments.id, second));
+      const { items } = (await packages().expect(200)).body as {
+        items: Array<{ id: string }>;
+      };
+      expect(items.map((item) => item.id)).toEqual([fixture.assignmentId]);
+      await database.pool.query(
+        `UPDATE service_fee_versions SET status = 'CANCELLED'
+          WHERE id = (SELECT service_fee_version_id
+            FROM merchant_package_assignments WHERE id = $1)`,
+        [fixture.assignmentId],
+      );
+      expect((await packages().expect(200)).body).toEqual({ items: [] });
+    });
+
+    it('refuses outsiders, other stores, other markets and closed stores', async () => {
+      const denied = 'TRANSACTION_MERCHANT_ACCESS_DENIED';
+      const mismatch = 'TRANSACTION_MARKET_MISMATCH';
+      expect(await code(packages(fixture.outsiderToken), 403)).toBe(denied);
+      expect(
+        await code(
+          packages(fixture.merchantToken, fixture.marketId, randomUUID()),
+          403,
+        ),
+      ).toBe(denied);
+      expect(
+        await code(packages(fixture.merchantToken, fixture.otherMarketId), 403),
+      ).toBe(mismatch);
+      expect(await code(packages(fixture.merchantToken, ''), 403)).toBe(
+        mismatch,
+      );
+      await packages(fixture.merchantToken, fixture.marketId, 'x').expect(400);
+      await supertest(server)
+        .get('/api/v1/merchant/transactions/packages')
+        .query({ branchId: fixture.branchId })
+        .expect(401);
+      await database.db
+        .update(merchantBranches)
+        .set({ status: 'SUSPENDED' })
+        .where(eq(merchantBranches.id, fixture.branchId));
+      expect(await code(packages(), 403)).toBe('TRANSACTION_MERCHANT_INACTIVE');
+    });
+  });
+
   it('rejects a suspended merchant', async () => {
     await database.db
       .update(merchantBranches)
@@ -1485,6 +1608,22 @@ describe.skipIf(!databaseUrl)('POST /merchant/transactions/preview', () => {
       })
       .returning({ id: merchantPackageAssignments.id });
     return assignmentRows[0]?.id ?? '';
+  }
+
+  async function addSpecialFee(): Promise<string> {
+    const { rows } = await database.pool.query<{ id: string }>(
+      `WITH special AS (
+         INSERT INTO special_percentages
+           (rate, description, market_id, created_by_admin_user_id)
+         SELECT 3, 'Synthetic special fee', $2, created_by
+           FROM reward_rule_versions WHERE merchant_branch_id = $1
+         RETURNING id)
+       INSERT INTO merchant_package_assignments
+         (merchant_branch_id, special_percentage_id, is_default, status)
+       SELECT $1, id, false, 'ACTIVE' FROM special RETURNING id`,
+      [fixture.branchId, fixture.marketId],
+    );
+    return rows[0]!.id;
   }
 
   async function addSecondPackage(): Promise<string> {

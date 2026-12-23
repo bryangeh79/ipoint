@@ -5615,6 +5615,16 @@ export interface MerchantTransactionMemberLookupDto {
   protectedMemberReference: string;
 }
 
+/** One package a store can sell now (D-100). */
+export interface MerchantTransactionPackageDto {
+  /** Send this as `packageId` in the quote. */
+  id: string;
+  name: string;
+  /** Service fee in percent, as in the quote. */
+  rate: string;
+  isDefault: boolean;
+}
+
 /** POST /merchant/transactions/preview response — server quote. */
 export interface MerchantTransactionPreviewDto {
   previewSessionId: string;
@@ -5709,6 +5719,22 @@ export class MerchantTransactionApiClient {
       await this.client.post<MerchantTransactionMemberLookupDto>(
         '/merchant/transactions/member-lookup',
         input,
+        { marketId },
+      )
+    ).data;
+  }
+
+  /**
+   * The packages a quote for this store accepts now, default first. For every
+   * member of staff who can make sales. Empty when the store has none.
+   */
+  async packages(
+    branchId: string,
+    marketId: string,
+  ): Promise<{ items: MerchantTransactionPackageDto[] }> {
+    return (
+      await this.client.get<{ items: MerchantTransactionPackageDto[] }>(
+        `/merchant/transactions/packages?branchId=${encodeURIComponent(branchId)}`,
         { marketId },
       )
     ).data;
