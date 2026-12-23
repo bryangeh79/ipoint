@@ -3,7 +3,7 @@ import type { QueryResultRow } from 'pg';
 import { DatabaseService } from '../database/database.service.js';
 import { MarketService } from '../market/market.service.js';
 import { MarketError } from '../market/market.types.js';
-import { REWARD_PACKAGE_REFERENCE_MAX_RATE } from '../reward/purchase-reward-rules.js';
+import { STORE_OFFERS_SQL } from '../merchant/store-offers.js';
 import type {
   MerchantListQuery,
   MerchantNearbyQuery,
@@ -25,6 +25,7 @@ import {
   type PublicMerchantPackage,
   type SortOption,
 } from './discovery.types.js';
+import { readStoreRewardRates } from './store-reward-rates.js';
 
 const APPROXIMATE_KM_PER_DEGREE = 111.32;
 
@@ -35,6 +36,7 @@ interface CurrentMarketContext {
 }
 
 interface DiscoveryRow extends QueryResultRow {
+  branch_id: string;
   merchant_id: string;
   display_name: string;
   branch_name: string;
@@ -44,7 +46,6 @@ interface DiscoveryRow extends QueryResultRow {
   is_offline: boolean;
   distance: number | null;
   packages: PublicMerchantPackage[];
-  daily_reward_rate: string | null;
   logo_url: string | null;
   banner_url: string | null;
   about_us: string | null;
@@ -152,11 +153,17 @@ export class DiscoveryService {
         ? openNow === OpenNowStatus.OPEN
         : openNow === OpenNowStatus.CLOSED;
     });
-    return this.paginate(
-      filtered.map(({ row, openNow }) => this.toListResponse(row, openNow)),
-      filters.page,
-      filters.pageSize,
+    const page = this.paginate(filtered, filters.page, filters.pageSize);
+    const rates = await readStoreRewardRates(
+      this.database.db,
+      page.items.map(({ row }) => row.branch_id),
     );
+    return {
+      ...page,
+      items: page.items.map(({ row, openNow }) =>
+        this.toListResponse(row, openNow, rates),
+      ),
+    };
   }
 
   async getMerchant(
@@ -168,8 +175,9 @@ export class DiscoveryService {
     const row = rows[0];
     if (!row) throw discoveryMerchantNotFoundError();
     const openNow = this.isOpenNow(row.business_hours, market.timezone);
+    const rates = await readStoreRewardRates(this.database.db, [row.branch_id]);
     return {
-      ...this.toListResponse(row, openNow),
+      ...this.toListResponse(row, openNow, rates),
       currencyCode: market.currencyCode,
       categories: row.categories,
       logoUrl: row.logo_url,
@@ -454,6 +462,7 @@ export class DiscoveryService {
 
     const result = await this.database.pool.query<DiscoveryRow>(
       `select
+         b.id as branch_id,
          b.merchant_id,
          mg.name as display_name,
          b.name as branch_name,
@@ -463,7 +472,6 @@ export class DiscoveryService {
          b.is_offline,
          ${distanceExpression} as distance,
          packages.packages,
-         current_reward_rule.rate as daily_reward_rate,
          mp.logo_url,
          mp.banner_url,
          mp.about_us,
@@ -484,60 +492,20 @@ export class DiscoveryService {
        join merchant_groups mg on mg.id = b.merchant_group_id
        join merchant_profiles mp on mp.merchant_branch_id = b.id
        join lateral (
-         select jsonb_agg(
+         -- A special fee is private, so it makes a store visible but is not shown.
+         select coalesce(jsonb_agg(
                   jsonb_build_object(
-                    'code', sfp.code,
-                    'name', sfp.name,
-                    'description', sfp.description,
-                    'rate', sfv.rate::text,
-                    'isDefault', mpa.is_default
+                    'code', offer.code,
+                    'name', offer.name,
+                    'description', offer.description,
+                    'rate', offer.rate::text,
+                    'isDefault', offer.is_default
                   )
-                  order by mpa.is_default desc, sfp.name, mpa.id
-                ) as packages,
-                case when count(*) = 1 then min(sfp.code)
-                  when count(*) filter (where mpa.is_default) = 1
-                    then min(sfp.code) filter (where mpa.is_default)
-                end as reward_package_reference
-           from merchant_package_assignments mpa
-           join service_fee_versions sfv
-             on sfv.id = mpa.service_fee_version_id
-            and sfv.status = 'ACTIVE'
-            and sfv.effective_from <= now()
-            and (sfv.effective_to is null or sfv.effective_to > now())
-           join service_fee_profiles sfp
-             on sfp.id = sfv.service_fee_profile_id
-          where mpa.merchant_branch_id = b.id
-            and mpa.status = 'ACTIVE'
-            and (sfv.market_id is null or sfv.market_id = b.market_id)
-            and (sfp.market_id is null or sfp.market_id = b.market_id)
+                  order by offer.is_default desc, offer.name, offer.id
+                ) filter (where offer.code is not null), '[]'::jsonb) as packages
+           from (${STORE_OFFERS_SQL}) offer
          having count(*) > 0
        ) packages on true
-       left join lateral (
-         select reward_rate::text as rate
-         from (
-         select distinct on (market_id, merchant_branch_id, package_reference)
-                reward_rate, market_id, merchant_branch_id, package_reference
-         from reward_rule_versions
-         where archived_at is null
-           and effective_from <= now()
-           and (effective_to is null or effective_to > now())
-           and ((market_id = b.market_id and (
-             merchant_branch_id = b.id
-             or (merchant_branch_id is null and (
-               package_reference is null or package_reference = packages.reward_package_reference
-             ))
-           )) or (market_id is null and merchant_branch_id is null and package_reference is null))
-         order by market_id, merchant_branch_id, package_reference,
-                  effective_from desc, created_at desc, id desc
-         ) effective
-         -- Checkout ignores a store rate above its package maximum (D-096).
-         where not coalesce(merchant_branch_id is not null and reward_rate >
-           ('${JSON.stringify(REWARD_PACKAGE_REFERENCE_MAX_RATE)}'::jsonb
-             ->> packages.reward_package_reference)::numeric, false)
-         order by merchant_branch_id is not null desc, package_reference is not null desc,
-                  market_id is not null desc
-         limit 1
-       ) current_reward_rule on true
        left join lateral (
          select jsonb_build_object('id', c.id, 'code', c.code, 'name', c.name) as category
            from merchant_branch_categories bc
@@ -614,6 +582,7 @@ export class DiscoveryService {
   private toListResponse(
     row: DiscoveryRow,
     openNow: OpenNowStatus,
+    rates: Map<string, string>,
   ): MerchantListItemResponse {
     return {
       merchantId: row.merchant_id,
@@ -627,7 +596,7 @@ export class DiscoveryService {
       ...(row.storefront_thumbnail_id
         ? { storefrontThumbnailId: row.storefront_thumbnail_id }
         : {}),
-      dailyRewardRate: row.daily_reward_rate ?? null,
+      dailyRewardRate: rates.get(row.branch_id) ?? null,
       ...(row.distance === null ? {} : { distance: row.distance }),
       openNow,
       packages: row.packages,

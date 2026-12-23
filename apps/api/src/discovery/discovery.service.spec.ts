@@ -12,6 +12,7 @@ const marketId = randomUUID();
 
 function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
+    branch_id: randomUUID(),
     merchant_id: 'MY-M-000001',
     display_name: 'Acme Group',
     branch_name: 'Acme Central',
@@ -19,7 +20,6 @@ function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     categories: [{ id: randomUUID(), code: 'FOOD', name: 'Food' }],
     is_online: true,
     is_offline: true,
-    daily_reward_rate: '0.0500000000',
     distance: null,
     packages: [
       {
@@ -48,7 +48,10 @@ function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   };
 }
 
-function makeService(discoveryRows: Record<string, unknown>[] = [row()]) {
+function makeService(
+  discoveryRows: Record<string, unknown>[] = [row()],
+  rewardRates: Array<string | null> = discoveryRows.map(() => '0.0500000000'),
+) {
   const query = vi.fn(
     (
       text: string,
@@ -81,7 +84,16 @@ function makeService(discoveryRows: Record<string, unknown>[] = [row()]) {
       return Promise.resolve({ rows: discoveryRows });
     },
   );
-  const database = { pool: { query } } as unknown as DatabaseService;
+  const execute = vi.fn().mockResolvedValue({
+    rows: discoveryRows.map(({ branch_id: branchId }, index) => ({
+      branchId,
+      rate: rewardRates[index],
+    })),
+  });
+  const database = {
+    db: { execute },
+    pool: { query },
+  } as unknown as DatabaseService;
   const marketService = {
     getMarket: vi.fn().mockResolvedValue({
       currentMarket: {
@@ -120,11 +132,14 @@ describe('DiscoveryService', () => {
     expect(discoveryCall?.[1]).toEqual([marketId]);
   });
 
-  it('publishes the market reward rate separately from service fees and selects public media', async () => {
-    const { service, query } = makeService([
-      row({ banner_url: 'https://cdn.example/banner.png' }),
-      row({ merchant_id: 'M-2', gallery: [], daily_reward_rate: null }),
-    ]);
+  it('publishes the store reward rate separately from service fees and selects public media', async () => {
+    const { service } = makeService(
+      [
+        row({ banner_url: 'https://cdn.example/banner.png' }),
+        row({ merchant_id: 'M-2', gallery: [] }),
+      ],
+      ['0.0500000000', null],
+    );
     const result = await service.listMerchants(accountId, baseFilters);
     expect(result.items[0]).toMatchObject({
       dailyRewardRate: '0.0500000000',
@@ -135,16 +150,6 @@ describe('DiscoveryService', () => {
       dailyRewardRate: null,
       thumbnailUrl: 'https://cdn.example/logo.png',
     });
-    const sql = query.mock.calls.find(([text]) =>
-      text.includes('from merchant_branches'),
-    )?.[0];
-    expect(sql).toContain('market_id = b.market_id');
-    expect(sql).toContain(
-      'package_reference = packages.reward_package_reference',
-    );
-    expect(sql).toContain('archived_at is null');
-    expect(sql).toContain('effective_from <= now()');
-    expect(sql).toContain('effective_to > now()');
   });
 
   it('filters work for category and online/offline', async () => {

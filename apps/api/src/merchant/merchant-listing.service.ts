@@ -12,6 +12,7 @@ import {
   MerchantService,
   type MerchantRequestContext,
 } from './merchant.service.js';
+import { storeOffersQuery } from './store-offers.js';
 
 /** Why members cannot find a store. The first two only an Admin can change. */
 export type MerchantListingReason =
@@ -24,7 +25,7 @@ export type MerchantListingReason =
 export interface MerchantListing {
   branch_id: string;
   is_listed: boolean;
-  /** Listed, active and with a package in effect, as member search requires. */
+  /** Listed, active and with a package or special fee in effect, as member search requires. */
   visible_to_members: boolean;
   /** Not listed yet, and every requirement for listing is met. */
   can_be_listed: boolean;
@@ -127,18 +128,8 @@ export class MerchantListingService {
                 WHERE v.branch_id = b.id AND v.status = 'PUBLISHED'
                   AND (v.expires_at IS NULL OR v.expires_at > now())
              ) AS approved_page,
-             -- Member search skips stores without a package in effect.
-             EXISTS (
-               SELECT 1 FROM merchant_package_assignments a
-                 JOIN service_fee_versions fee ON fee.id = a.service_fee_version_id
-                 JOIN service_fee_profiles profile
-                   ON profile.id = fee.service_fee_profile_id
-                WHERE a.merchant_branch_id = b.id AND a.status = 'ACTIVE'
-                  AND fee.status = 'ACTIVE' AND fee.effective_from <= now()
-                  AND (fee.effective_to IS NULL OR fee.effective_to > now())
-                  AND (fee.market_id IS NULL OR fee.market_id = b.market_id)
-                  AND (profile.market_id IS NULL OR profile.market_id = b.market_id)
-             ) AS active_package
+             -- Member search skips stores that sell nothing now.
+             EXISTS (${storeOffersQuery}) AS active_package
         FROM merchant_branches b WHERE b.id = ${branchId}
     `);
     const store = result.rows[0];

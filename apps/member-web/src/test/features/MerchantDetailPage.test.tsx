@@ -236,6 +236,17 @@ describe('MerchantDetailPage — state rendering', () => {
     });
   });
 
+  it('shows a store without public packages or a daily rate', async () => {
+    vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: mockDetail({ packages: [], dailyRewardRate: null }),
+    });
+    renderPage();
+    expect(await screen.findByText('info@testmerchant.com')).toBeVisible();
+    expect(screen.queryByText('Merchant packages')).not.toBeInTheDocument();
+    expect(screen.queryByText('Daily iPoint rate')).not.toBeInTheDocument();
+  });
+
   it('shows gallery section when images exist', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
     vi.spyOn(apiClient, 'get').mockResolvedValue({

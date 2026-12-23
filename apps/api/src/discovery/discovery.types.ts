@@ -51,7 +51,7 @@ export interface MerchantListItemResponse {
   isOffline: boolean;
   thumbnailUrl: string | null;
   storefrontThumbnailId?: string;
-  /** Current market's effective transaction rule, in percentage units. */
+  /** Percent per day a new sale would get; null when checkout has no rate. */
   dailyRewardRate: string | null;
   rating?: number;
   distance?: number;
