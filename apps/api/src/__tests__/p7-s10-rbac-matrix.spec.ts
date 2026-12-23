@@ -17,6 +17,7 @@
  */
 import { readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import type { CanActivate, ExecutionContext } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import {
   canonicalPermissionCodes,
@@ -37,6 +38,53 @@ function walk(dir: string, acc: string[] = []): string[] {
     else if (entry.name.endsWith('.controller.ts')) acc.push(p);
   }
   return acc;
+}
+
+type GuardClass = new (...dependencies: unknown[]) => CanActivate;
+
+/**
+ * Whether a combined guard, such as DispatchGuard, really enforces AuthGuard
+ * and then RbacGuard. Its name or its dependencies prove nothing, so it is run
+ * with stand-ins: it must consult both in that order and refuse when either
+ * one refuses.
+ */
+async function enforcesRbac(guard: unknown): Promise<boolean> {
+  if (typeof guard !== 'function') return false;
+  const injected = (Reflect.getMetadata('self:paramtypes', guard) ??
+    []) as Array<{ index: number; param: unknown }>;
+  const tokens = injected.map(({ param }) => param);
+  if (!tokens.includes(AuthGuard) || !tokens.includes(RbacGuard)) return false;
+
+  const request = { headers: {}, params: {}, method: 'GET' };
+  const context = {
+    switchToHttp: () => ({ getRequest: () => request }),
+  } as unknown as ExecutionContext;
+  const attempt = async (authAllows: boolean, rbacAllows: boolean) => {
+    const consulted: string[] = [];
+    const standIn = (name: string, allows: boolean) => ({
+      canActivate: async () => {
+        consulted.push(name);
+        return allows;
+      },
+    });
+    const dependencies: unknown[] = [];
+    for (const { index, param } of injected)
+      dependencies[index] =
+        param === AuthGuard
+          ? standIn('auth', authAllows)
+          : param === RbacGuard
+            ? standIn('rbac', rbacAllows)
+            : { runTransaction: async () => undefined };
+    const allowed = await Promise.resolve(
+      new (guard as GuardClass)(...dependencies).canActivate(context),
+    ).catch(() => false);
+    return `${consulted.join(',')}:${allowed === true ? 'true' : 'false'}`;
+  };
+  return (
+    (await attempt(true, true)) === 'auth,rbac:true' &&
+    (await attempt(true, false)) === 'auth,rbac:false' &&
+    (await attempt(false, true)) === 'auth:false'
+  );
 }
 
 const canonical = new Set(canonicalPermissionCodes);
@@ -69,6 +117,50 @@ describe('P7-S10 RBAC matrix — every controller handler is guarded + permissio
     expect(files.length).toBeGreaterThan(20);
   });
 
+  it('accepts a combined guard only when it enforces both checks', async () => {
+    const inject = (guard: object, ...params: unknown[]) =>
+      Reflect.defineMetadata(
+        'self:paramtypes',
+        params.map((param, index) => ({ index, param })),
+        guard,
+      );
+    class Both {
+      constructor(
+        private readonly auth: CanActivate,
+        private readonly rbac: CanActivate,
+      ) {}
+      async canActivate(context: ExecutionContext) {
+        return (
+          (await this.auth.canActivate(context)) &&
+          (await this.rbac.canActivate(context))
+        );
+      }
+    }
+    class AuthOnly {
+      constructor(private readonly auth: CanActivate) {}
+      canActivate(context: ExecutionContext) {
+        return this.auth.canActivate(context);
+      }
+    }
+    class IgnoresRefusal extends Both {
+      override async canActivate(context: ExecutionContext) {
+        await super.canActivate(context);
+        return true;
+      }
+    }
+    class NoDependencies {
+      canActivate() {
+        return true;
+      }
+    }
+    for (const guard of [Both, AuthOnly, IgnoresRefusal])
+      inject(guard, AuthGuard, RbacGuard);
+    expect(await enforcesRbac(Both)).toBe(true);
+    expect(await enforcesRbac(AuthOnly)).toBe(false);
+    expect(await enforcesRbac(IgnoresRefusal)).toBe(false);
+    expect(await enforcesRbac(NoDependencies)).toBe(false);
+  });
+
   for (const file of files) {
     const rel = relative(join(apiRoot, '..'), file);
     it(`${rel}: class guard + per-handler permission metadata`, async () => {
@@ -94,7 +186,9 @@ describe('P7-S10 RBAC matrix — every controller handler is guarded + permissio
         `${rel} must expose at least one route`,
       ).toBeGreaterThan(0);
 
-      const hasRbac = guards.some((g) => g === RbacGuard);
+      const combined = await Promise.all(guards.map(enforcesRbac));
+      const hasRbac =
+        guards.some((g) => g === RbacGuard) || combined.includes(true);
       const hasAuth = guards.some((g) => g === AuthGuard);
       const hasAdmin = guards.some((g) => g === AdminGuard);
       const isPublic = Reflect.getMetadata('ipoint:public', Ctor) === true;
@@ -140,7 +234,9 @@ describe('P7-S10 RBAC matrix — every controller handler is guarded + permissio
           []) as unknown[];
         const handlerPublic =
           Reflect.getMetadata('ipoint:public', handler) === true;
-        const requirement = Reflect.getMetadata(permissionKey, handler) as
+        // Same order as RbacGuard: the handler first, then its class.
+        const requirement = (Reflect.getMetadata(permissionKey, handler) ??
+          Reflect.getMetadata(permissionKey, Ctor)) as
           | { permission: string; marketScoped?: boolean }
           | undefined;
 
