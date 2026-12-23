@@ -89,7 +89,7 @@ describe('Store reward rate (real PostgreSQL)', () => {
     });
   });
 
-  it('keeps the terms of an earlier sale when the rate changes', async () => {
+  it('keeps the recorded terms of an earlier sale when the rate changes', async () => {
     await create(admin, {}).expect(201);
     await create(admin, {
       rate: '0.01',

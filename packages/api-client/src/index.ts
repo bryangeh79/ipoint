@@ -2627,8 +2627,8 @@ export interface AdminRewardRuleVersionDto {
   /** Null once the version has ended or was archived. */
   checkout_use: AdminRewardCheckoutUse | null;
   /**
-   * Packages this store sells whose maximum is below its rate. Checkout uses
-   * their own rate instead. Left out when there are none.
+   * Packages this store sells whose maximum is below its rate. Checkout and
+   * daily iPoint use their own rate instead. Left out when there are none.
    */
   above_max_for_packages?: string[];
   /** Resolved UTC instant of the market-local 00:00 activation. */
@@ -2744,7 +2744,9 @@ export class AdminRewardOpsApiClient {
   }
 
   /**
-   * Schedule a reward rule version (Super Admin only). The Idempotency-Key
+   * Schedule a reward rule version (Super Admin only). From its start date the
+   * rate also sets the daily iPoint of earlier sales; the cap applies to new
+   * sales only. The Idempotency-Key
    * is mandatory and passed through untouched: same key + same payload
    * replays the original result; same key + different payload returns 409.
    */

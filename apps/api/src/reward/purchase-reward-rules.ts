@@ -107,9 +107,12 @@ export async function findPurchaseRewardRules(
 }
 
 /**
- * A store rate above the maximum of the package sold is never used (D-096).
- * A new sale has no recorded rule, so it falls through to the package's own
- * rate. A sale already recorded keeps the rule it was recorded with.
+ * Rules in effect at that instant, for a new sale or for one day of a recorded
+ * sale, which follows rate changes (D-097). A store rate above the maximum of
+ * the package sold is skipped (D-096), so the package's own rate comes first.
+ * If the package has none, a recorded sale uses the rule it was recorded with,
+ * within the same maximum, so its daily credit does not fail. A new sale has
+ * no recorded rule.
  */
 export function purchaseRewardRuleQuery(
   marketId: SQL,
@@ -119,13 +122,18 @@ export function purchaseRewardRuleQuery(
   recordedRuleId: SQL,
 ): SQL {
   return sql`
-    SELECT rule.id, rule.reward_rate AS "rewardRate", rule.cap_type AS "capType",
+    SELECT rule.id,
+           CASE WHEN effective.over_maximum
+             THEN LEAST(rule.reward_rate, (${packageMaxRates}::jsonb ->> ${packageReference})::numeric)::numeric(38, 10)
+             ELSE rule.reward_rate END AS "rewardRate", rule.cap_type AS "capType",
            rule.cap_value AS "capValue", rule.minimum_reward AS "minimumReward",
            (effective.merchant_branch_id IS NOT NULL
              OR effective.package_reference IS NOT NULL) AS dedicated
       FROM (
         SELECT DISTINCT ON (market_id, merchant_branch_id, package_reference)
-               id, reward_rate, market_id, merchant_branch_id, package_reference
+               id, market_id, merchant_branch_id, package_reference,
+               COALESCE(merchant_branch_id IS NOT NULL AND reward_rate >
+                 (${packageMaxRates}::jsonb ->> ${packageReference})::numeric, false) AS over_maximum
           FROM reward_rule_versions
          WHERE archived_at IS NULL AND effective_from <= ${effectiveAt}
            AND (effective_to IS NULL OR effective_to > ${effectiveAt})
@@ -139,12 +147,11 @@ export function purchaseRewardRuleQuery(
                   effective_from DESC, created_at DESC, id DESC
       ) effective
       JOIN reward_rule_versions rule ON rule.id = CASE
-        WHEN effective.merchant_branch_id IS NOT NULL
-         AND effective.reward_rate >
-             (${packageMaxRates}::jsonb ->> ${packageReference})::numeric
-        THEN ${recordedRuleId} ELSE effective.id END
-     ORDER BY effective.merchant_branch_id IS NOT NULL DESC,
+        WHEN effective.over_maximum THEN ${recordedRuleId} ELSE effective.id END
+     ORDER BY (effective.merchant_branch_id IS NOT NULL
+                AND NOT effective.over_maximum) DESC,
               effective.package_reference IS NOT NULL DESC,
+              effective.over_maximum DESC,
               effective.market_id IS NOT NULL DESC
   `;
 }

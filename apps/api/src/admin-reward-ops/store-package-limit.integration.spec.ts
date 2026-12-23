@@ -1,5 +1,6 @@
 /**
- * A store rate follows the maximum of the package the store sells (D-096).
+ * A store rate follows the maximum of the package the store sells (D-096), and
+ * the daily iPoint of earlier sales follows the rate of each day (D-097).
  * Every case runs on a private PostgreSQL database.
  */
 import { randomUUID } from 'node:crypto';
@@ -201,50 +202,181 @@ describe('Store rate package maximum (real PostgreSQL)', () => {
       { rate: '0.0500000000', cap: '80.0000000000', package: 'C' },
     ]);
 
-    // Daily credits follow what each sale was told.
+    // Both sales follow the rates still in effect for their own package.
     await bed.settle(shop, 1);
     expect(await credited(oldSale.id)).toEqual(['0.0500000000']);
     expect(await credited(newSale.id)).toEqual(['0.0120000000']);
-    expect(await nextRates()).toMatchObject({
-      [oldSale.number]: '0.0500000000',
-      [newSale.number]: '0.0120000000',
+    expect(await nextCredits()).toMatchObject({
+      [oldSale.number]: { rate: '0.0500000000' },
+      [newSale.number]: { rate: '0.0120000000' },
     });
   });
 
-  it('keeps the rate of recorded sales when a store rate passes their package maximum', async () => {
-    const packageA = await assign('A');
-    await sellOnly(packageA);
-    await addRule({ packageReference: 'A', rewardRate: '0.005' });
-    await addRule({ merchantBranchId: shop.branchId, rewardRate: '0.01' });
-    const sale = await bed.sell({ ...shop, packageId: packageA }, 3);
-    await bed.settle(shop, 2);
-    await sellOnly(await assign('C'));
-    await addRule({
-      merchantBranchId: shop.branchId,
-      rewardRate: '0.05',
-      effectiveFrom: LATER,
+  describe('daily iPoint of an earlier package A sale', () => {
+    let packageA: string;
+    const storeRate = (rewardRate: string, daysAgo?: number) =>
+      addRule({
+        merchantBranchId: shop.branchId,
+        rewardRate,
+        ...(daysAgo === undefined ? {} : { effectiveFrom: midnight(daysAgo) }),
+      });
+    const packageRate = (rewardRate: string, daysAgo?: number) =>
+      addRule({
+        packageReference: 'A',
+        rewardRate,
+        ...(daysAgo === undefined ? {} : { effectiveFrom: midnight(daysAgo) }),
+      });
+    const sellA = (daysAgo: number) =>
+      bed.sell({ ...shop, packageId: packageA }, daysAgo);
+
+    /** Settles the days in order; the wallet must foretell the last one. */
+    async function creditEach(saleNumber: string, ...days: number[]) {
+      const last = days.at(-1)!;
+      await bed.settle(shop, ...days.slice(0, -1));
+      const foretold = await onDay(last, nextCredits);
+      await bed.settle(shop, last);
+      return foretold[saleNumber];
+    }
+
+    beforeEach(async () => {
+      packageA = await assign('A');
+      await sellOnly(packageA);
     });
-    await bed.settle(shop, 1);
-    expect(await credited(sale.id)).toEqual(['0.0100000000', '0.0100000000']);
-    expect(await nextRates()).toMatchObject({ [sale.number]: '0.0100000000' });
+
+    it('follows a changed package rate while the store rate is too high', async () => {
+      await storeRate('0.05');
+      await packageRate('0.005');
+      const sale = await sellA(4);
+      const recorded = await saleTerms(sale.id);
+      expect(recorded).toMatchObject({ rate: '0.0050000000' });
+      await packageRate('0.01', 2);
+      const foretold = await creditEach(sale.number, 3, 2);
+      expect(await credits(sale.id)).toEqual([
+        { rate: '0.0050000000', amount: '0.0050000000' },
+        { rate: '0.0100000000', amount: '0.0100000000' },
+      ]);
+      expect(foretold).toEqual({
+        rate: '0.0100000000',
+        amount: '0.0100000000',
+      });
+      expect(await saleTerms(sale.id)).toEqual(recorded);
+    });
+
+    it('follows a changed store rate that stays within the maximum', async () => {
+      await packageRate('0.005');
+      await storeRate('0.01');
+      const sale = await sellA(4);
+      await storeRate('0.0125', 2);
+      const foretold = await creditEach(sale.number, 3, 2);
+      expect(await credits(sale.id)).toMatchObject([
+        { rate: '0.0100000000' },
+        { rate: '0.0125000000' },
+      ]);
+      expect(foretold).toMatchObject({ rate: '0.0125000000' });
+    });
+
+    it('uses the package A rate once the store sells a higher package at a higher rate', async () => {
+      await packageRate('0.005');
+      await storeRate('0.01');
+      const sale = await sellA(4);
+      await sellOnly(await assign('C'));
+      await storeRate('0.05', 2);
+      await packageRate('0.007', 1);
+      const foretold = await creditEach(sale.number, 3, 2, 1);
+      expect(await credits(sale.id)).toMatchObject([
+        { rate: '0.0100000000' },
+        { rate: '0.0050000000' },
+        { rate: '0.0070000000' },
+      ]);
+      expect(foretold).toMatchObject({ rate: '0.0070000000' });
+    });
+
+    it('uses the recorded rate when the package has none, before a market-wide rate', async () => {
+      await storeRate('0.01');
+      const sale = await sellA(4);
+      await addRule({ rewardRate: '0.02' });
+      await sellOnly(await assign('C'));
+      await storeRate('0.05', 3);
+      const foretold = await creditEach(sale.number, 3, 2);
+      expect(await credits(sale.id)).toMatchObject([
+        { rate: '0.0100000000' },
+        { rate: '0.0100000000' },
+      ]);
+      expect(foretold).toMatchObject({ rate: '0.0100000000' });
+    });
+
+    it('keeps the recorded rate within the package maximum', async () => {
+      const packageC = await assign('C');
+      await sellOnly(packageC);
+      await storeRate('0.05');
+      const sale = await bed.sell({ ...shop, packageId: packageC }, 4);
+      // Such a sale can no longer be made, so its stored package is rewritten.
+      await bed.database.pool.query(`
+        ALTER TABLE transactions DISABLE TRIGGER USER;
+        UPDATE transactions SET merchant_package_snapshot =
+          jsonb_set(merchant_package_snapshot, '{packageReference}', '"A"')
+         WHERE id = '${sale.id}';
+        ALTER TABLE transactions ENABLE TRIGGER USER;`);
+      await packageRate('0.01', 2);
+      const foretold = await creditEach(sale.number, 3, 2);
+      expect(await credits(sale.id)).toEqual([
+        { rate: '0.0125000000', amount: '0.0125000000' },
+        { rate: '0.0100000000', amount: '0.0100000000' },
+      ]);
+      expect(foretold).toMatchObject({ rate: '0.0100000000' });
+    });
+
+    it('stops at the recorded cap and never credits a day twice', async () => {
+      await storeRate('0.05');
+      // 0.00012 of RM100 is a cap of 0.012 iPoint.
+      await addRule({
+        packageReference: 'A',
+        rewardRate: '0.005',
+        capValue: '0.00012',
+      });
+      const sale = await sellA(5);
+      // The later cap is for new sales only.
+      await packageRate('0.01', 3);
+      const foretold = await creditEach(sale.number, 4, 3);
+      expect(foretold).toMatchObject({ amount: '0.0070000000' });
+      const expected = [
+        { rate: '0.0050000000', amount: '0.0050000000' },
+        { rate: '0.0100000000', amount: '0.0070000000' },
+      ];
+      expect(await credits(sale.id)).toEqual(expected);
+      await bed.settle(shop, 3, 2);
+      expect(await credits(sale.id)).toEqual(expected);
+      expect(
+        await bed.rows(
+          `SELECT plan.status::text, plan.total_earned::text AS earned,
+                  wallet.available_balance::text AS available
+             FROM reward_plans plan JOIN member_wallet_accounts wallet
+               ON wallet.member_id = plan.member_id AND wallet.market_id = plan.market_id
+            WHERE plan.source_id = $1`,
+          [sale.id],
+        ),
+      ).toEqual([
+        {
+          status: 'CAPPED',
+          earned: '0.0120000000',
+          available: '0.0120000000',
+        },
+      ]);
+    });
   });
 
-  it('leaves a sale recorded above the maximum before D-096 unchanged', async () => {
+  it('follows the package rate for an earlier sale without a store rate', async () => {
     const packageC = await assign('C');
     await sellOnly(packageC);
-    await addRule({ merchantBranchId: shop.branchId, rewardRate: '0.05' });
-    await addRule({ packageReference: 'A', rewardRate: '0.01' });
-    const sale = await bed.sell({ ...shop, packageId: packageC }, 2);
-    // Such a sale can no longer be made, so its stored package is rewritten.
-    await bed.database.pool.query(`
-      ALTER TABLE transactions DISABLE TRIGGER USER;
-      UPDATE transactions SET merchant_package_snapshot =
-        jsonb_set(merchant_package_snapshot, '{packageReference}', '"A"')
-       WHERE id = '${sale.id}';
-      ALTER TABLE transactions ENABLE TRIGGER USER;`);
-    await bed.settle(shop, 1);
-    expect(await credited(sale.id)).toEqual(['0.0500000000']);
-    expect(await nextRates()).toMatchObject({ [sale.number]: '0.0500000000' });
+    await addRule({ packageReference: 'C', rewardRate: '0.03' });
+    const sale = await bed.sell({ ...shop, packageId: packageC }, 3);
+    await addRule({
+      packageReference: 'C',
+      rewardRate: '0.04',
+      effectiveFrom: midnight(1),
+    });
+    await bed.settle(shop, 2, 1);
+    expect(await credited(sale.id)).toEqual(['0.0300000000', '0.0400000000']);
   });
 
   it('labels a rate used for one package and not for another', async () => {
@@ -435,19 +567,33 @@ describe('Store rate package maximum (real PostgreSQL)', () => {
     }
   }
 
-  async function credited(saleId: string) {
-    const found = await bed.rows<{ rate: string }>(
-      `SELECT accrual.applied_rate::text AS rate
+  function credits(saleId: string) {
+    return bed.rows<{ rate: string; amount: string }>(
+      `SELECT accrual.applied_rate::text AS rate, accrual.amount::text AS amount
          FROM reward_daily_accruals accrual
          JOIN reward_plans plan ON plan.id = accrual.reward_plan_id
         WHERE plan.source_id = $1 ORDER BY accrual.market_local_date`,
       [saleId],
     );
-    return found.map((row) => row.rate);
   }
 
-  /** The next daily rate each sale shows in the member wallet. */
-  async function nextRates() {
+  async function credited(saleId: string) {
+    return (await credits(saleId)).map((credit) => credit.rate);
+  }
+
+  function saleTerms(saleId: string) {
+    return bed
+      .rows(
+        `SELECT reward_rate::text AS rate, reward_cap::text AS cap,
+                reward_rule_version_id AS rule
+           FROM transactions WHERE id = $1`,
+        [saleId],
+      )
+      .then(one);
+  }
+
+  /** The next daily credit each sale shows in the member wallet. */
+  async function nextCredits() {
     await bed.database.pool.query(
       `INSERT INTO member_market_preferences (member_id, market_id, is_enabled)
        VALUES ($1, $2, true) ON CONFLICT DO NOTHING`,
@@ -459,8 +605,23 @@ describe('Store rate package maximum (real PostgreSQL)', () => {
       { marketId: shop.market.id, page: 1, pageSize: 20 },
     );
     return Object.fromEntries(
-      items.map((item) => [item.transactionNumber, item.nextCredit?.dailyRate]),
+      items.map(({ transactionNumber, nextCredit }) => [
+        transactionNumber,
+        nextCredit && { rate: nextCredit.dailyRate, amount: nextCredit.amount },
+      ]),
     );
+  }
+
+  /** Runs just after midnight in the market, this many days ago. */
+  async function onDay<T>(daysAgo: number, run: () => Promise<T>): Promise<T> {
+    vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(
+      new Date(midnight(daysAgo).getTime() + 1000),
+    );
+    try {
+      return await run();
+    } finally {
+      vi.useRealTimers();
+    }
   }
 
   function midnight(daysAgo: number) {

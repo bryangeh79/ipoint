@@ -115,7 +115,7 @@ export class AdminRewardController {
   @ApiOperation({
     summary: 'Create a new reward rule version (secured owner command)',
     description:
-      'The Idempotency-Key header and a recorded reason are required. Activation must be at a strictly future market-local 00:00. An optional packageReference or merchantBranchId scopes the rule within the selected market. A store rate needs a RATIO cap above 0 and up to 1 (100% of the purchase). Effective windows are append-only and strictly increasing within each scope.',
+      'The Idempotency-Key header and a recorded reason are required. Activation must be at a strictly future market-local 00:00. An optional packageReference or merchantBranchId scopes the rule within the selected market. A store rate needs a RATIO cap above 0 and up to 1 (100% of the purchase). Effective windows are append-only and strictly increasing within each scope. From its start date a new rate also sets the daily iPoint of earlier sales. iPoint already credited does not change. A new cap applies to new sales only.',
   })
   @ApiResponse({
     status: 201,

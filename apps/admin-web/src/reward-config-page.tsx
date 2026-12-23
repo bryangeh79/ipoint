@@ -386,8 +386,8 @@ export function RewardConfigPage() {
             {rules.some((rule) => rewardAboveMaxNote(rule)) ? (
               <p className="admin-reward-muted">
                 A store rate above the maximum of a package the store sells is
-                not used for that package. Checkout uses the package&apos;s own
-                rate.
+                not used for that package. Checkout and daily iPoint use the
+                package&apos;s own rate.
               </p>
             ) : null}
             <Table aria-label="Reward schedule">
@@ -561,7 +561,11 @@ export function RewardConfigPage() {
                       : 'The highest rate for this store could not be loaded. The server checks it when you submit.'}
                   </p>
                 ) : null}
-                <FormField label="Rate (%/day)" htmlFor="reward-rate">
+                <FormField
+                  label="Rate (%/day)"
+                  htmlFor="reward-rate"
+                  hint={`From the activation date, this also changes the daily iPoint of earlier sales ${forStore ? 'at this store' : 'on this package'}. iPoint already credited does not change.`}
+                >
                   <Input
                     id="reward-rate"
                     aria-label="Rate percent per day"
@@ -578,7 +582,7 @@ export function RewardConfigPage() {
                 <FormField
                   label="Cap per purchase (% of purchase amount)"
                   htmlFor="reward-cap"
-                  hint={`The most iPoint one purchase can earn${forStore ? ', up to 100%' : ''}. Applies to new sales only.`}
+                  hint={`The most iPoint one purchase can earn${forStore ? ', up to 100%' : ''}. A new cap applies to new sales only; earlier sales keep theirs.`}
                 >
                   <Input
                     id="reward-cap"
