@@ -1,54 +1,40 @@
+import {
+  ApiError,
+  type MerchantTransactionPackageDto,
+} from '@ipoint/api-client';
 import { Alert } from '@ipoint/ui';
 import { useEffect, useState } from 'react';
-import { api } from './api/client';
+import { merchantTransactionApi } from './api/client';
 import { trimAmount } from './amount';
 
-export interface ServiceProfile {
-  assignment_id: string;
-  status: string;
-  version_status: string | null;
-  special_percentage_id: string | null;
-  name: string | null;
-  version_rate: string | null;
-  special_rate: string | null;
-}
-
 export interface ServiceProfiles {
-  /** Usable profiles, undefined until the first successful read. */
-  profiles?: ServiceProfile[];
+  /** What the store can sell now, undefined until the first successful read. */
+  profiles?: MerchantTransactionPackageDto[];
   failed: boolean;
   retry: () => void;
 }
 
-/** Active service fee profiles of the branch, shared by both checkouts. */
-export function useServiceProfiles({
-  branchId,
-  marketId,
-}: {
-  branchId: string;
-  marketId: string;
-}): ServiceProfiles {
-  const [profiles, setProfiles] = useState<ServiceProfile[]>();
+/**
+ * Service fee profiles the store can use now, for the owner and for staff who
+ * make sales (D-100). Shared by both checkouts. Another `version` reads the
+ * list again and drops the old one, so a profile that is gone cannot be chosen.
+ */
+export function useServiceProfiles(
+  { branchId, marketId }: { branchId: string; marketId: string },
+  version: number,
+): ServiceProfiles {
+  const [profiles, setProfiles] = useState<MerchantTransactionPackageDto[]>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
-    api
-      .request<{ items: ServiceProfile[] }>(
-        `/merchant/branches/${branchId}/packages`,
-        { marketId },
-      )
+    setProfiles(undefined);
+    setFailed(false);
+    merchantTransactionApi
+      .packages(branchId, marketId)
       .then(({ items }) => {
-        if (active)
-          setProfiles(
-            items.filter(
-              (item) =>
-                item.status === 'ACTIVE' &&
-                (item.version_status === 'ACTIVE' ||
-                  item.special_percentage_id),
-            ),
-          );
+        if (active) setProfiles(items);
       })
       .catch(() => {
         if (active) setFailed(true);
@@ -56,16 +42,37 @@ export function useServiceProfiles({
     return () => {
       active = false;
     };
-  }, [branchId, marketId, attempt]);
+  }, [branchId, marketId, version, attempt]);
 
   return {
     profiles,
     failed,
-    retry: () => {
-      setFailed(false);
-      setAttempt((value) => value + 1);
-    },
+    retry: () => setAttempt((value) => value + 1),
   };
+}
+
+/** The choice as long as the store still offers it and there is one to make. */
+export function chosenProfile(
+  profiles: MerchantTransactionPackageDto[] | undefined,
+  choice: string,
+): string {
+  return profiles &&
+    profiles.length > 1 &&
+    profiles.some(({ id }) => id === choice)
+    ? choice
+    : '';
+}
+
+/** The quote was refused because the profiles on the screen are out of date. */
+export function profilesChanged(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    [
+      'TRANSACTION_PACKAGE_INVALID',
+      'TRANSACTION_PACKAGE_SELECTION_REQUIRED',
+      'TRANSACTION_PACKAGE_MISSING',
+    ].includes(error.body.code ?? '')
+  );
 }
 
 export function ServiceProfileChoices({
@@ -77,7 +84,7 @@ export function ServiceProfileChoices({
   disabled = false,
 }: ServiceProfiles & {
   selected: string;
-  onSelect: (assignmentId: string) => void;
+  onSelect: (id: string) => void;
   disabled?: boolean;
 }) {
   return (
@@ -98,6 +105,19 @@ export function ServiceProfileChoices({
           </button>
         </Alert>
       ) : null}
+      {profiles?.length === 0 ? (
+        <Alert tone="error" title="No active service fee profile">
+          This store cannot record a sale yet. The store owner can resume a
+          profile under Packages, or ask iPoint to assign one.{' '}
+          <button
+            type="button"
+            className="merchant-text-action"
+            onClick={retry}
+          >
+            Check again
+          </button>
+        </Alert>
+      ) : null}
       {profiles?.length === 1 ? (
         <p className="merchant-selected-profile">
           {profileLabel(profiles[0]!)}
@@ -107,13 +127,13 @@ export function ServiceProfileChoices({
         <fieldset className="merchant-profile-choices" disabled={disabled}>
           <legend>Select Service Fee Profile</legend>
           {profiles.map((item) => (
-            <label key={item.assignment_id}>
+            <label key={item.id}>
               <input
                 type="radio"
                 name="profile"
-                value={item.assignment_id}
-                checked={selected === item.assignment_id}
-                onChange={() => onSelect(item.assignment_id)}
+                value={item.id}
+                checked={selected === item.id}
+                onChange={() => onSelect(item.id)}
               />
               {profileLabel(item)}
             </label>
@@ -124,7 +144,6 @@ export function ServiceProfileChoices({
   );
 }
 
-function profileLabel(profile: ServiceProfile) {
-  const rate = profile.version_rate ?? profile.special_rate;
-  return `${profile.name ?? 'Special service fee'}${rate ? ` (${trimAmount(rate)}%)` : ''}`;
+function profileLabel({ name, rate }: MerchantTransactionPackageDto) {
+  return `${name} (${trimAmount(rate)}%)`;
 }

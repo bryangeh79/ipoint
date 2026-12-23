@@ -42,7 +42,12 @@ import {
 } from './unfinished-sales';
 import { MobileCheckout } from './mobile-checkout';
 import { QrCamera } from './qr-camera';
-import { ServiceProfileChoices, useServiceProfiles } from './service-profiles';
+import {
+  ServiceProfileChoices,
+  chosenProfile,
+  profilesChanged,
+  useServiceProfiles,
+} from './service-profiles';
 
 interface MerchantContext {
   branchId: string;
@@ -103,6 +108,8 @@ export function TransactionsPage({
     unfinishedSales(context.branchId),
   );
   const [notRecorded, setNotRecorded] = useState(false);
+  /** Goes up when the server says the shown fee profiles are out of date. */
+  const [profilesVersion, setProfilesVersion] = useState(0);
 
   const [history, setHistory] = useState<MerchantTransactionListPageDto>();
   const [historyError, setHistoryError] = useState<unknown>();
@@ -228,8 +235,13 @@ export function TransactionsPage({
       });
       setView({ name: 'preview', preview });
     } catch (caught) {
-      // Keep the key: a failed attempt replays with the same key.
       setError(caught);
+      if (profilesChanged(caught)) {
+        // Another profile is another quote, so it gets another key.
+        setAttemptKey(undefined);
+        setProfilesVersion((value) => value + 1);
+      }
+      // Otherwise keep the key: a failed attempt replays with the same key.
     }
   };
 
@@ -352,6 +364,11 @@ export function TransactionsPage({
         scanFirst ? (
           <MobileCheckout
             context={context}
+            profilesVersion={profilesVersion}
+            onPackageChange={() => {
+              setAttemptKey(undefined);
+              setError(undefined);
+            }}
             error={error ? <ErrorAlert error={error} /> : null}
             onSubmit={submitPreview}
             onBack={() => setView({ name: 'history' })}
@@ -363,6 +380,7 @@ export function TransactionsPage({
         ) : (
           <FormView
             context={context}
+            profilesVersion={profilesVersion}
             error={error}
             notice={notice}
             draft={draft}
@@ -548,6 +566,7 @@ function HistoryView(props: {
 
 function FormView(props: {
   context: MerchantContext;
+  profilesVersion: number;
   error?: unknown;
   notice: string;
   draft?: CheckoutDraft;
@@ -559,16 +578,13 @@ function FormView(props: {
   const [token, setToken] = useState(draft?.memberQrToken ?? '');
   const [camera, setCamera] = useState(false);
   const [pending, setPending] = useState(false);
-  const serviceProfiles = useServiceProfiles(props.context);
+  const serviceProfiles = useServiceProfiles(
+    props.context,
+    props.profilesVersion,
+  );
   const { profiles, failed } = serviceProfiles;
   const [choice, setChoice] = useState(draft?.packageId ?? '');
-  // A choice counts only while the branch still offers it.
-  const selected =
-    profiles &&
-    profiles.length > 1 &&
-    profiles.some((item) => item.assignment_id === choice)
-      ? choice
-      : '';
+  const selected = chosenProfile(profiles, choice);
   const canPreview = failed || profiles?.length === 1 || Boolean(selected);
   return (
     <>
@@ -604,24 +620,11 @@ function FormView(props: {
             {...serviceProfiles}
             selected={selected}
             disabled={pending}
-            onSelect={(assignmentId) => {
-              setChoice(assignmentId);
+            onSelect={(id) => {
+              setChoice(id);
               props.onPackageChange();
             }}
           />
-          {profiles?.length === 0 && !failed ? (
-            <Alert tone="error" title="No active service fee profile">
-              This store cannot record a sale yet. Resume a profile under
-              Packages, or ask iPoint to assign one.{' '}
-              <button
-                type="button"
-                className="merchant-text-action"
-                onClick={serviceProfiles.retry}
-              >
-                Check again
-              </button>
-            </Alert>
-          ) : null}
           <div className="merchant-form-grid">
             <Field
               name="amount"
@@ -1076,6 +1079,11 @@ const packageRateMissing = {
   detail:
     'This service fee profile has no iPoint rate yet, so the sale cannot be recorded. Contact iPoint to set it up.',
 };
+const profilesOutdated = {
+  title: 'Check the service fee profile',
+  detail:
+    'The service fee profiles of this store changed, so there is no quote yet. Check the profile, then preview again.',
+};
 const LIMITS_CHANGED = 'TRANSACTION_QUOTE_LIMITS_CHANGED';
 /** Refusals the cashier can act on, by API code. */
 const checkoutErrors: Record<string, { title: string; detail: string }> = {
@@ -1094,6 +1102,8 @@ const checkoutErrors: Record<string, { title: string; detail: string }> = {
     detail:
       'The sale limits changed after this quote and no longer allow this amount. No sale was recorded.',
   },
+  TRANSACTION_PACKAGE_INVALID: profilesOutdated,
+  TRANSACTION_PACKAGE_SELECTION_REQUIRED: profilesOutdated,
   TRANSACTION_PACKAGE_REWARD_RATE_MISSING: packageRateMissing,
   TRANSACTION_REWARD_RULE_MISSING: packageRateMissing,
 };

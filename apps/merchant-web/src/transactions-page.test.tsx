@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   preview: vi.fn(),
   lookupMember: vi.fn(),
   confirm: vi.fn(),
+  packages: vi.fn(),
   api: {
     tokens: undefined as unknown,
     request: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock('./api/client', () => ({
     preview: mocks.preview,
     lookupMember: mocks.lookupMember,
     confirm: mocks.confirm,
+    packages: mocks.packages,
   },
 }));
 
@@ -168,11 +170,10 @@ const MOCK_CONFIRM: MerchantTransactionConfirmDto = {
 };
 
 const profile = (id: string, name: string, rate: string) => ({
-  assignment_id: id,
+  id,
   name,
-  status: 'ACTIVE',
-  version_status: 'ACTIVE',
-  version_rate: rate,
+  rate,
+  isDefault: id === 'standard',
 });
 const STANDARD = profile('standard', 'Standard', '10.00');
 const PREMIUM = profile('premium', 'Premium', '15.00');
@@ -205,7 +206,8 @@ describe('TransactionsPage', () => {
     window.localStorage.clear();
     user = userEvent.setup();
     listMock.mockResolvedValue(MOCK_HISTORY);
-    mocks.api.request.mockReset().mockResolvedValue({ items: [STANDARD] });
+    mocks.packages.mockReset().mockResolvedValue({ items: [STANDARD] });
+    previewMock.mockReset();
     previewMock.mockResolvedValue(MOCK_PREVIEW);
     confirmMock.mockResolvedValue(MOCK_CONFIRM);
     detailMock.mockResolvedValue(MOCK_CONFIRM.receiptData);
@@ -243,24 +245,7 @@ describe('TransactionsPage', () => {
   });
 
   it('keeps the amount-first flow with exact amounts and explicit member identification on phones', async () => {
-    mocks.api.request.mockResolvedValueOnce({
-      items: [
-        {
-          assignment_id: 'standard',
-          name: 'Standard',
-          status: 'ACTIVE',
-          version_status: 'ACTIVE',
-          version_rate: '10.00',
-        },
-        {
-          assignment_id: 'premium',
-          name: 'Premium',
-          status: 'ACTIVE',
-          version_status: 'ACTIVE',
-          version_rate: '15.00',
-        },
-      ],
-    });
+    mocks.packages.mockResolvedValueOnce({ items: [STANDARD, PREMIUM] });
     render(<TransactionsPage context={CONTEXT} mobile startCheckout />);
     await user.click(
       screen.getByRole('button', { name: 'Enter amount first' }),
@@ -298,7 +283,6 @@ describe('TransactionsPage', () => {
   });
 
   it('identifies a member before showing the keypad and clears that identity on rescan', async () => {
-    mocks.api.request.mockResolvedValueOnce({ items: [] });
     render(<TransactionsPage context={CONTEXT} mobile startCheckout />);
     expect(screen.queryByLabelText('Enter Amount')).not.toBeInTheDocument();
     await user.type(screen.getByLabelText('Member QR token'), 'first-qr');
@@ -848,7 +832,7 @@ describe('TransactionsPage', () => {
     }
 
     async function quoteStandard() {
-      mocks.api.request.mockResolvedValue({ items: [STANDARD, PREMIUM] });
+      mocks.packages.mockResolvedValue({ items: [STANDARD, PREMIUM] });
       await openForm();
       await user.click(
         await screen.findByRole('radio', { name: 'Standard (10%)' }),
@@ -869,15 +853,8 @@ describe('TransactionsPage', () => {
       ).not.toBeInTheDocument();
     });
 
-    it('requires a choice and ignores paused or retired profiles', async () => {
-      mocks.api.request.mockResolvedValue({
-        items: [
-          STANDARD,
-          PREMIUM,
-          { ...profile('paused', 'Paused', '5'), status: 'PAUSED' },
-          { ...profile('old', 'Old', '5'), version_status: 'RETIRED' },
-        ],
-      });
+    it('requires a choice when there are several', async () => {
+      mocks.packages.mockResolvedValue({ items: [STANDARD, PREMIUM] });
       await openForm();
       expect(await screen.findAllByRole('radio')).toHaveLength(2);
       expect(previewButton()).toBeDisabled();
@@ -937,7 +914,7 @@ describe('TransactionsPage', () => {
     });
 
     it('locks the choice while quoting and uses a new key after a failed quote', async () => {
-      mocks.api.request.mockResolvedValue({ items: [STANDARD, PREMIUM] });
+      mocks.packages.mockResolvedValue({ items: [STANDARD, PREMIUM] });
       let fail: (error: unknown) => void = () => {};
       previewMock.mockReturnValueOnce(
         new Promise((_, reject) => {
@@ -961,7 +938,7 @@ describe('TransactionsPage', () => {
     });
 
     it('explains a missing active profile and can check again', async () => {
-      mocks.api.request.mockResolvedValueOnce({ items: [] });
+      mocks.packages.mockResolvedValueOnce({ items: [] });
       await openForm();
       expect(
         await screen.findByText('No active service fee profile'),
@@ -972,8 +949,62 @@ describe('TransactionsPage', () => {
       expect(previewButton()).toBeEnabled();
     });
 
+    it.each([false, true])(
+      'reads the profiles again when the chosen one is gone (phone: %s)',
+      async (mobile) => {
+        mocks.packages.mockResolvedValueOnce({ items: [STANDARD, PREMIUM] });
+        previewMock.mockRejectedValueOnce(
+          new ApiError(400, { code: 'TRANSACTION_PACKAGE_INVALID' }),
+        );
+        if (mobile) {
+          render(<TransactionsPage context={CONTEXT} mobile startCheckout />);
+          await user.type(screen.getByLabelText('Member QR token'), 'qr-1');
+          await user.click(
+            screen.getByRole('button', { name: 'Identify member' }),
+          );
+          await user.type(await screen.findByLabelText('Enter Amount'), '20');
+        } else await openForm();
+        await user.click(
+          await screen.findByRole('radio', { name: 'Premium (15%)' }),
+        );
+        const THIRD = profile('third', 'Third', '7.500000');
+        mocks.packages.mockResolvedValueOnce({ items: [STANDARD, THIRD] });
+        await user.click(previewButton());
+        expect(
+          await screen.findByRole('radio', { name: 'Third (7.5%)' }),
+        ).not.toBeChecked();
+        expect(
+          screen.getByText('Check the service fee profile'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/Premium/)).toBeNull();
+        expect(previewButton()).toBeDisabled();
+        await user.click(screen.getByRole('radio', { name: 'Third (7.5%)' }));
+        await user.click(previewButton());
+        await screen.findByTestId('transaction-preview-quote');
+        expect(packageOf(1)).toBe('third');
+        expect(keyOf(1)).not.toBe(keyOf(0));
+      },
+    );
+
+    it('explains a missing profile on the phone too', async () => {
+      mocks.packages.mockResolvedValueOnce({ items: [] });
+      render(<TransactionsPage context={CONTEXT} mobile startCheckout />);
+      await user.click(
+        screen.getByRole('button', { name: 'Enter amount first' }),
+      );
+      await user.click(screen.getByRole('button', { name: '8' }));
+      expect(
+        await screen.findByText('No active service fee profile'),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Scan Member QR' }),
+      ).toBeDisabled();
+      await user.click(screen.getByRole('button', { name: 'Check again' }));
+      expect(await screen.findByText('Standard (10%)')).toBeInTheDocument();
+    });
+
     it('explains a failed profile read, offers retry and leaves the check to the server', async () => {
-      mocks.api.request.mockRejectedValueOnce(
+      mocks.packages.mockRejectedValueOnce(
         new ApiError(0, { message: 'Network failure' }),
       );
       await openForm();

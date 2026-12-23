@@ -7,19 +7,27 @@ import { ArrowLeft, Delete, ScanLine } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { merchantTransactionApi } from './api/client';
 import { QrCamera } from './qr-camera';
-import { ServiceProfileChoices, useServiceProfiles } from './service-profiles';
+import {
+  ServiceProfileChoices,
+  chosenProfile,
+  useServiceProfiles,
+} from './service-profiles';
 
 const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'delete'];
 const amountPattern = /^[0-9]+(?:\.[0-9]+)?$/;
 
 export function MobileCheckout({
   context,
+  profilesVersion,
+  onPackageChange,
   error,
   onSubmit,
   onBack,
   onRescan,
 }: {
   context: { branchId: string; marketId: string };
+  profilesVersion: number;
+  onPackageChange: () => void;
   error: ReactNode;
   onSubmit: (data: FormData) => Promise<void>;
   onBack: () => void;
@@ -34,17 +42,17 @@ export function MobileCheckout({
   const [lookupError, setLookupError] = useState<unknown>();
   const lookingUp = useRef(false);
   const [lookupPending, setLookupPending] = useState(false);
-  const serviceProfiles = useServiceProfiles(context);
+  const serviceProfiles = useServiceProfiles(context, profilesVersion);
   const { profiles, failed: profileFailed } = serviceProfiles;
-  const [selected, setSelected] = useState('');
+  const [choice, setChoice] = useState('');
+  const selected = chosenProfile(profiles, choice);
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const canNext =
     amount.length <= 50 &&
     amountPattern.test(amount) &&
     /[1-9]/.test(amount) &&
-    (profileFailed ||
-      (profiles !== undefined && (profiles.length < 2 || Boolean(selected))));
+    (profileFailed || profiles?.length === 1 || Boolean(selected));
 
   const updateAmount = (value: string) => {
     if (value.length <= 50 && /^[0-9]*\.?[0-9]*$/.test(value)) setAmount(value);
@@ -231,7 +239,11 @@ export function MobileCheckout({
           <ServiceProfileChoices
             {...serviceProfiles}
             selected={selected}
-            onSelect={setSelected}
+            disabled={pending}
+            onSelect={(id) => {
+              setChoice(id);
+              onPackageChange();
+            }}
           />
           <FormField label="Enter Amount" htmlFor="merchant-sale-amount">
             <Input
