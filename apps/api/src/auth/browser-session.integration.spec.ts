@@ -22,6 +22,7 @@ import { TransactionCommissionOutboxWorker } from '../transaction/transaction-co
 import { AUTH_RATE_LIMITER } from './auth.constants.js';
 import { AuthService } from './auth.service.js';
 import type { BrowserSurface } from './browser-session.js';
+import { PasswordHasher } from './password-hasher.js';
 import type { InMemoryRateLimiter } from './rate-limit.port.js';
 
 const databaseUrl = process.env['DATABASE_URL'];
@@ -254,6 +255,81 @@ describe.skipIf(!databaseUrl)('Member and merchant web sign-in', () => {
   });
 
   // Every request here comes from one network address, as in a store's Wi-Fi.
+  describe('password limit per network address', () => {
+    const wrong = 'Wrong-Synthetic-Password-1!';
+
+    const limit = () => config.authLoginIpRateLimitCount;
+    const emailLimit = () => config.authLoginEmailRateLimitCount;
+
+    async function attempt(email: string, secret = password) {
+      const response = await post('member', 'login').send({
+        email,
+        password: secret,
+      });
+      return response.status;
+    }
+
+    /** Each guess names another email, so only the address limit can stop it. */
+    async function guess(times: number) {
+      const statuses: number[] = [];
+      for (let index = 0; index < times; index += 1)
+        statuses.push(await attempt(`${randomUUID()}@example.com`, wrong));
+      return statuses;
+    }
+
+    it('lets more people sign in from one address than the limit of failures', async () => {
+      for (let index = 0; index < limit() + 2; index += 1)
+        expect(await attempt((await createAccount()).email)).toBe(200);
+    });
+
+    it('counts failures and does not let a success clear them', async () => {
+      expect(await guess(limit() - 1)).toEqual(
+        Array.from({ length: limit() - 1 }, () => 401),
+      );
+      expect(await attempt(account.email)).toBe(200);
+      expect(await attempt(account.email)).toBe(200);
+      expect(await guess(2)).toEqual([401, 429]);
+      expect(await attempt(account.email)).toBe(429);
+    });
+
+    it('checks no more guesses than the limit when they arrive together', async () => {
+      const verify = vi.spyOn(PasswordHasher.prototype, 'verify');
+      const others = await Promise.all(
+        Array.from({ length: limit() + 15 }, () => createAccount()),
+      );
+      verify.mockClear();
+      const statuses = await Promise.all(
+        others.map((other) => attempt(other.email, wrong)),
+      );
+      expect(statuses.filter((status) => status === 401)).toHaveLength(limit());
+      expect(statuses.filter((status) => status === 429)).toHaveLength(15);
+      expect(verify).toHaveBeenCalledTimes(limit());
+      expect(await attempt(account.email)).toBe(429);
+    });
+
+    it('still counts the right password of a suspended account', async () => {
+      await database.pool.query(
+        `UPDATE accounts SET status = 'SUSPENDED' WHERE id = $1`,
+        [account.id],
+      );
+      expect(await attempt(account.email)).toBe(401);
+      expect(await guess(limit())).toEqual([
+        ...Array.from({ length: limit() - 1 }, () => 401),
+        429,
+      ]);
+    });
+
+    it('keeps the limit per email, successes included', async () => {
+      const statuses: number[] = [];
+      for (let index = 0; index <= emailLimit(); index += 1)
+        statuses.push(await attempt(account.email));
+      expect(statuses).toEqual([
+        ...Array.from({ length: emailLimit() }, () => 200),
+        429,
+      ]);
+    });
+  });
+
   describe('renewal limit', () => {
     const limit = 30;
 

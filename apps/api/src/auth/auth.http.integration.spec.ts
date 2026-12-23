@@ -236,9 +236,7 @@ describe.skipIf(!databaseUrl)('Auth HTTP integration', () => {
   });
 
   beforeEach(() => {
-    (
-      rateLimiter as unknown as { buckets?: Map<string, unknown> }
-    ).buckets?.clear();
+    rateLimiter.clear();
   });
 
   afterAll(async () => {

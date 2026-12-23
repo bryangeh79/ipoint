@@ -261,18 +261,26 @@ export class AuthService {
     metadata: RequestMetadata,
   ): Promise<PasswordIdentity> {
     const normalizedEmail = email.trim().toLowerCase();
-    await this.enforceCompositeRateLimit([
-      [
-        `login:email:${normalizedEmail}`,
-        this.settings.loginEmailRateLimitCount,
-        this.settings.loginEmailRateLimitWindowSeconds,
-      ],
-      [
-        `login:ip:${metadata.ipAddress ?? 'unknown'}`,
+    await this.enforceRateLimit(
+      `login:email:${normalizedEmail}`,
+      this.settings.loginEmailRateLimitCount,
+      this.settings.loginEmailRateLimitWindowSeconds,
+    );
+    // Every attempt takes a use before the password is checked, so guesses
+    // sent together cannot pass the limit. Only a success gives its own back:
+    // people behind one address do not block each other, and nobody clears
+    // earlier failures by signing in to their own account (D-099).
+    const addressKeys = [`login:ip:${metadata.ipAddress ?? 'unknown'}`];
+    const attempt = randomUUID();
+    if (
+      !(await this.rateLimiter.reserve(
+        addressKeys,
+        attempt,
         this.settings.loginIpRateLimitCount,
         this.settings.loginIpRateLimitWindowSeconds,
-      ],
-    ]);
+      ))
+    )
+      throw new AuthError('AUTH_RATE_LIMITED', 'Too many requests.');
     const identity = await this.store.findPasswordIdentity(normalizedEmail);
     const valid = identity
       ? await this.passwordHasher.verify(password, identity.secretHash)
@@ -290,6 +298,7 @@ export class AuthService {
       );
     }
     this.assertLoginAllowed(identity.status, identity.memberStatus);
+    await this.rateLimiter.release(addressKeys, attempt);
     return identity;
   }
 

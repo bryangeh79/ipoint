@@ -78,7 +78,7 @@ This mixing of conventions is a known artifact.
 | ------------------ | ------------------------------------ |
 | **Authentication** | None                                 |
 | **Idempotent**     | No (creates unique session per call) |
-| **Rate Limit**     | Composite: email-based + IP-based    |
+| **Rate Limit**     | Email-based + IP-based, see 6.2      |
 
 **Request Body** (`loginSchema` — strict object):
 
@@ -179,6 +179,7 @@ These endpoints keep the refresh token in an HttpOnly cookie. It is never part o
 - **Other websites:** calls that do not come from the app's own pages get `403 AUTH_ORIGIN_REJECTED`. In production the web app and the API must share one origin. Outside production, web apps on `localhost` or `127.0.0.1` may use another port.
 - **Rotation:** each renewal replaces the token. Tabs that present the same token within 30 seconds each receive a session of the same sign-in. A later replay ends the whole sign-in with `SESSION_REUSE_DETECTED`. A renewed access token keeps working until it expires or the sign-in ends.
 - **Ending:** logout ends every tab. Password reset, account suspension and member suspension or closure end it as well, including a renewal that runs at the same moment.
+- **Limit of `refresh`:** per sign-in while the cookie can still renew, otherwise per network address. See 6.2.
 - **Errors of `refresh`:** `401` means signed out and removes the cookie. `429 AUTH_RATE_LIMITED` keeps the cookie, so the client can try again.
 
 ---
@@ -594,25 +595,36 @@ All errors are returned in the following envelope:
 
 ### 6.1 Bucket Configuration
 
-| Scope                  | Key Pattern                    | Limit                                     | Window                                     | Enforced By                           |
-| ---------------------- | ------------------------------ | ----------------------------------------- | ------------------------------------------ | ------------------------------------- |
-| Login (email)          | `login:email:<email>`          | `loginEmailRateLimitCount` (configurable) | `loginEmailRateLimitWindowSeconds`         | `AuthService.login()`                 |
-| Login (IP)             | `login:ip:<ip>`                | `loginIpRateLimitCount`                   | `loginIpRateLimitWindowSeconds`            | `AuthService.login()`                 |
-| Refresh (IP)           | `refresh:<ip>`                 | 30                                        | 60s                                        | `AuthService.rotateRefreshToken()`    |
-| Registration (email)   | `registration:email:<email>`   | `registrationEmailRateLimitCount`         | `registrationEmailRateLimitWindowSeconds`  | `AuthService.initiateRegistration()`  |
-| Registration (IP)      | `registration:ip:<ip>`         | `registrationIpRateLimitCount`            | `registrationIpRateLimitWindowSeconds`     | `AuthService.initiateRegistration()`  |
-| Password Reset (email) | `password-reset:email:<email>` | `passwordResetEmailRateLimitCount`        | `passwordResetEmailRateLimitWindowSeconds` | `AuthService.initiatePasswordReset()` |
-| Password Reset (IP)    | `password-reset:ip:<ip>`       | `passwordResetIpRateLimitCount`           | `passwordResetIpRateLimitWindowSeconds`    | `AuthService.initiatePasswordReset()` |
-| Generic OTP (IP+dest)  | `otp:<purpose>:<ip>:<dest>`    | 5                                         | 3600s                                      | `AuthService.issueOtp()`              |
-| OTP Resend Cooldown    | N/A (OTP record field)         | 1                                         | `otpResendCooldownSeconds` (default 60s)   | `AuthService.resendRegistrationOtp()` |
+| Scope                  | Key Pattern                    | Limit                                     | Window                                        | Enforced By                                                              |
+| ---------------------- | ------------------------------ | ----------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------ |
+| Login (email)          | `login:email:<email>`          | `loginEmailRateLimitCount` (configurable) | `loginEmailRateLimitWindowSeconds`            | `AuthService.login()`                                                    |
+| Login (IP)             | `login:ip:<ip>`                | `loginIpRateLimitCount`; failures only    | `loginIpRateLimitWindowSeconds`               | `AuthService.login()`                                                    |
+| Refresh (IP)           | `refresh:<ip>`                 | `AUTH_REFRESH_RATE_LIMIT_COUNT` (30)      | `AUTH_REFRESH_RATE_LIMIT_WINDOW_SECONDS` (60) | `AuthService.rotateRefreshToken()`; browser renewals that cannot succeed |
+| Refresh (sign-in)      | `refresh:sign-in:<family>`     | Same as Refresh (IP)                      | Same as Refresh (IP)                          | `AuthService.refreshBrowser()`                                           |
+| Registration (email)   | `registration:email:<email>`   | `registrationEmailRateLimitCount`         | `registrationEmailRateLimitWindowSeconds`     | `AuthService.initiateRegistration()`                                     |
+| Registration (IP)      | `registration:ip:<ip>`         | `registrationIpRateLimitCount`            | `registrationIpRateLimitWindowSeconds`        | `AuthService.initiateRegistration()`                                     |
+| Password Reset (email) | `password-reset:email:<email>` | `passwordResetEmailRateLimitCount`        | `passwordResetEmailRateLimitWindowSeconds`    | `AuthService.initiatePasswordReset()`                                    |
+| Password Reset (IP)    | `password-reset:ip:<ip>`       | `passwordResetIpRateLimitCount`           | `passwordResetIpRateLimitWindowSeconds`       | `AuthService.initiatePasswordReset()`                                    |
+| Generic OTP (IP+dest)  | `otp:<purpose>:<ip>:<dest>`    | 5                                         | 3600s                                         | `AuthService.issueOtp()`                                                 |
+| OTP Resend Cooldown    | N/A (OTP record field)         | 1                                         | `otpResendCooldownSeconds` (default 60s)      | `AuthService.resendRegistrationOtp()`                                    |
 
 ### 6.2 Composite Rate Limiting
 
 Login, registration, and password-reset initiation apply **composite** rate limits: ALL buckets must be under their limit. If any bucket is exceeded, the operation is denied with `AUTH_RATE_LIMITED`.
 
+**Login (D-099).** This applies to `/auth/login`, its aliases and the browser sign-in:
+
+- The email bucket counts every attempt, successful ones included.
+- The IP bucket keeps failures only. Each attempt takes a use before the password is checked. A success gives back its own use and no other, so signing in to one account does not clear earlier failures.
+- Guesses that arrive together cannot pass the limit. For the same reason, more sign-ins than the limit at the same moment from one address can get `429`, also with the right password. They succeed on a later try.
+- The right password of an account that may not sign in counts as a failure.
+- The Admin authenticator endpoints under `/auth/admin` have their own limits, which are unchanged.
+
+**Browser renewal (D-098).** `/auth/browser/{app}/refresh` counts a cookie that can still renew against its own sign-in, all tabs together. An unknown, signed-out or expired cookie counts against the IP bucket, which it shares with `/auth/refresh`. People behind one address therefore do not use up each other's renewals.
+
 ### 6.3 Implementation Note
 
-The current implementation uses `InMemoryRateLimiter` (single-process, local map). As documented in `auth/README.md`, this is a **development/test baseline only**. Production deployment requires binding `AUTH_RATE_LIMITER` to a distributed implementation (e.g., Redis).
+Tests use `InMemoryRateLimiter`. Every other environment uses `RedisRateLimiter`, which all API instances share. While Redis cannot be reached, each instance applies the same limits on its own.
 
 ---
 
@@ -681,7 +693,6 @@ This mixing of conventions across response types is a known artifact. A decision
 | Item                           | Clarification Needed                                                                                                  |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
 | OTP resend cooldown rate limit | Returns `AUTH_OTP_COOLDOWN` (429) but the cooldown window is per-OTP-record, not a traditional sliding-window counter |
-| Refresh token rate limit       | 30 req/60s is hardcoded in `rotateRefreshToken()`; not configurable via `AuthSettings`                                |
 | Generic OTP issue rate limit   | 5 req/3600s is hardcoded in `issueOtp()`; not configurable via `AuthSettings`                                         |
 
 ### 8.6 Field Naming: Task Spec vs Actual Code
@@ -794,7 +805,7 @@ The following decisions apply as of P2-S4 acceptance (2026-07-18).
 
 3. **Neutral email response for password reset**: `initiatePasswordReset()` returns a `202` with a valid OTP even for unknown emails. The OTP cannot be verified without access to the email, but the `development_code` in test/dev would expose a valid code. Should the development code be suppressed for unknown email password-reset requests?
 
-4. **Refresh rate limit hardcoding**: The 30 req/60s limit for `rotateRefreshToken()` is hardcoded in the service rather than configured via `AuthSettings`. Should this be made configurable?
+4. **Refresh rate limit hardcoding**: Resolved. `AUTH_REFRESH_RATE_LIMIT_COUNT` and `AUTH_REFRESH_RATE_LIMIT_WINDOW_SECONDS` set it.
 
 5. **Generic OTP rate limit hardcoding**: The 5 req/3600s limit for `issueOtp()` is hardcoded. Should this be made configurable?
 

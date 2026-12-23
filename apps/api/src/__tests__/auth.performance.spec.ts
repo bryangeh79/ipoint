@@ -228,11 +228,8 @@ describe.skipIf(!databaseUrl)('Auth Performance Baseline', () => {
   });
 
   beforeEach(() => {
-    // Clear rate limiter buckets to avoid test-to-test interference
-    const buckets = (
-      rateLimiter as unknown as { buckets?: Map<string, unknown> }
-    ).buckets;
-    if (buckets) buckets.clear();
+    // Clear the rate limiter to avoid test-to-test interference
+    rateLimiter.clear();
   });
 
   afterAll(async () => {
