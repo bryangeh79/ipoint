@@ -27,6 +27,7 @@ import {
 } from 'react';
 import { api } from './api/client';
 import { trimAmount } from './amount';
+import { StoreListingStatus, type StoreListingPage } from './store-listing';
 
 type Context = { branchId: string; marketId: string };
 const labels: Record<StorefrontKind, string> = {
@@ -68,7 +69,13 @@ function useListing<T>(path: string, marketId: string) {
   return { data, error, reload };
 }
 
-export function StorefrontPage({ context }: { context: Context }) {
+export function StorefrontPage({
+  context,
+  onNavigate,
+}: {
+  context: Context;
+  onNavigate: (page: StoreListingPage) => void;
+}) {
   const id = useId();
   const { branchId, marketId } = context;
   const path = `/merchant/branches/${branchId}/storefront`;
@@ -77,6 +84,7 @@ export function StorefrontPage({ context }: { context: Context }) {
   const [revision, setRevision] = useState<MerchantStorefrontItemDto>();
   const [preview, setPreview] = useState<{ id: string; source: string }>();
   const [formVersion, setFormVersion] = useState(0);
+  const [saves, setSaves] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{
     tone: 'success' | 'error';
@@ -92,6 +100,7 @@ export function StorefrontPage({ context }: { context: Context }) {
       if (success) {
         setMessage({ tone: 'success', text: success });
         listing.reload();
+        setSaves((value) => value + 1);
       }
     } catch (caught) {
       setMessage({ tone: 'error', text: describeApiError(caught).detail });
@@ -124,6 +133,13 @@ export function StorefrontPage({ context }: { context: Context }) {
       <PageHeader
         title="Store content"
         description="Manage the images, products and promotions on your member-facing store page."
+      />
+      {/* Removing approved content can change the listing, so check again. */}
+      <StoreListingStatus
+        key={saves}
+        context={context}
+        currentPage="ads"
+        onNavigate={onNavigate}
       />
       {message ? <Alert tone={message.tone}>{message.text}</Alert> : null}
       <Card>

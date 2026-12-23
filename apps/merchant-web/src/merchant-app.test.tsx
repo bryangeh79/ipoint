@@ -84,6 +84,14 @@ describe('MerchantApp navigation', () => {
       if (path.endsWith('/packages')) {
         return Promise.resolve({ items: [] });
       }
+      if (path.endsWith('/listing')) {
+        return Promise.resolve({
+          is_listed: true,
+          visible_to_members: true,
+          can_be_listed: false,
+          reasons: [],
+        });
+      }
       return Promise.resolve({ available_balance: '0' });
     });
   });
@@ -106,6 +114,27 @@ describe('MerchantApp navigation', () => {
         .getAllByRole('link', { hidden: true })
         .map((tab) => tab.textContent),
     ).toEqual(['Home', 'Transaction', 'Wallet', 'Ads', 'More']);
+  });
+
+  it('keeps the overview and scanning when only the listing check fails', async () => {
+    const answer = requestMock.getMockImplementation() as (
+      path: string,
+    ) => Promise<unknown>;
+    requestMock.mockImplementation((path: string) =>
+      path.endsWith('/listing')
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : answer(path),
+    );
+    render(<MerchantApp />);
+    expect(
+      await screen.findByText(
+        'We could not check whether members can find your store.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('MCP available')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Scan Member QR' }),
+    ).toBeEnabled();
   });
 
   it('labels Access with the loaded merchant artifact', async () => {

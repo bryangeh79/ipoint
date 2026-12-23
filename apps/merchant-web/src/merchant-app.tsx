@@ -51,6 +51,7 @@ import ipointIcon from './assets/ipoint-icon.png';
 import { MerchantIndustryFields } from './merchant-industry-fields';
 import { StorefrontPage, WalletTopups } from './merchant-commerce';
 import { useMerchantMobile } from './mobile';
+import { StoreListingStatus } from './store-listing';
 import { TransactionsPage } from './transactions-page';
 
 type MerchantPage =
@@ -235,7 +236,11 @@ function MerchantPageView(props: {
       return <McpPage context={props.context} mobile={props.mobile} />;
     case 'ads':
       return (
-        <StorefrontPage key={props.context.branchId} context={props.context} />
+        <StorefrontPage
+          key={props.context.branchId}
+          context={props.context}
+          onNavigate={props.onNavigate}
+        />
       );
     case 'more':
       return <MerchantMore onNavigate={props.onNavigate} />;
@@ -739,6 +744,11 @@ function OverviewPage({
                 value={display(data.mcp.available_balance, '0')}
               />
             </div>
+            <StoreListingStatus
+              context={context}
+              storeStatus={storeStatus(data.application, data.profile)}
+              onNavigate={onNavigate}
+            />
             <Card>
               <SectionHeading title="Activation evidence" />
               <JsonDetails value={data} />
@@ -748,6 +758,14 @@ function OverviewPage({
       }
     </ResourceBoundary>
   );
+}
+
+function storeStatus(
+  application: JsonRecord,
+  profile: JsonRecord,
+): string | undefined {
+  const status = application.operational_status ?? profile.operational_status;
+  return typeof status === 'string' ? status : undefined;
 }
 
 function MobileOverview({
@@ -773,10 +791,8 @@ function MobileOverview({
     () => merchantTransactionApi.list({ branchId: context.branchId, limit: 3 }),
     [context.branchId],
   );
-  const status = display(
-    application.operational_status ?? profile.operational_status,
-    'Unknown',
-  );
+  const operationalStatus = storeStatus(application, profile);
+  const status = display(operationalStatus, 'Unknown');
   const balance = display(mcp.available_balance);
   const ready = status === 'ACTIVE';
   return (
@@ -823,6 +839,11 @@ function MobileOverview({
         </div>
         {ready ? <CircleCheck size={25} aria-hidden="true" /> : null}
       </Card>
+      <StoreListingStatus
+        context={context}
+        storeStatus={operationalStatus}
+        onNavigate={onNavigate}
+      />
       <button
         type="button"
         className="merchant-home-balance"

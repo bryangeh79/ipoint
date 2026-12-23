@@ -105,6 +105,59 @@
   margin: 0;
 }
 
+.merchant-listing {
+  display: grid;
+  gap: var(--ip-space-1);
+  margin-bottom: var(--ip-space-4);
+  overflow-wrap: anywhere;
+}
+
+.merchant-home .merchant-listing,
+.merchant-commerce .merchant-listing {
+  margin-bottom: 0;
+}
+
+.merchant-listing--visible {
+  color: var(--ip-color-primary-active);
+  background: var(--ip-color-success-soft);
+}
+
+.merchant-listing h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--ip-space-1);
+  margin: 0;
+  font-size: var(--ip-font-size-h3);
+}
+
+.merchant-listing p {
+  margin: 0;
+}
+
+.merchant-listing > .ip-button {
+  justify-self: start;
+}
+
+.merchant-listing ul {
+  display: grid;
+  gap: var(--ip-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.merchant-listing li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ip-space-1);
+}
+
+.merchant-listing li span {
+  flex: 1 1 16rem;
+}
+
 .merchant-commerce,
 .merchant-commerce-form,
 .merchant-commerce-row {
