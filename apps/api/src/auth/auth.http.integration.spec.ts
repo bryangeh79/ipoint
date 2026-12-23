@@ -612,21 +612,32 @@ describe.skipIf(!databaseUrl)('Auth HTTP integration', () => {
         .post('/api/v1/auth/registration/complete')
         .send({ otp_id: otp.otp_id, idempotency_key: randomUUID() })
         .expect(409);
-      const referrals = await database.db.select().from(memberReferrals)
+      const referrals = await database.db
+        .select()
+        .from(memberReferrals)
         .where(eq(memberReferrals.memberId, first.memberId));
-      const history = await database.db.select().from(memberReferralHistory)
+      const history = await database.db
+        .select()
+        .from(memberReferralHistory)
         .where(eq(memberReferralHistory.memberId, first.memberId));
-      expect(referrals).toMatchObject([{ referrerMemberId: referrer.completion.memberId }]);
+      expect(referrals).toMatchObject([
+        { referrerMemberId: referrer.completion.memberId },
+      ]);
       expect(history).toMatchObject([{ eventType: 'ASSIGNED' }]);
     });
 
     it('allows only one concurrent completion when keys differ for one OTP', async () => {
-      const otp = await initiateMemberRegistration(`${randomUUID()}@example.com`);
+      const otp = await initiateMemberRegistration(
+        `${randomUUID()}@example.com`,
+      );
       await verifyMemberRegistration(otp.otp_id, otp.development_code);
-      const results = await Promise.all([randomUUID(), randomUUID()].map((key) =>
-        supertest(server).post('/api/v1/auth/registration/complete')
-          .send({ otp_id: otp.otp_id, idempotency_key: key }),
-      ));
+      const results = await Promise.all(
+        [randomUUID(), randomUUID()].map((key) =>
+          supertest(server)
+            .post('/api/v1/auth/registration/complete')
+            .send({ otp_id: otp.otp_id, idempotency_key: key }),
+        ),
+      );
       expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
       expect(results.find(({ status }) => status === 409)?.body).toMatchObject({
         error: { code: 'AUTH_IDEMPOTENCY_CONFLICT' },
@@ -634,17 +645,24 @@ describe.skipIf(!databaseUrl)('Auth HTTP integration', () => {
     });
 
     it('does not use one completion key for two different verified OTPs', async () => {
-      const otps = await Promise.all([1, 2].map(() =>
-        initiateMemberRegistration(`${randomUUID()}@example.com`),
-      ));
-      await Promise.all(otps.map((otp) =>
-        verifyMemberRegistration(otp.otp_id, otp.development_code),
-      ));
+      const otps = await Promise.all(
+        [1, 2].map(() =>
+          initiateMemberRegistration(`${randomUUID()}@example.com`),
+        ),
+      );
+      await Promise.all(
+        otps.map((otp) =>
+          verifyMemberRegistration(otp.otp_id, otp.development_code),
+        ),
+      );
       const key = randomUUID();
-      const results = await Promise.all(otps.map((otp) =>
-        supertest(server).post('/api/v1/auth/registration/complete')
-          .send({ otp_id: otp.otp_id, idempotency_key: key }),
-      ));
+      const results = await Promise.all(
+        otps.map((otp) =>
+          supertest(server)
+            .post('/api/v1/auth/registration/complete')
+            .send({ otp_id: otp.otp_id, idempotency_key: key }),
+        ),
+      );
       expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
       expect(results.find(({ status }) => status === 409)?.body).toMatchObject({
         error: { code: 'AUTH_IDEMPOTENCY_CONFLICT' },
@@ -666,7 +684,9 @@ describe.skipIf(!databaseUrl)('Auth HTTP integration', () => {
         .send({ otp_id: otp.otp_id, idempotency_key: randomUUID() })
         .expect(409);
       expectErrorCode(response.body, 'AUTH_MEMBER_ALREADY_EXISTS');
-      const rows = await database.db.select().from(accounts)
+      const rows = await database.db
+        .select()
+        .from(accounts)
         .where(eq(accounts.email, email.toLowerCase()));
       expect(rows).toHaveLength(1);
     });
