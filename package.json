@@ -36,6 +36,7 @@
     "db:checksum": "pnpm --filter @ipoint/database db:checksum",
     "db:drift": "pnpm --filter @ipoint/database db:drift",
     "openapi:validate": "pnpm --filter @ipoint/api openapi:validate",
+    "admin:create-first": "pnpm --silent --dir apps/api admin:create-first",
     "ci:verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:database && pnpm test:api && pnpm test:e2e",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
