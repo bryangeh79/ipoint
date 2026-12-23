@@ -8,13 +8,13 @@
 
 ## Workstreams (分工)
 
-| Workstream        | Scope                                                                   | Status | Now                                                                                                                       |
-| ----------------- | ----------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------- |
-| 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Batch 2 checked end to end; its three follow-ups (D-095) done and checked; the store rate limit (D-096) is with ③         |
-| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 待测试 | Batch 1 done; no Batch 2 work, next is the end-to-end check                                                               |
-| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 待测试 | Batch 2 merchant work done; next is the end-to-end check                                                                  |
-| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 待测试 | Store rates follow the package maximum (D-096); done and ready for the control room check                                 |
-| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Batch 2 follow-ups are pushed: only wrong authenticator codes count, and a quote outside changed sale limits is explained |
+| Workstream        | Scope                                                                   | Status | Now                                                                                                                                                                    |
+| ----------------- | ----------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 总控 Control room | Assignment, shared packages, combined plan                              | 进行中 | Batch 2 checked end to end; its three follow-ups (D-095) done and checked; the store rate limit (D-096) checked; how rate changes affect earlier sales waits for Bryan |
+| ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 待测试 | Batch 1 done; no Batch 2 work, next is the end-to-end check                                                                                                            |
+| ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 待测试 | Batch 2 merchant work done; next is the end-to-end check                                                                                                               |
+| ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 待测试 | Store rates follow the package maximum (D-096); done and checked                                                                                                       |
+| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | Batch 2 follow-ups are pushed: only wrong authenticator codes count, and a quote outside changed sale limits is explained                                              |
 
 ## Open items before launch (上线前待办)
 
@@ -35,21 +35,23 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 
 ### Batch 2: rules (Bryan 已批准，D-094)
 
-| Item                                                                                                                                                     | Owner | Status |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ |
-| Total reward cap: Admin always saves "no cap", which checkout rejects ✔                                                                                  | ③ ④   | 完成   |
-| Packages without their own rate, and special-fee merchants, use the market-wide rate                                                                     | ③ ④   | 完成   |
-| Minimum and maximum sale amounts have no way to be set in the product ✔                                                                                  | ③ ④   | 完成   |
-| Reversal requests have no approval path and stay pending ✔                                                                                               | ② ③ ④ | 完成   |
-| A declined refund cannot be requested again ✔                                                                                                            | ② ④   | 完成   |
-| Refund fails when the member has already spent the awarded iPoint ✔                                                                                      | ④     | 完成   |
-| Admin loses the selected market when its sign-in token renews (every 15 minutes, or after one wrong authenticator code), so the next save is refused ✔   | ③ ④   | 完成   |
-| Admin authenticator checks fail now and then: the API and database clocks both set the 10-minute limit, and a few milliseconds of difference breaks it ✔ | ③ ④   | 完成   |
-| Confirming a sale quoted before the limits changed shows a general error instead of the reason; no sale is made ✔                                        | ④     | 完成   |
-| Finance can decide only about four refunds per 15 minutes: correct authenticator codes count toward the limit of five checks ✔                           | ④     | 完成   |
-| Special-fee merchants cannot check out: they need a rate for their own store, which Admin can view but not create ✔                                      | ③ ④   | 完成   |
-| A store rate can be higher than the daily maximum of package A or B when the store sells that package ✔                                                  | ③ ④   | 完成   |
-| Merchant quote page: a long market name runs outside its card on desktop ✔                                                                               | ②     | 规划中 |
+| Item                                                                                                                                                                               | Owner    | Status |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------ |
+| Total reward cap: Admin always saves "no cap", which checkout rejects ✔                                                                                                            | ③ ④      | 完成   |
+| Packages without their own rate, and special-fee merchants, use the market-wide rate                                                                                               | ③ ④      | 完成   |
+| Minimum and maximum sale amounts have no way to be set in the product ✔                                                                                                            | ③ ④      | 完成   |
+| Reversal requests have no approval path and stay pending ✔                                                                                                                         | ② ③ ④    | 完成   |
+| A declined refund cannot be requested again ✔                                                                                                                                      | ② ④      | 完成   |
+| Refund fails when the member has already spent the awarded iPoint ✔                                                                                                                | ④        | 完成   |
+| Admin loses the selected market when its sign-in token renews (every 15 minutes, or after one wrong authenticator code), so the next save is refused ✔                             | ③ ④      | 完成   |
+| Admin authenticator checks fail now and then: the API and database clocks both set the 10-minute limit, and a few milliseconds of difference breaks it ✔                           | ③ ④      | 完成   |
+| Confirming a sale quoted before the limits changed shows a general error instead of the reason; no sale is made ✔                                                                  | ④        | 完成   |
+| Finance can decide only about four refunds per 15 minutes: correct authenticator codes count toward the limit of five checks ✔                                                     | ④        | 完成   |
+| Special-fee merchants cannot check out: they need a rate for their own store, which Admin can view but not create ✔                                                                | ③ ④      | 完成   |
+| A store rate can be higher than the daily maximum of package A or B when the store sells that package ✔                                                                            | ③ ④      | 完成   |
+| A changed iPoint rate also applies to the daily iPoint of earlier sales (baseline 8.8), but D-095 says new sales only; sales made where a store rate is skipped do not follow it ✔ | 总控 ③ ④ | 待决定 |
+| The access matrix test does not recognise the combined guard on the commission dispatch controller; the guard itself is in place ✔                                                 | ④        | 规划中 |
+| Merchant quote page: a long market name runs outside its card on desktop ✔                                                                                                         | ②        | 规划中 |
 
 ### Batch 3: open for real users (让真人能用)
 
