@@ -405,6 +405,7 @@
     "backToNearby": "返回附近商户",
     "today": "今天",
     "dayOff": "休息",
+    "openAllDay": "全天营业",
     "hoursSameDay": "{{opens}} – {{closes}}",
     "hoursOvernight": "{{opens}} – 次日 {{closes}}"
   },

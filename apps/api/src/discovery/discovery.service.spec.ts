@@ -293,7 +293,17 @@ describe('DiscoveryService', () => {
     [
       'with equal times',
       'UNKNOWN',
-      { monday: [{ opens: '00:00', closes: '00:00' }] },
+      { monday: [{ opens: '09:00', closes: '09:00' }] },
+    ],
+    [
+      'with a whole day next to another time',
+      'UNKNOWN',
+      {
+        monday: [
+          { opens: '00:00', closes: '00:00' },
+          { opens: '09:00', closes: '18:00' },
+        ],
+      },
     ],
     [
       'with an unreadable time',
@@ -305,6 +315,54 @@ describe('DiscoveryService', () => {
     vi.setSystemTime(new Date('2026-07-20T05:30:00.000Z'));
     const { service } = makeService();
     expect(service.isOpenNow(hours, 'Asia/Kuala_Lumpur')).toBe(expected);
+  });
+
+  const ALL_DAY = [{ opens: '00:00', closes: '00:00' }];
+  const LATE = [{ opens: '18:00', closes: '02:00' }];
+
+  // Midnight in Kuala Lumpur is 16:00 UTC. July 20, 2026 is a Monday.
+  it.each([
+    ['just before a whole day', '2026-07-19T15:59:59Z', 'CLOSED', {}],
+    ['when a whole day starts', '2026-07-19T16:00:00Z', 'OPEN', {}],
+    ['until a whole day ends', '2026-07-20T15:59:59Z', 'OPEN', {}],
+    ['once a day off follows', '2026-07-20T16:00:00Z', 'CLOSED', {}],
+    [
+      'when a late Sunday runs into a whole day',
+      '2026-07-19T16:00:00Z',
+      'OPEN',
+      { sunday: LATE },
+    ],
+    [
+      'after the late Sunday has ended',
+      '2026-07-19T19:00:00Z',
+      'OPEN',
+      { sunday: LATE },
+    ],
+    [
+      'when whole days follow each other',
+      '2026-07-20T16:00:00Z',
+      'OPEN',
+      { tuesday: ALL_DAY },
+    ],
+    [
+      'before Tuesday opens after a whole day',
+      '2026-07-20T16:00:00Z',
+      'CLOSED',
+      { tuesday: LATE },
+    ],
+    [
+      'on a whole day after unclear hours',
+      '2026-07-19T16:00:00Z',
+      'OPEN',
+      { sunday: [{ opens: '09:00', closes: '09:00' }] },
+    ],
+  ])('is right %s', (_, time, expected, others) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(time));
+    const { service } = makeService();
+    expect(
+      service.isOpenNow({ monday: ALL_DAY, ...others }, 'Asia/Kuala_Lumpur'),
+    ).toBe(expected);
   });
 
   it('accepts the hours that the merchant profile saves', () => {

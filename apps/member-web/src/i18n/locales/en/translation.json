@@ -405,6 +405,7 @@
     "backToNearby": "Back to nearby merchants",
     "today": "Today",
     "dayOff": "Day off",
+    "openAllDay": "Open all day",
     "hoursSameDay": "{{opens}} – {{closes}}",
     "hoursOvernight": "{{opens}} – {{closes}} next day"
   },

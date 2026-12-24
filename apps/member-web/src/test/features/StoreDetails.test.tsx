@@ -262,9 +262,23 @@ describe('Store details', () => {
       expect(rows[2]).toBe('WednesdayTodayOpen09:00 – 12:00, 14:00 – 18:00');
     });
 
+    it.each([
+      ['en', 'Open all day', 'WednesdayTodayOpenOpen all day'],
+      ['zh', '全天营业', '星期三今天营业中全天营业'],
+    ])('names a whole day in %s', async (language, allDay, row) => {
+      await i18n.changeLanguage(language);
+      const whole = { opens: '00:00', closes: '00:00' };
+      const rows = await hours(
+        { tuesday: [whole, ...DAY], wednesday: [whole] },
+        'OPEN',
+      );
+      expect(rows[1]).not.toContain(allDay);
+      expect(rows[2]).toBe(row);
+    });
+
     it('claims neither open nor closed when the hours are unclear', async () => {
       const rows = await hours(
-        { tuesday: [{}], wednesday: [{ opens: '00:00', closes: '00:00' }] },
+        { tuesday: [{}], wednesday: [{ opens: '09:00', closes: '09:00' }] },
         'UNKNOWN',
       );
       expect(rows[1]).toBe('TuesdayUnknown');

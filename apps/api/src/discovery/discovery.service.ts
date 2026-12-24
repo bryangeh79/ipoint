@@ -97,6 +97,15 @@ function isTime(value: unknown): value is string {
   );
 }
 
+/** A single period from midnight to midnight is the whole day (D-101). */
+function isOpenAllDay(intervals: WeeklyInterval[]): boolean {
+  return (
+    intervals.length === 1 &&
+    intervals[0]?.opens === '00:00' &&
+    intervals[0].closes === '00:00'
+  );
+}
+
 function minutesFromTime(value: string): number {
   const [hours = '0', minutes = '0'] = value.split(':');
   return Number(hours) * 60 + Number(minutes);
@@ -296,14 +305,20 @@ export class DiscoveryService {
       return OpenNowStatus.UNKNOWN;
     }
 
+    if (isOpenAllDay(todayIntervals)) return OpenNowStatus.OPEN;
+
     const validInterval = (interval: WeeklyInterval): boolean =>
       isTime(interval?.opens) &&
       isTime(interval?.closes) &&
-      // Could mean the whole day or no time at all.
+      // Any other period with equal times is unclear.
       interval.opens !== interval.closes;
     if (
       !todayIntervals.every(validInterval) ||
-      !previousIntervals.every(validInterval)
+      // A whole day ends at midnight, so it does not reach into today.
+      !(
+        isOpenAllDay(previousIntervals) ||
+        previousIntervals.every(validInterval)
+      )
     ) {
       return OpenNowStatus.UNKNOWN;
     }

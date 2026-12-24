@@ -14,8 +14,22 @@ const WEEKDAYS = [
 
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/u;
 
+interface Interval {
+  opens: string;
+  closes: string;
+  overnight: boolean;
+}
+
+/** A single period from midnight to midnight is the whole day (D-101). */
+function isOpenAllDay(times: unknown[]): boolean {
+  const [only] = times as Array<Partial<Interval> | null>;
+  return (
+    times.length === 1 && only?.opens === '00:00' && only.closes === '00:00'
+  );
+}
+
 /** One opening time, or null when it cannot be read or could mean two things. */
-function readInterval(value: unknown) {
+function readInterval(value: unknown): Interval | null {
   if (!value || typeof value !== 'object') return null;
   const { opens, closes } = value as Record<string, unknown>;
   return typeof opens === 'string' &&
@@ -49,6 +63,7 @@ export function MerchantBusinessHours({
     const times = schedule[day] ?? [];
     if (!Array.isArray(times)) return t('merchants.unknownStatus');
     if (times.length === 0) return t('merchants.dayOff');
+    if (isOpenAllDay(times)) return t('merchants.openAllDay');
     const intervals = times.map(readInterval);
     if (intervals.includes(null)) return t('merchants.unknownStatus');
     return intervals
