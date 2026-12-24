@@ -14,7 +14,7 @@ export interface VerifiedActionRequest {
   run: (stepUpToken: string, idempotencyKey: string) => Promise<unknown>;
 }
 
-interface Message {
+export interface Message {
   tone: 'success' | 'error';
   text: string;
 }
