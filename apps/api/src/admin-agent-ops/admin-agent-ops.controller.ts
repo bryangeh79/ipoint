@@ -172,7 +172,10 @@ export class AdminAgentOpsController {
       'Delegates 1:1 to the frozen Phase 5 owner command AgentActivationService.reactivate (SUSPENDED → ACTIVE; the owner increments the reactivation count and records the executing admin).',
   })
   @ApiResponse({ status: 200, description: 'Agent reactivated.' })
-  @ApiResponse({ status: 403, description: 'Level 2 identity verification required.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Level 2 identity verification required.',
+  })
   @ApiResponse({
     status: 409,
     description: 'Invalid transition or market mismatch.',

@@ -447,9 +447,9 @@ describe.skipIf(!databaseUrl)(
           reason: 'Sponsor label must be explicit.',
         })
         .expect(400);
-      expect(
-        (rejected.body as { error: { code: string } }).error.code,
-      ).toBe('VALIDATION_ERROR');
+      expect((rejected.body as { error: { code: string } }).error.code).toBe(
+        'VALIDATION_ERROR',
+      );
       await supertest(server)
         .post(`${base(marketA)}/ads`)
         .set(bearer(admin.token))

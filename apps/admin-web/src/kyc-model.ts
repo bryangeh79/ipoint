@@ -316,7 +316,8 @@ export function kycErrorCopy(error: unknown): {
     case 'ADMIN_KYC_IDENTITY_CONFLICT':
       return {
         title: 'Duplicate identity document',
-        description: 'Leave this case under review and follow the duplicate identity review process.',
+        description:
+          'Leave this case under review and follow the duplicate identity review process.',
       };
     case 'ADMIN_KYC_SELF_REVIEW':
       return {

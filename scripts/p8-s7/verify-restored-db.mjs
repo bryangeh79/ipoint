@@ -16,7 +16,9 @@ const { Pool } = require('pg');
 const sourceUrl = process.env.P8S7_SOURCE_DATABASE_URL;
 const restoreUrl = process.env.P8S7_RESTORE_DATABASE_URL;
 if (!sourceUrl || !restoreUrl) {
-  throw new Error('P8S7_SOURCE_DATABASE_URL and P8S7_RESTORE_DATABASE_URL are required.');
+  throw new Error(
+    'P8S7_SOURCE_DATABASE_URL and P8S7_RESTORE_DATABASE_URL are required.',
+  );
 }
 
 const SPOT_TABLES = [
@@ -57,9 +59,15 @@ try {
   for (const table of SPOT_TABLES) {
     const src = await countRows(source, table);
     const rst = await countRows(restored, table);
-    evidence.rowCounts[table] = { source: src, restored: rst, match: src === rst };
+    evidence.rowCounts[table] = {
+      source: src,
+      restored: rst,
+      match: src === rst,
+    };
     if (src !== rst) {
-      throw new Error(`row-count mismatch on ${table}: source=${src} restored=${rst}`);
+      throw new Error(
+        `row-count mismatch on ${table}: source=${src} restored=${rst}`,
+      );
     }
   }
 
@@ -77,7 +85,9 @@ try {
     identical: same,
   };
   if (!same) {
-    throw new Error('database_migrations parity mismatch between source and restore.');
+    throw new Error(
+      'database_migrations parity mismatch between source and restore.',
+    );
   }
 
   // Write-path round trip on the RESTORED database: a full INSERT (all NOT

@@ -194,16 +194,20 @@ try {
       sessions: s.idle?.idle_tx_count ?? 0,
       reconcilePathSessions: s.idle?.idle_tx_reconcile_count ?? 0,
       thresholdSeconds: THRESHOLDS.idleInTransactionMaxSeconds,
-      fired: (s.idle?.max_idle_tx_age_seconds ?? 0) > THRESHOLDS.idleInTransactionMaxSeconds,
+      fired:
+        (s.idle?.max_idle_tx_age_seconds ?? 0) >
+        THRESHOLDS.idleInTransactionMaxSeconds,
     },
     reconciliation_run_stall: {
-      definition: 'reconciliation run_execute stall — RUNNING runs older than threshold',
+      definition:
+        'reconciliation run_execute stall — RUNNING runs older than threshold',
       value: s.stalledRuns?.max_stall_seconds ?? 0,
       runningRuns: s.stalledRuns?.n ?? 0,
       thresholdSeconds: THRESHOLDS.reconcileRunStallMaxSeconds,
       fired:
         (s.stalledRuns?.n ?? 0) > 0 &&
-        (s.stalledRuns?.max_stall_seconds ?? 0) > THRESHOLDS.reconcileRunStallMaxSeconds,
+        (s.stalledRuns?.max_stall_seconds ?? 0) >
+          THRESHOLDS.reconcileRunStallMaxSeconds,
     },
     connection_pool_saturation: {
       definition: 'pool saturation — active+idle sessions vs max_connections',
@@ -222,7 +226,8 @@ try {
       fired: (s.outbox?.pending ?? 0) > THRESHOLDS.outboxPendingMax,
     },
     db_deadlock_delta: {
-      definition: 'DB health — pg_stat_database deadlock counter (delta between snapshots)',
+      definition:
+        'DB health — pg_stat_database deadlock counter (delta between snapshots)',
       value: s.deadlocks?.deadlocks ?? 0,
       txnRollbacks: s.deadlocks?.xact_rollback ?? 0,
       threshold: 0,

@@ -107,7 +107,10 @@ function createService(options: FakeOptions = {}) {
     ),
   };
   return {
-    service: new KycService(database as unknown as DatabaseService, {} as never),
+    service: new KycService(
+      database as unknown as DatabaseService,
+      {} as never,
+    ),
     db,
   };
 }
@@ -234,13 +237,7 @@ describe('KycService', () => {
   it('adds document metadata to a DRAFT', async () => {
     const doc = documentRow();
     const { service } = createService({
-      selects: [
-        [{ id: memberId }],
-        [kycCase()],
-        [{ value: 0 }],
-        [],
-        [doc],
-      ],
+      selects: [[{ id: memberId }], [kycCase()], [{ value: 0 }], [], [doc]],
     });
     const result = await service.addDocument(accountId, validDocument);
     expect(result.documents).toHaveLength(1);

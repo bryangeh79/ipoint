@@ -119,7 +119,9 @@ function createService(options: FakeOptions = {}) {
   }
 
   const db = {
-    execute: vi.fn(async () => ({ rows: [{ fingerprint: 'test-fingerprint' }] })),
+    execute: vi.fn(async () => ({
+      rows: [{ fingerprint: 'test-fingerprint' }],
+    })),
     select: vi.fn(() => query(selects.shift() ?? [])),
     insert: vi.fn(() => mutation(insertReturning)),
     update: vi.fn(() => mutation(updateReturning)),

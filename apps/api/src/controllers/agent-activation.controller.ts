@@ -66,7 +66,10 @@ export class AgentActivationController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Apply for agent activation' })
   @ApiResponse({ status: 200, description: 'Activation application created.' })
-  @ApiResponse({ status: 403, description: 'Level 2 identity verification required.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Level 2 identity verification required.',
+  })
   async apply(
     @CurrentActor() actor: RequestActor | undefined,
     @Body(new ZodValidationPipe(applySchema)) input: ApplyDto,

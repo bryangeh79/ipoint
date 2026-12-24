@@ -50,7 +50,12 @@ interface DenialContext {
   entityId: string;
 }
 
-@Catch(ForbiddenException, UnprocessableEntityException, ConflictException, NotFoundException)
+@Catch(
+  ForbiddenException,
+  UnprocessableEntityException,
+  ConflictException,
+  NotFoundException,
+)
 export class AdminKycDeniedAuditFilter implements ExceptionFilter {
   private readonly logger = new Logger(AdminKycDeniedAuditFilter.name);
 
@@ -61,7 +66,8 @@ export class AdminKycDeniedAuditFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
-    const httpStatus = exception instanceof HttpException ? exception.getStatus() : 500;
+    const httpStatus =
+      exception instanceof HttpException ? exception.getStatus() : 500;
     const body = serializeError(exception, request);
 
     const denial = denialContext(request, exception);

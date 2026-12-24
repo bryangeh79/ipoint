@@ -141,8 +141,14 @@ export class AdminKycOpsController {
   })
   @Header('Cache-Control', 'private, no-store, max-age=0')
   @Header('X-Content-Type-Options', 'nosniff')
-  @Header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox")
-  @ApiOperation({ summary: 'View one private member KYC original using a case- and document-bound MFA grant' })
+  @Header(
+    'Content-Security-Policy',
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
+  )
+  @ApiOperation({
+    summary:
+      'View one private member KYC original using a case- and document-bound MFA grant',
+  })
   async viewMemberOriginal(
     @CurrentActor() actor: RequestActor | undefined,
     @Param('id', new ParseUUIDPipe()) caseId: string,
@@ -152,7 +158,11 @@ export class AdminKycOpsController {
     @Req() request: Request,
   ): Promise<StreamableFile> {
     const original = await this.ops.viewMemberOriginal(
-      this.actor(actor, request, ip), this.currentMarket(request), caseId, documentId, reason.trim(),
+      this.actor(actor, request, ip),
+      this.currentMarket(request),
+      caseId,
+      documentId,
+      reason.trim(),
     );
     return new StreamableFile(original.bytes, {
       type: original.contentType,

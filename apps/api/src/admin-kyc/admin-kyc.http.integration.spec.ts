@@ -305,7 +305,10 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
       .where(eq(sessions.id, sessionId));
   }
 
-  async function createSubmittedCase(marketId: string, identityDocument?: string): Promise<{
+  async function createSubmittedCase(
+    marketId: string,
+    identityDocument?: string,
+  ): Promise<{
     accountId: string;
     memberId: string;
     caseId: string;
@@ -314,10 +317,9 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
   }> {
     const member = await createMemberAccount(marketId);
     const token = await getAccessToken(member.email);
-    const identificationNumber = identityDocument ?? `MY${randomUUID()
-      .replaceAll('-', '')
-      .slice(0, 14)
-      .toUpperCase()}`;
+    const identificationNumber =
+      identityDocument ??
+      `MY${randomUUID().replaceAll('-', '').slice(0, 14).toUpperCase()}`;
     await supertest(server)
       .post('/api/v1/members/me/kyc')
       .set(authorized(token))
@@ -386,29 +388,56 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
         `${document.slice(0, 6)}-${document.slice(6, 8)}-${document.slice(8)}`,
       ),
     ]);
-    const reviewer = await createAdmin({ marketIds: [primaryMarketId, secondaryMarketId] });
+    const reviewer = await createAdmin({
+      marketIds: [primaryMarketId, secondaryMarketId],
+    });
     const cases = [first, second];
-    await Promise.all(cases.map(({ caseId }) =>
-      performAction(reviewer.token, caseId, 'start-review', 'Start identity review').expect(200),
-    ));
+    await Promise.all(
+      cases.map(({ caseId }) =>
+        performAction(
+          reviewer.token,
+          caseId,
+          'start-review',
+          'Start identity review',
+        ).expect(200),
+      ),
+    );
     const readMemberKyc = (token: string) =>
-      supertest(server).get('/api/v1/members/me/kyc').set(authorized(token)).expect(200);
+      supertest(server)
+        .get('/api/v1/members/me/kyc')
+        .set(authorized(token))
+        .expect(200);
     const beforeApproval = await readMemberKyc(second.token);
-    expect(beforeApproval.body).toMatchObject({ status: 'UNDER_REVIEW', reviewNotice: null });
-    const attempts = await Promise.all(cases.map(({ caseId }) =>
-      performAction(reviewer.token, caseId, 'approve', 'Approve verified identity'),
-    ));
+    expect(beforeApproval.body).toMatchObject({
+      status: 'UNDER_REVIEW',
+      reviewNotice: null,
+    });
+    const attempts = await Promise.all(
+      cases.map(({ caseId }) =>
+        performAction(
+          reviewer.token,
+          caseId,
+          'approve',
+          'Approve verified identity',
+        ),
+      ),
+    );
     expect(attempts.map(({ status }) => status).sort()).toEqual([200, 409]);
     const winner = cases[attempts.findIndex(({ status }) => status === 200)]!;
     const loser = cases[attempts.findIndex(({ status }) => status === 409)]!;
     expect(attempts.find(({ status }) => status === 409)?.body).toMatchObject({
       error: { code: 'ADMIN_KYC_IDENTITY_CONFLICT' },
     });
-    const [losingMember] = await database.db.select({ level: members.kycLevel })
-      .from(members).where(eq(members.id, loser.memberId));
+    const [losingMember] = await database.db
+      .select({ level: members.kycLevel })
+      .from(members)
+      .where(eq(members.id, loser.memberId));
     expect(losingMember?.level).toBe('LEVEL_1');
     const approvedMemberKyc = await readMemberKyc(winner.token);
-    expect(approvedMemberKyc.body).toMatchObject({ status: 'APPROVED', reviewNotice: null });
+    expect(approvedMemberKyc.body).toMatchObject({
+      status: 'APPROVED',
+      reviewNotice: null,
+    });
     const flaggedMemberKyc = await readMemberKyc(loser.token);
     expect(flaggedMemberKyc.body).toMatchObject({
       id: loser.caseId,
@@ -427,21 +456,32 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
       expect(publicResponse).not.toContain(privateValue);
     }
     await performAction(
-      reviewer.token, winner.caseId, 'require-reverification', 'Check updated identity evidence',
+      reviewer.token,
+      winner.caseId,
+      'require-reverification',
+      'Check updated identity evidence',
     ).expect(200);
     const retryKey = randomUUID();
-    await Promise.all([retryKey, retryKey, randomUUID()].map((key) =>
-      performAction(
-        reviewer.token, loser.caseId, 'approve', 'Recheck conflicting identity', key,
-      ).expect(409),
-    ));
+    await Promise.all(
+      [retryKey, retryKey, randomUUID()].map((key) =>
+        performAction(
+          reviewer.token,
+          loser.caseId,
+          'approve',
+          'Recheck conflicting identity',
+          key,
+        ).expect(409),
+      ),
+    );
     const notices = await database.db
       .select({ metadata: memberKycHistory.metadata })
       .from(memberKycHistory)
-      .where(and(
-        eq(memberKycHistory.memberKycCaseId, loser.caseId),
-        eq(memberKycHistory.eventType, MANUAL_REVIEW_REQUIRED),
-      ));
+      .where(
+        and(
+          eq(memberKycHistory.memberKycCaseId, loser.caseId),
+          eq(memberKycHistory.eventType, MANUAL_REVIEW_REQUIRED),
+        ),
+      );
     expect(notices).toEqual([{ metadata: { caseVersion: 1 } }]);
     await supertest(server)
       .post('/api/v1/members/me/kyc/resubmit')
@@ -449,15 +489,24 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
       .send({ idempotencyKey: randomUUID() })
       .expect(200);
     await performAction(
-      reviewer.token, winner.caseId, 'start-review', 'Start owner reverification',
+      reviewer.token,
+      winner.caseId,
+      'start-review',
+      'Start owner reverification',
     ).expect(200);
     await performAction(
-      reviewer.token, winner.caseId, 'approve', 'Confirm the same verified identity',
+      reviewer.token,
+      winner.caseId,
+      'approve',
+      'Confirm the same verified identity',
     ).expect(200);
 
     const privateReason = `Internal identity review for ${winner.accountId}`;
     await performAction(
-      reviewer.token, loser.caseId, 'request-more-info', privateReason,
+      reviewer.token,
+      loser.caseId,
+      'request-more-info',
+      privateReason,
     ).expect(200);
     const moreInfo = await readMemberKyc(loser.token);
     expect(moreInfo.body).toMatchObject({
@@ -489,31 +538,55 @@ describe.skipIf(!databaseUrl)('Admin KYC HTTP integration', () => {
       .send({ idempotencyKey: randomUUID() })
       .expect(200);
     await performAction(
-      reviewer.token, loser.caseId, 'start-review', 'Start the next verification review',
+      reviewer.token,
+      loser.caseId,
+      'start-review',
+      'Start the next verification review',
     ).expect(200);
     expect((await readMemberKyc(loser.token)).body).toMatchObject({
       status: 'UNDER_REVIEW',
       reviewNotice: null,
     });
     await performAction(
-      reviewer.token, loser.caseId, 'reject', privateReason,
+      reviewer.token,
+      loser.caseId,
+      'reject',
+      privateReason,
     ).expect(200);
     const rejected = await readMemberKyc(loser.token);
-    expect(rejected.body).toMatchObject({ status: 'REJECTED', reviewNotice: null });
+    expect(rejected.body).toMatchObject({
+      status: 'REJECTED',
+      reviewNotice: null,
+    });
     expect(JSON.stringify(rejected.body)).not.toContain(privateReason);
     expect(rejected.body).not.toHaveProperty('decisionReason');
-    expect((await readMemberKyc(winner.token)).body).toMatchObject({ status: 'APPROVED' });
+    expect((await readMemberKyc(winner.token)).body).toMatchObject({
+      status: 'APPROVED',
+    });
   });
 
   it('commits only one concurrent approve or reject decision for one case', async () => {
     const kycCase = await createSubmittedCase(primaryMarketId);
     const reviewer = await createAdmin({ marketIds: [primaryMarketId] });
     await performAction(
-      reviewer.token, kycCase.caseId, 'start-review', 'Start identity review',
+      reviewer.token,
+      kycCase.caseId,
+      'start-review',
+      'Start identity review',
     ).expect(200);
     const attempts = await Promise.all([
-      performAction(reviewer.token, kycCase.caseId, 'approve', 'Approve verified identity'),
-      performAction(reviewer.token, kycCase.caseId, 'reject', 'Reject invalid identity'),
+      performAction(
+        reviewer.token,
+        kycCase.caseId,
+        'approve',
+        'Approve verified identity',
+      ),
+      performAction(
+        reviewer.token,
+        kycCase.caseId,
+        'reject',
+        'Reject invalid identity',
+      ),
     ]);
     expect(attempts.map(({ status }) => status).sort()).toEqual([200, 409]);
     expect(attempts.find(({ status }) => status === 409)?.body).toMatchObject({

@@ -423,10 +423,13 @@ describe('Redemption (P6)', () => {
 
   it('requires Level 2 identity verification before debiting the wallet', async () => {
     const member = await mbr();
-    await db.execute(sql`UPDATE members SET kyc_level='LEVEL_1' WHERE id=${member.m}`);
+    await db.execute(
+      sql`UPDATE members SET kyc_level='LEVEL_1' WHERE id=${member.m}`,
+    );
     const item = await activeItem();
-    await expect(confirm(member.m, item, `kyc:${crypto.randomUUID()}`))
-      .rejects.toMatchObject({ code: 'REDEMPTION_KYC_REQUIRED' });
+    await expect(
+      confirm(member.m, item, `kyc:${crypto.randomUUID()}`),
+    ).rejects.toMatchObject({ code: 'REDEMPTION_KYC_REQUIRED' });
     const wallet = await db.execute(
       sql`SELECT available_balance FROM member_wallet_accounts WHERE id=${member.w}`,
     );

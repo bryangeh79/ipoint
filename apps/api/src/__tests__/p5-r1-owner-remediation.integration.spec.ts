@@ -360,21 +360,36 @@ describe('P5-R1 4.3 activation fee versioning and snapshot', () => {
   it('blocks activation and reactivation of legacy applications without Level 2', async () => {
     const memberId = await seedMember('legacy-kyc');
     const activationId = await walkToPendingApproval(memberId, 'MY');
-    await db.update(members).set({ kycLevel: 'LEVEL_1' }).where(eq(members.id, memberId));
-    await expect(activation.approveAndActivate(activationId, ADMIN_1, 'MY'))
-      .rejects.toMatchObject({ code: 'AGENT_ACTIVATION_KYC_REQUIRED' });
-    expect((await activation.getStatus(memberId, 'MY'))?.status).toBe('PENDING_APPROVAL');
+    await db
+      .update(members)
+      .set({ kycLevel: 'LEVEL_1' })
+      .where(eq(members.id, memberId));
+    await expect(
+      activation.approveAndActivate(activationId, ADMIN_1, 'MY'),
+    ).rejects.toMatchObject({ code: 'AGENT_ACTIVATION_KYC_REQUIRED' });
+    expect((await activation.getStatus(memberId, 'MY'))?.status).toBe(
+      'PENDING_APPROVAL',
+    );
 
-    await db.update(agentActivations).set({ status: 'SUSPENDED' })
+    await db
+      .update(agentActivations)
+      .set({ status: 'SUSPENDED' })
       .where(eq(agentActivations.id, activationId));
-    await expect(activation.reactivate(activationId, ADMIN_1, 'MY'))
-      .rejects.toMatchObject({ code: 'AGENT_ACTIVATION_KYC_REQUIRED' });
-    expect((await activation.getStatus(memberId, 'MY'))?.status).toBe('SUSPENDED');
-    const activeLogs = await db.select().from(agentActivationStatusLogs)
-      .where(and(
-        eq(agentActivationStatusLogs.activationId, activationId),
-        eq(agentActivationStatusLogs.toStatus, 'ACTIVE'),
-      ));
+    await expect(
+      activation.reactivate(activationId, ADMIN_1, 'MY'),
+    ).rejects.toMatchObject({ code: 'AGENT_ACTIVATION_KYC_REQUIRED' });
+    expect((await activation.getStatus(memberId, 'MY'))?.status).toBe(
+      'SUSPENDED',
+    );
+    const activeLogs = await db
+      .select()
+      .from(agentActivationStatusLogs)
+      .where(
+        and(
+          eq(agentActivationStatusLogs.activationId, activationId),
+          eq(agentActivationStatusLogs.toStatus, 'ACTIVE'),
+        ),
+      );
     expect(activeLogs).toHaveLength(0);
   });
 

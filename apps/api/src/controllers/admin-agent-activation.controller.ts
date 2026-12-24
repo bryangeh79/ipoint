@@ -77,7 +77,10 @@ export class AdminAgentActivationController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Approve and activate agent application' })
   @ApiResponse({ status: 200, description: 'Agent activated.' })
-  @ApiResponse({ status: 403, description: 'Level 2 identity verification required.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Level 2 identity verification required.',
+  })
   @ApiResponse({
     status: 503,
     description:
@@ -164,7 +167,10 @@ export class AdminAgentActivationController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Reactivate a suspended agent' })
   @ApiResponse({ status: 200, description: 'Agent reactivated.' })
-  @ApiResponse({ status: 403, description: 'Level 2 identity verification required.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Level 2 identity verification required.',
+  })
   reactivate(
     @Param('id') id: string,
     @CurrentActor() actor: RequestActor | undefined,

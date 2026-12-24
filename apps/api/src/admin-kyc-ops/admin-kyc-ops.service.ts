@@ -12,7 +12,10 @@ import type { KycCaseFilterDto } from '../admin-kyc/admin-kyc.dto.js';
 import type { AdminKycCaseResponse } from '../admin-kyc/admin-kyc.types.js';
 import { DatabaseService } from '../database/database.service.js';
 import { hasKycOriginal, KycOriginalStore } from '../kyc/kyc-original.store.js';
-import { MEMBER_KYC_ALLOWED_MIME_TYPES, MEMBER_KYC_MAX_FILE_SIZE_BYTES } from '../kyc/kyc.service.js';
+import {
+  MEMBER_KYC_ALLOWED_MIME_TYPES,
+  MEMBER_KYC_MAX_FILE_SIZE_BYTES,
+} from '../kyc/kyc.service.js';
 import { MerchantService } from '../merchant/merchant.service.js';
 import { merchantNotFound } from '../merchant/merchant.errors.js';
 import type {
@@ -154,9 +157,14 @@ export class AdminKycOpsService {
     );
     return {
       ...detail,
-      documents: detail.documents.map((document) => document.originalAvailable
-        ? { ...document, previewAvailable: this.originals.canPreview(document.scanStatus) }
-        : document),
+      documents: detail.documents.map((document) =>
+        document.originalAvailable
+          ? {
+              ...document,
+              previewAvailable: this.originals.canPreview(document.scanStatus),
+            }
+          : document,
+      ),
       legalFullName: maskFullName(detail.legalFullName),
       dateOfBirth: null,
       residentialAddress: null,
@@ -219,34 +227,51 @@ export class AdminKycOpsService {
           scanStatus: memberKycDocuments.scanStatus,
         })
         .from(memberKycDocuments)
-        .innerJoin(memberKycCases, and(
-          eq(memberKycCases.id, memberKycDocuments.memberKycCaseId),
-          eq(memberKycCases.memberId, memberKycDocuments.memberId),
-          eq(memberKycCases.marketId, memberKycDocuments.marketId),
-        ))
-        .where(and(
-          eq(memberKycCases.id, caseId),
-          eq(memberKycCases.marketId, marketId),
-          eq(memberKycDocuments.id, documentId),
-          isNull(memberKycDocuments.archivedAt),
-          ne(memberKycDocuments.scanStatus, 'BLOCKED'),
-        ))
+        .innerJoin(
+          memberKycCases,
+          and(
+            eq(memberKycCases.id, memberKycDocuments.memberKycCaseId),
+            eq(memberKycCases.memberId, memberKycDocuments.memberId),
+            eq(memberKycCases.marketId, memberKycDocuments.marketId),
+          ),
+        )
+        .where(
+          and(
+            eq(memberKycCases.id, caseId),
+            eq(memberKycCases.marketId, marketId),
+            eq(memberKycDocuments.id, documentId),
+            isNull(memberKycDocuments.archivedAt),
+            ne(memberKycDocuments.scanStatus, 'BLOCKED'),
+          ),
+        )
         .for('share');
       const size = Number(document?.byteSize);
       if (
-        !document || !hasKycOriginal(document.objectKey) ||
+        !document ||
+        !hasKycOriginal(document.objectKey) ||
         !this.originals.canPreview(document.scanStatus) ||
-        !MEMBER_KYC_ALLOWED_MIME_TYPES.some((mime) => mime === document.contentType) ||
-        !Number.isInteger(size) || size < 1 || size > MEMBER_KYC_MAX_FILE_SIZE_BYTES
+        !MEMBER_KYC_ALLOWED_MIME_TYPES.some(
+          (mime) => mime === document.contentType,
+        ) ||
+        !Number.isInteger(size) ||
+        size < 1 ||
+        size > MEMBER_KYC_MAX_FILE_SIZE_BYTES
       ) {
         throw new NotFoundException({
           code: 'KYC_ORIGINAL_NOT_FOUND',
           message: 'No viewable original was found for this case.',
         });
       }
-      const bytes = await this.originals.read({
-        caseId, documentId, contentType: document.contentType, checksum: document.checksum,
-      }, document.objectKey, size);
+      const bytes = await this.originals.read(
+        {
+          caseId,
+          documentId,
+          contentType: document.contentType,
+          checksum: document.checksum,
+        },
+        document.objectKey,
+        size,
+      );
       await this.audit.appendWithinTransaction(tx, {
         actor: { type: 'ADMIN_USER', id: actor.adminUserId },
         action: 'member.kyc.ops.document.original.view',

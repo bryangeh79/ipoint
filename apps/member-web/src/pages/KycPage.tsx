@@ -287,7 +287,11 @@ function KycOverviewContent({
           </div>
           <p>{t('kyc.overview.reverificationRequired')}</p>
           <div style={{ marginTop: '1rem' }}>
-            <Button variant="primary" onClick={onResubmit} disabled={resubmitting}>
+            <Button
+              variant="primary"
+              onClick={onResubmit}
+              disabled={resubmitting}
+            >
               {t('kyc.overview.reverificationAction')}
             </Button>
           </div>

@@ -17,7 +17,8 @@ vi.mock('react-i18next', () => {
   const T: Record<string, string> = {
     'kyc.title': 'Identity Verification',
     'kyc.manualReview.title': 'Manual review required',
-    'kyc.manualReview.nextStep': 'There is no need to resubmit your documents now.',
+    'kyc.manualReview.nextStep':
+      'There is no need to resubmit your documents now.',
     'kyc.manualReview.refresh': 'Refresh review status',
     'kyc.overview.notStarted': "You haven't started verification yet",
     'kyc.overview.startButton': 'Start Verification',
@@ -31,10 +32,12 @@ vi.mock('react-i18next', () => {
     'kyc.overview.approvedDescription':
       'Your identity has been verified successfully.',
     'kyc.overview.rejected': 'Verification Rejected',
-    'kyc.overview.rejectedDescription': 'This verification application is closed.',
+    'kyc.overview.rejectedDescription':
+      'This verification application is closed.',
     'kyc.overview.resubmitAction': 'Edit and Resubmit',
     'kyc.overview.moreInfoRequired': 'Additional Information Required',
-    'kyc.overview.moreInfoDescription': 'Add the requested document information.',
+    'kyc.overview.moreInfoDescription':
+      'Add the requested document information.',
     'kyc.overview.resubmitForReview': 'Resubmit for review',
     'kyc.overview.moreInfoAction': 'Provide Information',
     'kyc.overview.reverificationRequired': 'Re-verification Required',
@@ -195,21 +198,35 @@ describe('KycPage — status rendering', () => {
         screen.getByText("We'll notify you once the review is complete."),
       ).toBeInTheDocument();
     });
-    expect(screen.queryByText('Manual review required')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Manual review required'),
+    ).not.toBeInTheDocument();
   });
   it('shows a private manual review notice and refreshes into the next state', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
     const get = vi.spyOn(apiClient, 'get').mockResolvedValue({
-      data: mockResponse('UNDER_REVIEW', { reviewNotice: 'MANUAL_REVIEW_REQUIRED' }),
+      data: mockResponse('UNDER_REVIEW', {
+        reviewNotice: 'MANUAL_REVIEW_REQUIRED',
+      }),
     });
     renderPage();
-    expect(await screen.findByText('Manual review required')).toBeInTheDocument();
-    expect(screen.getByText('There is no need to resubmit your documents now.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Manual review required'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('There is no need to resubmit your documents now.'),
+    ).toBeInTheDocument();
     expect(screen.queryByText('Edit and Resubmit')).not.toBeInTheDocument();
     get.mockResolvedValue({ data: mockResponse('MORE_INFO_REQUIRED') });
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh review status' }));
-    expect(await screen.findByText('Additional Information Required')).toBeInTheDocument();
-    expect(screen.queryByText('Manual review required')).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Refresh review status' }),
+    );
+    expect(
+      await screen.findByText('Additional Information Required'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('Manual review required'),
+    ).not.toBeInTheDocument();
   });
   it('APPROVED', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
@@ -230,8 +247,12 @@ describe('KycPage — status rendering', () => {
     await waitFor(() => {
       expect(screen.getByText('Verification Rejected')).toBeInTheDocument();
     });
-    expect(screen.getByText('This verification application is closed.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit and Resubmit' })).not.toBeInTheDocument();
+    expect(
+      screen.getByText('This verification application is closed.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Edit and Resubmit' }),
+    ).not.toBeInTheDocument();
   });
   it('MORE_INFO_REQUIRED', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);
@@ -242,8 +263,12 @@ describe('KycPage — status rendering', () => {
     await waitFor(() => {
       expect(screen.getByText('Provide Information')).toBeInTheDocument();
     });
-    expect(screen.getByText('Add the requested document information.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Resubmit for review' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Add the requested document information.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Resubmit for review' }),
+    ).toBeInTheDocument();
   });
   it('REVERIFICATION_REQUIRED', async () => {
     vi.spyOn(apiClient, 'attemptSessionRestore').mockResolvedValue(false);

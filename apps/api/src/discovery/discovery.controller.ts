@@ -124,7 +124,12 @@ export class DiscoveryController {
 
   @Get('storefront-media/:id')
   @Header('Cache-Control', 'no-store')
-  getStorefrontImage(@CurrentActor() actor: RequestActor, @Param('id', ParseUUIDPipe) id: string) {
-    return this.handleDiscoveryError(() => this.discoveryService.getStorefrontImage(actor.accountId, id));
+  getStorefrontImage(
+    @CurrentActor() actor: RequestActor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.handleDiscoveryError(() =>
+      this.discoveryService.getStorefrontImage(actor.accountId, id),
+    );
   }
 }

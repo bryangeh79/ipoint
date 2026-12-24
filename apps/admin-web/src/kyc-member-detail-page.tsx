@@ -192,7 +192,9 @@ export function MemberKycDetailPage() {
       <h2 id="admin-kyc-actions-heading">Review actions</h2>
       {duplicateIdentityReview && (
         <Alert tone="warning" title="Manual review required">
-          <p>The submitted document matches an existing verified identity claim.</p>
+          <p>
+            The submitted document matches an existing verified identity claim.
+          </p>
           <p>Request more information about this application or reject it.</p>
         </Alert>
       )}
@@ -371,14 +373,24 @@ export function MemberKycDetailPage() {
                     </time>
                   </td>
                   <td>
-                    {document.originalAvailable
-                      ? !gate.allowed || marketId !== detail.marketId || caseId !== detail.id
-                        ? 'Restricted'
-                        : document.previewAvailable
-                        ? <KycOriginalPreview key={`${marketId}:${detail.id}:${requestKey}:${document.id}`}
-                            marketId={marketId} caseId={detail.id} documentId={document.id} />
-                        : 'Awaiting safety review'
-                      : 'File record only'}
+                    {document.originalAvailable ? (
+                      !gate.allowed ||
+                      marketId !== detail.marketId ||
+                      caseId !== detail.id ? (
+                        'Restricted'
+                      ) : document.previewAvailable ? (
+                        <KycOriginalPreview
+                          key={`${marketId}:${detail.id}:${requestKey}:${document.id}`}
+                          marketId={marketId}
+                          caseId={detail.id}
+                          documentId={document.id}
+                        />
+                      ) : (
+                        'Awaiting safety review'
+                      )
+                    ) : (
+                      'File record only'
+                    )}
                   </td>
                 </tr>
               ))}

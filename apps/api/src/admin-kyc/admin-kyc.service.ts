@@ -294,7 +294,9 @@ export class AdminKycService {
         action === 'approve' &&
         !(await this.claimVerifiedIdentity(tx, locked.kycCase))
       ) {
-        if (!(await hasManualReviewNotice(tx, caseId, locked.kycCase.version))) {
+        if (
+          !(await hasManualReviewNotice(tx, caseId, locked.kycCase.version))
+        ) {
           await tx.insert(memberKycHistory).values({
             memberKycCaseId: caseId,
             eventType: MANUAL_REVIEW_REQUIRED,
@@ -563,7 +565,9 @@ export class AdminKycService {
         size: Number(document.byteSize),
         checksum: document.sha256,
         scanStatus: document.scanStatus,
-        originalAvailable: document.scanStatus !== 'BLOCKED' && hasKycOriginal(document.objectKey),
+        originalAvailable:
+          document.scanStatus !== 'BLOCKED' &&
+          hasKycOriginal(document.objectKey),
         createdAt: document.createdAt.toISOString(),
       })),
       history: history.map((entry) => ({
