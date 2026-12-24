@@ -2235,3 +2235,11 @@ Bryan approved the control room recommendations and authorized the workstreams t
 The control room chose the following details, and Bryan can change them. The MCP given for each currency unit is entered and approved together with the account, and no value is assumed. Entering and approving each need a reason and a fresh authenticator check, and nobody approves their own entry. The current account stays in use until the replacement is approved. Top-ups already sent keep the account they were sent to, and earlier accounts are kept for the record. Real bank details are entered only in the running system, never in the repository, tests or chat.
 
 Email delivery, legal texts and document storage are not part of this authorization. Work stays on `codex/sellable-delivery`. Main integration and deployment still require separate authorization.
+
+## D-101 - Merchants enter their opening hours (2026-12-24)
+
+Bryan approved the control room recommendation and authorized the workstreams to start. The store owner enters the opening hours in the merchant app. Each day is closed, open all day, or has up to two periods. No Admin approval is needed, and members see a saved change at once.
+
+The control room chose the following details, and Bryan can change them. The saved format stays the same. A single period from 00:00 to 00:00 means open all day; any other period with equal times is refused. A period may end after midnight, and periods may not overlap, also not with the next day. Hours follow the time zone of the store's market. A store that has not entered hours shows none, and this does not affect listing. Every change stays in the audit log. Public holidays and special dates are not included.
+
+Email delivery, legal texts and document storage are not part of this authorization. Work stays on `codex/sellable-delivery`. Main integration and deployment still require separate authorization.
