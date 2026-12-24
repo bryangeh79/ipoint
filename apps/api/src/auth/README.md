@@ -10,6 +10,29 @@ infrastructure) with an explicit failure policy, key TTLs, monitoring, and tests
 covering multiple API replicas. PostgreSQL remains the source of truth for
 sessions, OTP state, and security events.
 
+## Codes by email
+
+Registration and password-reset codes are sent through Resend (D-103) when both
+`RESEND_API_KEY` and `EMAIL_FROM` are set. Production does not start without
+them, tests never send, and development without them returns the code in the
+response. Codes are sent in the background after they are stored; each email is
+tried at most three times with one idempotency key. Logs hold only the purpose,
+the attempt, the provider's status and the request ID.
+
+For a local test, put the two settings in `.env.email` in the repository root
+(ignored by Git). In a shell that already has the usual API settings:
+
+```sh
+cd apps/api
+npx tsc -p tsconfig.build.json
+node --env-file=../../.env.email --import tsx dist/main.js
+```
+
+The start log says "Codes are sent by email through Resend". Until a domain is
+verified, `onboarding@resend.dev` reaches only the address of the Resend
+account owner; other addresses are logged as `403 validation_error`. For a
+reset, an account with that address must exist first.
+
 ## Phase 7 Admin authentication
 
 Admin authentication reuses the canonical Account password and session engine;

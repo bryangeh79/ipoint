@@ -56,10 +56,12 @@ import {
   type ResetPasswordDto,
   type VerifyOtpDto,
 } from './auth.dto.js';
+import { AUTH_EMAIL_CODES } from './auth.constants.js';
 import { AuthError } from './auth.errors.js';
 import { AuthGuard } from './auth.guard.js';
 import { AuthService } from './auth.service.js';
 import type { RequestMetadata } from './auth.types.js';
+import type { EmailCodeSender } from './email-code.sender.js';
 
 // ---------------------------------------------------------------------------
 // Shared OpenAPI schema fragments (isolated to this file — not re-exported)
@@ -100,12 +102,14 @@ const otpResponseSchema = {
     },
     delivery_status: {
       type: 'string',
-      enum: ['NOT_SENT'],
-      description: 'Delivery status',
+      enum: ['QUEUED', 'NOT_SENT'],
+      description:
+        'QUEUED when email is configured, whether or not the address has an account; otherwise NOT_SENT',
     },
     development_code: {
       type: 'string',
-      description: 'OTP code — only present in non-production environments',
+      description:
+        'OTP code — only present in development and test while email is not configured',
     },
   },
 };
@@ -380,6 +384,7 @@ export class AuthController {
   constructor(
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(ConfigService) private readonly config: ConfigService,
+    @Inject(AUTH_EMAIL_CODES) private readonly emailCodes: EmailCodeSender,
   ) {}
 
   @Post('login')
@@ -603,14 +608,7 @@ export class AuthController {
             metadata,
           }),
     );
-    const exposeDevelopmentCode =
-      this.config.isDevelopment || this.config.isTest;
-    return {
-      otp_id: otp.id,
-      expires_at: otp.expiresAt,
-      delivery_status: 'NOT_SENT' as const,
-      ...(exposeDevelopmentCode ? { development_code: otp.code } : {}),
-    };
+    return this.issueOtpResponse(otp);
   }
 
   @Post('registration/initiate')
@@ -618,7 +616,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Initiate member registration',
     description:
-      'Creates a pending registration record and issues an OTP to verify the email address. Supports optional idempotency key. Composite rate limiting: email-based + IP-based. The OTP is returned in the response in non-production environments.',
+      'Creates a pending registration record and issues an OTP to verify the email address. Supports optional idempotency key. Composite rate limiting: email-based + IP-based. The answer is the same when the email already has an account; that is reported on completion.',
   })
   @ApiBody({
     description: 'Registration initiation parameters',
@@ -633,8 +631,7 @@ export class AuthController {
     schema: errorBodySchema,
   })
   @ApiConflictResponse({
-    description:
-      'Email already registered (AUTH_MEMBER_ALREADY_EXISTS) or idempotency key conflict (AUTH_IDEMPOTENCY_CONFLICT)',
+    description: 'Idempotency key conflict (AUTH_IDEMPOTENCY_CONFLICT)',
     schema: errorBodySchema,
   })
   @ApiTooManyRequestsResponse({
@@ -687,8 +684,7 @@ export class AuthController {
     schema: errorBodySchema,
   })
   @ApiConflictResponse({
-    description:
-      'Email already registered (AUTH_MEMBER_ALREADY_EXISTS) or idempotency key conflict (AUTH_IDEMPOTENCY_CONFLICT)',
+    description: 'Idempotency key conflict (AUTH_IDEMPOTENCY_CONFLICT)',
     schema: errorBodySchema,
   })
   @ApiTooManyRequestsResponse({
@@ -1188,12 +1184,13 @@ export class AuthController {
   }
 
   private issueOtpResponse(otp: { id: string; code: string; expiresAt: Date }) {
+    const emailed = this.emailCodes.enabled;
     const exposeDevelopmentCode =
-      this.config.isDevelopment || this.config.isTest;
+      !emailed && (this.config.isDevelopment || this.config.isTest);
     return {
       otp_id: otp.id,
       expires_at: otp.expiresAt,
-      delivery_status: 'NOT_SENT' as const,
+      delivery_status: emailed ? ('QUEUED' as const) : ('NOT_SENT' as const),
       ...(exposeDevelopmentCode ? { development_code: otp.code } : {}),
     };
   }

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DatabaseService } from '../database/database.service.js';
 import type { AuthStorePort } from './auth-store.port.js';
 import { AuthService, type AuthSettings } from './auth.service.js';
+import { DisabledEmailCodeSender } from './email-code.sender.js';
 import { InMemoryRateLimiter } from './rate-limit.port.js';
 import { PasswordHasher } from './password-hasher.js';
 import {
@@ -121,6 +122,7 @@ describe('mock-based AuthService login gating', () => {
         new InMemoryRateLimiter(),
         settings,
         {} as DatabaseService,
+        new DisabledEmailCodeSender(),
       ),
       findPasswordIdentity,
       createSession,

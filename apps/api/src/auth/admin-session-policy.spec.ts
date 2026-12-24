@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseService } from '../database/database.service.js';
 import type { AuthStorePort, NewSession } from './auth-store.port.js';
 import { AuthService, type AuthSettings } from './auth.service.js';
+import { DisabledEmailCodeSender } from './email-code.sender.js';
 import type { SessionRecord } from './auth.types.js';
 import { InMemoryRateLimiter } from './rate-limit.port.js';
 
@@ -93,6 +94,7 @@ describe('Admin session policy', () => {
       new InMemoryRateLimiter(),
       settings,
       {} as DatabaseService,
+      new DisabledEmailCodeSender(),
     );
   });
 

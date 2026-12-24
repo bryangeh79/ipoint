@@ -219,16 +219,19 @@ These endpoints keep the refresh token in an HttpOnly cookie. It is never part o
 }
 ```
 
-> `development_code` is only present in non-production environments (`NODE_ENV=development|test`).
+> `development_code` is only present in development and test while email is not configured.
+
+> `delivery_status` is `QUEUED` when codes are emailed through Resend (`RESEND_API_KEY` and `EMAIL_FROM`), otherwise `NOT_SENT`. The email leaves after the response, so `QUEUED` does not confirm delivery; the user can ask for a new code. Production does not start without both settings.
+
+> An email that already has an account gets the same `202` and a code. Completing that registration returns `409 AUTH_MEMBER_ALREADY_EXISTS`, which only the owner of the inbox can reach. Password reset also answers alike for every email, but sends one only when an account exists. The same rules apply to `POST /otp/issue`.
 
 **Error Responses**:
 
-| Status | Code                         | Condition                                     |
-| ------ | ---------------------------- | --------------------------------------------- |
-| `400`  | `VALIDATION_ERROR`           | Zod validation failure                        |
-| `409`  | `AUTH_MEMBER_ALREADY_EXISTS` | Email already registered                      |
-| `429`  | `AUTH_RATE_LIMITED`          | Rate limit exceeded                           |
-| `409`  | `AUTH_IDEMPOTENCY_CONFLICT`  | Idempotency key reused with different payload |
+| Status | Code                        | Condition                                     |
+| ------ | --------------------------- | --------------------------------------------- |
+| `400`  | `VALIDATION_ERROR`          | Zod validation failure                        |
+| `429`  | `AUTH_RATE_LIMITED`         | Rate limit exceeded                           |
+| `409`  | `AUTH_IDEMPOTENCY_CONFLICT` | Idempotency key reused with different payload |
 
 ---
 
@@ -517,7 +520,7 @@ All errors are returned in the following envelope:
 | `AUTH_INVALID_CREDENTIALS`          | `401`                        | `login()`                                                                      | Email not found or password does not match                          |
 | `AUTH_ACCOUNT_INACTIVE`             | `401`                        | `login()` → `assertLoginAllowed()`                                             | Account status is not `ACTIVE`                                      |
 | `AUTH_MEMBER_INACTIVE`              | `403`                        | `login()` → `assertLoginAllowed()`                                             | Member exists but status is not `ACTIVE`                            |
-| `AUTH_MEMBER_ALREADY_EXISTS`        | `409`                        | `initiateRegistration()` (also in `completeRegistration()` TX)                 | Email already registered                                            |
+| `AUTH_MEMBER_ALREADY_EXISTS`        | `409`                        | `completeRegistration()` TX                                                    | Email already registered                                            |
 | `AUTH_SESSION_INVALID`              | `401`                        | `resolveActor()`, `rotateRefreshToken()`, `AuthGuard`                          | Session not found, expired, or revoked                              |
 | `SESSION_REUSE_DETECTED`            | `401`                        | `rotateRefreshToken()`                                                         | Refresh token replay detected after rotation                        |
 | `AUTH_OTP_INVALID`                  | `400`                        | `verifyOtp()`, `verifyMemberOtp()`, `resetPasswordFromOtp()`                   | Wrong code, wrong purpose, or OTP not found                         |
@@ -573,21 +576,21 @@ All errors are returned in the following envelope:
 
 ### 5.2 Response Shapes
 
-| Endpoint                        | Status | Response Fields                                                                                                              |
-| ------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `POST /login`                   | `200`  | `accessToken` (string), `refreshToken` (string), `accessExpiresAt` (ISO 8601), `refreshExpiresAt` (ISO 8601)                 |
-| `POST /refresh`                 | `200`  | Same as login                                                                                                                |
-| `POST /logout`                  | `204`  | (no body)                                                                                                                    |
-| `POST /registration/initiate`   | `202`  | `otp_id` (string, uuid), `expires_at` (ISO 8601), `delivery_status` ("NOT_SENT"), `development_code` (string, dev/test only) |
-| `POST /registration/verify`     | `200`  | `verified` (boolean, always `true`)                                                                                          |
-| `POST /registration/complete`   | `200`  | `accountId` (string, uuid), `memberId` (string, uuid), `publicMemberId` (string), `referralCode` (string)                    |
-| `POST /registration/resend`     | `202`  | Same as initiate                                                                                                             |
-| `POST /password-reset/initiate` | `202`  | Same OTP shape as above                                                                                                      |
-| `POST /password-reset/verify`   | `200`  | `{ "verified": true }`                                                                                                       |
-| `POST /password-reset/complete` | `204`  | (no body)                                                                                                                    |
-| `POST /password/reset`          | `204`  | (no body)                                                                                                                    |
-| `POST /otp/issue`               | `202`  | Same OTP shape                                                                                                               |
-| `POST /otp/verify`              | `200`  | `{ "verified": true }`                                                                                                       |
+| Endpoint                        | Status | Response Fields                                                                                                                                        |
+| ------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /login`                   | `200`  | `accessToken` (string), `refreshToken` (string), `accessExpiresAt` (ISO 8601), `refreshExpiresAt` (ISO 8601)                                           |
+| `POST /refresh`                 | `200`  | Same as login                                                                                                                                          |
+| `POST /logout`                  | `204`  | (no body)                                                                                                                                              |
+| `POST /registration/initiate`   | `202`  | `otp_id` (string, uuid), `expires_at` (ISO 8601), `delivery_status` ("QUEUED" or "NOT_SENT"), `development_code` (string, dev/test without email only) |
+| `POST /registration/verify`     | `200`  | `verified` (boolean, always `true`)                                                                                                                    |
+| `POST /registration/complete`   | `200`  | `accountId` (string, uuid), `memberId` (string, uuid), `publicMemberId` (string), `referralCode` (string)                                              |
+| `POST /registration/resend`     | `202`  | Same as initiate                                                                                                                                       |
+| `POST /password-reset/initiate` | `202`  | Same OTP shape as above                                                                                                                                |
+| `POST /password-reset/verify`   | `200`  | `{ "verified": true }`                                                                                                                                 |
+| `POST /password-reset/complete` | `204`  | (no body)                                                                                                                                              |
+| `POST /password/reset`          | `204`  | (no body)                                                                                                                                              |
+| `POST /otp/issue`               | `202`  | Same OTP shape                                                                                                                                         |
+| `POST /otp/verify`              | `200`  | `{ "verified": true }`                                                                                                                                 |
 
 ---
 

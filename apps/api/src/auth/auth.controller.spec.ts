@@ -6,7 +6,9 @@ import { AuthController } from './auth.controller.js';
 import { AuthError } from './auth.errors.js';
 import type { AuthService } from './auth.service.js';
 
-function createController(options: { production?: boolean } = {}) {
+function createController(
+  options: { production?: boolean; emailed?: boolean } = {},
+) {
   const auth = {
     login: vi.fn(),
     rotateRefreshToken: vi.fn(),
@@ -23,7 +25,10 @@ function createController(options: { production?: boolean } = {}) {
   } as ConfigService;
   return {
     auth,
-    controller: new AuthController(auth as unknown as AuthService, config),
+    controller: new AuthController(auth as unknown as AuthService, config, {
+      enabled: Boolean(options.emailed),
+      send: vi.fn(),
+    }),
   };
 }
 
@@ -81,6 +86,20 @@ describe('AuthController', () => {
     );
     expect(response).not.toHaveProperty('development_code');
     expect(response.delivery_status).toBe('NOT_SENT');
+
+    const emailed = createController({ emailed: true });
+    emailed.auth.issueOtp.mockResolvedValue(issued);
+    await expect(
+      emailed.controller.issueOtp(
+        { destination: 'merchant@example.com', purpose: 'EMAIL_VERIFICATION' },
+        '127.0.0.1',
+        request,
+      ),
+    ).resolves.toEqual({
+      otp_id: issued.id,
+      expires_at: issued.expiresAt,
+      delivery_status: 'QUEUED',
+    });
   });
 
   it('maps rate limiting to HTTP 429', async () => {

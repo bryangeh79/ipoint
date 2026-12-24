@@ -27,6 +27,7 @@ import {
   type DatabaseTransaction,
 } from '../database/database.service.js';
 import {
+  AUTH_EMAIL_CODES,
   AUTH_RATE_LIMITER,
   AUTH_SETTINGS,
   AUTH_STORE,
@@ -42,6 +43,7 @@ import type {
   RequestMetadata,
 } from './auth.types.js';
 import type { BrowserSurface } from './browser-session.js';
+import type { EmailCodeSender } from './email-code.sender.js';
 import { PasswordHasher } from './password-hasher.js';
 import type { RateLimitPort } from './rate-limit.port.js';
 import {
@@ -126,6 +128,7 @@ export class AuthService {
     @Inject(AUTH_RATE_LIMITER) private readonly rateLimiter: RateLimitPort,
     @Inject(AUTH_SETTINGS) private readonly settings: AuthSettings,
     @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(AUTH_EMAIL_CODES) private readonly emailCodes: EmailCodeSender,
   ) {}
 
   async setPassword(accountId: string, password: string): Promise<void> {
@@ -538,7 +541,8 @@ export class AuthService {
         this.settings.registrationIpRateLimitWindowSeconds,
       ],
     ]);
-    await this.assertEmailAvailable(email);
+    // An address that already has an account is answered like any other. The
+    // owner of the inbox learns it in completeRegistration, after the code.
     const passwordHash = await this.passwordHasher.hash(input.password);
     const existing = await this.database.db
       .select({
@@ -596,7 +600,6 @@ export class AuthService {
         )
         .returning({ id: memberEmailOtps.id });
       if (!updated[0]) {
-        await this.assertEmailAvailable(email);
         throw new AuthError(
           'AUTH_FLOW_INVALID',
           'The registration flow is invalid.',
@@ -612,7 +615,6 @@ export class AuthService {
         })
         .returning({ id: memberEmailOtps.id });
       if (!inserted[0]) {
-        await this.assertEmailAvailable(email);
         throw new AuthError(
           'AUTH_FLOW_INVALID',
           'The registration flow is invalid.',
@@ -635,6 +637,7 @@ export class AuthService {
         202,
       );
     }
+    this.emailCode(email, code, 'REGISTRATION', metadata);
     return issued;
   }
 
@@ -700,6 +703,7 @@ export class AuthService {
       metadata,
       details: { purpose: 'REGISTRATION' },
     });
+    this.emailCode(otp.email, code, 'REGISTRATION', metadata);
     return { id: otp.id, code, expiresAt };
   }
 
@@ -1087,6 +1091,10 @@ export class AuthService {
       metadata,
       details: { purpose: 'PASSWORD_RESET' },
     });
+    // Without an account the answer is the same, but nobody gets an email.
+    if (identity) {
+      this.emailCode(normalizedEmail, code, 'PASSWORD_RESET', metadata);
+    }
     return { id, code, expiresAt };
   }
 
@@ -1230,6 +1238,11 @@ export class AuthService {
       metadata,
       details: { purpose: input.purpose },
     });
+    if (input.purpose === 'EMAIL_VERIFICATION') {
+      this.emailCode(destination, code, 'REGISTRATION', metadata);
+    } else if (input.purpose === 'PASSWORD_RESET' && input.accountId) {
+      this.emailCode(destination, code, 'PASSWORD_RESET', metadata);
+    }
     return { id, code, expiresAt };
   }
 
@@ -1359,18 +1372,20 @@ export class AuthService {
     }
   }
 
-  private async assertEmailAvailable(email: string): Promise<void> {
-    const account = await this.database.db
-      .select({ id: accounts.id })
-      .from(accounts)
-      .where(eq(accounts.email, email))
-      .limit(1);
-    if (account[0]) {
-      throw new AuthError(
-        'AUTH_MEMBER_ALREADY_EXISTS',
-        'An account with this email already exists.',
-      );
-    }
+  /** Call only after the code is stored; the email leaves in the background. */
+  private emailCode(
+    to: string,
+    code: string,
+    purpose: 'REGISTRATION' | 'PASSWORD_RESET',
+    metadata: RequestMetadata,
+  ): void {
+    this.emailCodes.send({
+      to,
+      code,
+      purpose,
+      ttlSeconds: this.settings.otpTtlSeconds,
+      requestId: metadata.requestId,
+    });
   }
 
   private async requireRegistrationOtp(otpId: string) {

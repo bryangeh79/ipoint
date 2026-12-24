@@ -1,10 +1,11 @@
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '../config/config.service.js';
 import { DatabaseModule } from '../database/database.module.js';
 import { RedisModule } from '../redis/redis.module.js';
 import { RedisClientService } from '../redis/redis.client.js';
 import { RedisRateLimiter } from '../redis/redis-rate-limiter.js';
 import {
+  AUTH_EMAIL_CODES,
   AUTH_RATE_LIMITER,
   AUTH_SETTINGS,
   AUTH_STORE,
@@ -22,6 +23,11 @@ import { BrowserOriginGuard } from './browser-session.js';
 import { BrowserSessionController } from './browser-session.controller.js';
 import { AuthService, type AuthSettings } from './auth.service.js';
 import { PostgresAuthStore } from './postgres-auth.store.js';
+import {
+  DisabledEmailCodeSender,
+  ResendEmailCodeSender,
+  type EmailCodeSender,
+} from './email-code.sender.js';
 import { InMemoryRateLimiter } from './rate-limit.port.js';
 
 @Module({
@@ -56,6 +62,21 @@ import { InMemoryRateLimiter } from './rate-limit.port.js';
               // must bucket on the same keys regardless of process/instance.
               namespace: 'ipoint:ratelimit',
             }),
+    },
+    {
+      provide: AUTH_EMAIL_CODES,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService): EmailCodeSender => {
+        const provider = config.emailProvider;
+        new Logger('EmailCodeSender').log(
+          provider
+            ? 'Codes are sent by email through Resend'
+            : 'Email is not configured; codes are not sent',
+        );
+        return provider
+          ? new ResendEmailCodeSender(provider)
+          : new DisabledEmailCodeSender();
+      },
     },
     {
       provide: AUTH_SETTINGS,

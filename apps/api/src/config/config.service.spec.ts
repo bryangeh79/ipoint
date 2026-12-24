@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ConfigService } from './config.service.js';
 import release from './release.json' with { type: 'json' };
@@ -12,6 +13,8 @@ describe('ConfigService', () => {
     process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
     process.env.REDIS_URL = 'redis://localhost:6379';
     process.env.AUTH_OTP_PEPPER = 'test-otp-pepper-with-at-least-32-characters';
+    delete process.env.RESEND_API_KEY;
+    delete process.env.EMAIL_FROM;
   });
 
   afterEach(() => {
@@ -39,10 +42,54 @@ describe('ConfigService', () => {
 
   it('should reflect NODE_ENV state', () => {
     process.env.NODE_ENV = 'production';
+    process.env.RESEND_API_KEY = 'synthetic-key';
+    process.env.EMAIL_FROM = 'codes@example.com';
     const service = new ConfigService();
     expect(service.isDevelopment).toBe(false);
     expect(service.isProduction).toBe(true);
     expect(service.isTest).toBe(false);
+  });
+
+  it('refuses to start production without both email settings', () => {
+    process.env.NODE_ENV = 'production';
+    expect(() => new ConfigService()).toThrow(/RESEND_API_KEY/u);
+    process.env.RESEND_API_KEY = 'synthetic-key';
+    process.env.EMAIL_FROM = ' ';
+    expect(() => new ConfigService()).toThrow(/EMAIL_FROM/u);
+  });
+
+  it('keeps email off in development unless both settings are present', () => {
+    expect(new ConfigService().emailProvider).toBeNull();
+    process.env.RESEND_API_KEY = 'synthetic-key';
+    expect(() => new ConfigService()).toThrow(/EMAIL_FROM/u);
+    process.env.EMAIL_FROM = 'iPoint <codes@example.com>';
+    expect(new ConfigService().emailProvider).toEqual({
+      apiKey: 'synthetic-key',
+      from: 'iPoint <codes@example.com>',
+    });
+  });
+
+  it('never sends email in tests, even with a key in the environment', () => {
+    process.env.NODE_ENV = 'test';
+    process.env.RESEND_API_KEY = 'synthetic-key';
+    process.env.EMAIL_FROM = 'codes@example.com';
+    expect(new ConfigService().emailProvider).toBeNull();
+  });
+
+  it('does not repeat a malformed key or sender in the error', () => {
+    process.env.RESEND_API_KEY = 'synthetic key';
+    process.env.EMAIL_FROM = 'nobody';
+    let error: unknown;
+    try {
+      new ConfigService();
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(Error);
+    const text = inspect(error, { depth: 9 });
+    expect(text).toContain('RESEND_API_KEY');
+    expect(text).not.toContain('synthetic key');
+    expect(text).not.toContain('nobody');
   });
 
   it('should throw on missing DATABASE_URL', () => {

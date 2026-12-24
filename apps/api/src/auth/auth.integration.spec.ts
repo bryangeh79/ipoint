@@ -30,6 +30,7 @@ import type { ConfigService } from '../config/config.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { migrate } from '@ipoint/database';
 import { AuthService, type AuthSettings } from './auth.service.js';
+import { DisabledEmailCodeSender } from './email-code.sender.js';
 import { PostgresAuthStore } from './postgres-auth.store.js';
 import { InMemoryRateLimiter } from './rate-limit.port.js';
 import { hashOpaqueToken } from './secret-tokens.js';
@@ -111,6 +112,7 @@ describe.skipIf(!databaseUrl)('auth foundation integration', () => {
       new InMemoryRateLimiter(),
       settings,
       database,
+      new DisabledEmailCodeSender(),
     );
   }
 
@@ -557,6 +559,7 @@ describe.skipIf(!databaseUrl)(
         new InMemoryRateLimiter(),
         settings,
         database,
+        new DisabledEmailCodeSender(),
       );
     }
 
@@ -809,21 +812,21 @@ describe.skipIf(!databaseUrl)(
         await auth.completeRegistration(originalInit.id, randomUUID());
 
         // Attempt a second registration with the same email
-        // The email-uniqueness check happens in initiateRegistration
-        await expect(
-          auth.initiateRegistration({
-            email: originalEmail,
-            password: 'Duplicate-Password-123!',
-            accountCountry: 'MY',
-            referralCode: null,
-            termsVersion: 'v1',
-            disclaimerVersion: 'v1',
-            privacyVersion: 'v1',
-            locale: 'en-MY',
-          }),
-        ).rejects.toMatchObject({
-          code: 'AUTH_MEMBER_ALREADY_EXISTS',
+        // It is answered like any other and refused once the code is verified
+        const duplicate = await auth.initiateRegistration({
+          email: originalEmail,
+          password: 'Duplicate-Password-123!',
+          accountCountry: 'MY',
+          referralCode: null,
+          termsVersion: 'v1',
+          disclaimerVersion: 'v1',
+          privacyVersion: 'v1',
+          locale: 'en-MY',
         });
+        await auth.verifyRegistrationOtp(duplicate.id, duplicate.code);
+        await expect(
+          auth.completeRegistration(duplicate.id, randomUUID()),
+        ).rejects.toMatchObject({ code: 'AUTH_MEMBER_ALREADY_EXISTS' });
 
         // Verify the original account still exists (should have 1 record)
         const existingAccountRows = await database.db
@@ -852,18 +855,20 @@ describe.skipIf(!databaseUrl)(
       await auth.verifyRegistrationOtp(originalInit.id, originalInit.code);
       await auth.completeRegistration(originalInit.id, randomUUID());
 
-      // Try to initiate with the same email - should be rejected by initiateRegistration
+      // The same email is refused on completion, after its code is verified
+      const duplicate = await auth.initiateRegistration({
+        email,
+        password: 'Duplicate-Password-123!',
+        accountCountry: 'MY',
+        referralCode: null,
+        termsVersion: 'v1',
+        disclaimerVersion: 'v1',
+        privacyVersion: 'v1',
+        locale: 'en-MY',
+      });
+      await auth.verifyRegistrationOtp(duplicate.id, duplicate.code);
       await expect(
-        auth.initiateRegistration({
-          email,
-          password: 'Duplicate-Password-123!',
-          accountCountry: 'MY',
-          referralCode: null,
-          termsVersion: 'v1',
-          disclaimerVersion: 'v1',
-          privacyVersion: 'v1',
-          locale: 'en-MY',
-        }),
+        auth.completeRegistration(duplicate.id, randomUUID()),
       ).rejects.toMatchObject({ code: 'AUTH_MEMBER_ALREADY_EXISTS' });
 
       // Register with a different email - should succeed

@@ -52,6 +52,15 @@ export class ConfigService {
     return this.config.REDIS_URL;
   }
 
+  /**
+   * Null when email is not configured. Always null in tests: a key left in the
+   * shell must never make an automated test send real email.
+   */
+  get emailProvider(): { apiKey: string; from: string } | null {
+    const { RESEND_API_KEY: apiKey, EMAIL_FROM: from } = this.config;
+    return !this.isTest && apiKey && from ? { apiKey, from } : null;
+  }
+
   get authOtpPepper(): string {
     return this.config.AUTH_OTP_PEPPER;
   }
