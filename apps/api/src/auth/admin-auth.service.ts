@@ -74,6 +74,9 @@ interface ChallengeFactorRow {
 /** The identity check by which a second Super Admin confirms a reset. */
 const RESET_CONFIRMATION_ACTION = 'admin.mfa.reset.confirm';
 
+/** Matches no password; checking it takes as long as checking a real one. */
+const UNKNOWN_ACCOUNT_HASH = `scrypt$v=1$N=16384,r=8,p=1$${Buffer.alloc(16).toString('base64url')}$${Buffer.alloc(64).toString('base64url')}`;
+
 @Injectable()
 export class AdminAuthService {
   private readonly passwordHasher = new PasswordHasher();
@@ -100,7 +103,8 @@ export class AdminAuthService {
       password,
       metadata,
     );
-    await this.enforceMfaRateLimit('enroll', admin.adminUserId, metadata);
+    const challenge = createOpaqueToken();
+    await this.reserveStart('enroll', admin.adminUserId, challenge, metadata);
     const existingActive = await this.database.pool.query(
       `SELECT 1 FROM admin_mfa_factors
        WHERE admin_user_id = $1 AND status = 'ACTIVE' LIMIT 1`,
@@ -122,7 +126,6 @@ export class AdminAuthService {
       admin.adminUserId,
       factorId,
     );
-    const challenge = createOpaqueToken();
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
     const client = await this.database.pool.connect();
     try {
@@ -235,6 +238,7 @@ export class AdminAuthService {
       client.release();
     }
     await acceptAttempt();
+    await this.releaseStart('enroll', challenge, verified);
     await this.securityEvent(
       verified.accountId,
       'ADMIN_MFA_ENROLLMENT_CONFIRMED',
@@ -254,7 +258,8 @@ export class AdminAuthService {
       password,
       metadata,
     );
-    await this.enforceMfaRateLimit('login', admin.adminUserId, metadata);
+    const token = createOpaqueToken();
+    await this.reserveStart('login', admin.adminUserId, token, metadata);
     const factor = await this.database.pool.query<{
       id: string;
       status: string;
@@ -278,7 +283,6 @@ export class AdminAuthService {
         'MFA verification is temporarily locked.',
       );
     }
-    const token = createOpaqueToken();
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
     await this.database.pool.query(
       `INSERT INTO admin_mfa_challenges
@@ -327,6 +331,7 @@ export class AdminAuthService {
       metadata,
     );
     await acceptAttempt();
+    await this.releaseStart('login', challenge, verified);
     await this.securityEvent(
       verified.accountId,
       'ADMIN_MFA_LOGIN_SUCCEEDED',
@@ -399,6 +404,7 @@ export class AdminAuthService {
       metadata,
       true,
     );
+    await this.releaseStart('login', challenge, row);
     await this.securityEvent(
       row.accountId,
       'ADMIN_MFA_RECOVERY_CONSUMED',
@@ -421,16 +427,7 @@ export class AdminAuthService {
       );
     }
     const token = createOpaqueToken();
-    // Counted until the check is completed, see verifyStepUp.
-    if (
-      !(await this.rateLimiter.reserve(
-        this.mfaRateLimitKeys('step-up', adminUserId, metadata.ipAddress),
-        hashOpaqueToken(token),
-        5,
-        15 * 60,
-      ))
-    )
-      await this.denyMfaRateLimit('step-up', metadata);
+    await this.reserveStart('step-up', adminUserId, token, metadata);
     const factor = await this.activeFactor(adminUserId);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
     // Single source of truth for the step-up action class: the value stored
@@ -525,11 +522,7 @@ export class AdminAuthService {
     if (!expiresAt)
       throw new AuthError('SESSION_REVOKED', 'The session has been revoked.');
     await acceptAttempt();
-    // The check may have been started from another address.
-    await this.rateLimiter.release(
-      this.mfaRateLimitKeys('step-up', adminUserId, verified.ipAddress),
-      hashOpaqueToken(challenge),
-    );
+    await this.releaseStart('step-up', challenge, verified);
     await this.securityEvent(
       actor.accountId,
       'ADMIN_MFA_STEP_UP_VERIFIED',
@@ -794,10 +787,17 @@ export class AdminAuthService {
     metadata: RequestMetadata,
   ): Promise<EligibleAdmin> {
     const normalizedEmail = email.trim().toLowerCase();
+    const acceptAttempt = await this.reservePasswordAttempt(
+      normalizedEmail,
+      metadata,
+    );
     const identity = await this.store.findPasswordIdentity(normalizedEmail);
-    const valid = identity
-      ? await this.passwordHasher.verify(password, identity.secretHash)
-      : false;
+    // Without an account the answer takes equally long, so that it does not
+    // tell whether the email is known.
+    const valid = await this.passwordHasher.verify(
+      password,
+      identity?.secretHash ?? UNKNOWN_ACCOUNT_HASH,
+    );
     if (!identity || !valid) {
       await this.securityEvent(
         undefined,
@@ -849,6 +849,7 @@ export class AdminAuthService {
         'Admin access is unavailable.',
       );
     }
+    await acceptAttempt();
     return admin;
   }
 
@@ -1146,6 +1147,76 @@ export class AdminAuthService {
       if (!(await this.rateLimiter.consume(key, 5, 15 * 60)))
         await this.denyMfaRateLimit(purpose, metadata);
     }
+  }
+
+  /**
+   * Count the start of a sign-in, a set-up or an identity check, named by its
+   * challenge, until that same challenge is completed (D-104).
+   */
+  private async reserveStart(
+    purpose: string,
+    adminUserId: string,
+    challenge: string,
+    metadata: RequestMetadata,
+  ): Promise<void> {
+    if (
+      !(await this.rateLimiter.reserve(
+        this.mfaRateLimitKeys(purpose, adminUserId, metadata.ipAddress),
+        hashOpaqueToken(challenge),
+        5,
+        15 * 60,
+      ))
+    )
+      await this.denyMfaRateLimit(purpose, metadata);
+  }
+
+  /** Give a completed start back to the address where it was started. */
+  private async releaseStart(
+    purpose: string,
+    challenge: string,
+    started: Pick<ChallengeFactorRow, 'adminUserId' | 'ipAddress'>,
+  ): Promise<void> {
+    await this.rateLimiter.release(
+      this.mfaRateLimitKeys(purpose, started.adminUserId, started.ipAddress),
+      hashOpaqueToken(challenge),
+    );
+  }
+
+  /**
+   * Count one password attempt for its email and its address before the
+   * password is checked, whether or not the email is known. Call the result
+   * once the admin is accepted: it gives back this attempt only (D-104).
+   */
+  private async reservePasswordAttempt(
+    normalizedEmail: string,
+    metadata: RequestMetadata,
+  ): Promise<() => Promise<void>> {
+    const addressKeys = [`admin-login:ip:${metadata.ipAddress ?? 'unknown'}`];
+    const emailKeys = [`admin-login:email:${normalizedEmail}`];
+    const attempt = randomUUID();
+    if (
+      !(await this.rateLimiter.reserve(
+        addressKeys,
+        attempt,
+        this.settings.loginIpRateLimitCount,
+        this.settings.loginIpRateLimitWindowSeconds,
+      ))
+    )
+      await this.denyMfaRateLimit('password', metadata);
+    if (
+      !(await this.rateLimiter.reserve(
+        emailKeys,
+        attempt,
+        this.settings.loginEmailRateLimitCount,
+        this.settings.loginEmailRateLimitWindowSeconds,
+      ))
+    ) {
+      // No password was checked, so this does not count for the address.
+      await this.rateLimiter.release(addressKeys, attempt);
+      await this.denyMfaRateLimit('password', metadata);
+    }
+    return () =>
+      this.rateLimiter.release([...addressKeys, ...emailKeys], attempt);
   }
 
   private mfaRateLimitKeys(

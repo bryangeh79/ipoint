@@ -571,7 +571,15 @@ function LabelledInput({
 }
 
 function AuthError({ error }: { error: unknown }) {
-  const description = describeApiError(error);
+  const limited =
+    error instanceof ApiError && error.body.code === 'AUTH_RATE_LIMITED';
+  const description = limited
+    ? {
+        title: 'Too many attempts',
+        detail:
+          'There were too many attempts for this account or network. Wait at least 15 minutes, then try again.',
+      }
+    : describeApiError(error);
   return (
     <Alert tone="error" title={description.title}>
       {description.detail}

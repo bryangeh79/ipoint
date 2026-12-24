@@ -88,6 +88,29 @@ describe('Admin routed shell components', () => {
     expect(screen.getByText('RECOVERY-CODE-01')).toBeVisible();
   });
 
+  it.each([
+    ['/admin/login', 'Continue securely'],
+    ['/admin/mfa/enroll', 'Start enrollment'],
+  ])('explains the attempt limit on %s', async (path, button) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json(
+        { code: 'AUTH_RATE_LIMITED', message: 'Too many requests.' },
+        { status: 429 },
+      ),
+    );
+    render(<AdminApp router={createAdminMemoryRouter([path])} />);
+    fireEvent.change(await screen.findByLabelText('Admin email'), {
+      target: { value: 'admin@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'Admin-Password-123!' },
+    });
+    await userEvent.click(screen.getByRole('button', { name: button }));
+    expect(await screen.findByText('Too many attempts')).toBeVisible();
+    expect(screen.getByText(/Wait at least 15 minutes/u)).toBeVisible();
+    expect(screen.getByRole('button', { name: button })).toBeEnabled();
+  });
+
   it('renders permission denied for a crafted deep link without permission', async () => {
     mockAdminApi(['dashboard.view']);
     render(
