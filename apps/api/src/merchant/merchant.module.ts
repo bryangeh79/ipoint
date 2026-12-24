@@ -12,6 +12,8 @@ import { MerchantController } from './merchant.controller.js';
 import { MerchantCommerceController } from './merchant-commerce.controller.js';
 import { MerchantListingService } from './merchant-listing.service.js';
 import { MerchantStoreDetailsService } from './merchant-store-details.service.js';
+import { MerchantStoresController } from './merchant-stores.controller.js';
+import { MerchantStoresService } from './merchant-stores.service.js';
 import { MerchantStorefrontService } from './merchant-storefront.service.js';
 import { McpBankAccountController } from './mcp-bank-account.controller.js';
 import { McpBankAccountService } from './mcp-bank-account.service.js';
@@ -27,6 +29,7 @@ import { PackageService } from './package.service.js';
   imports: [DatabaseModule, PlatformAccessModule, AuthModule],
   controllers: [
     MerchantController,
+    MerchantStoresController,
     PackageController,
     McpController,
     MerchantCommerceController,
@@ -40,6 +43,7 @@ import { PackageService } from './package.service.js';
     MerchantOwnershipGuard,
     MerchantListingService,
     MerchantStoreDetailsService,
+    MerchantStoresService,
     MerchantStorefrontService,
     McpBankTopupService,
     McpBankAccountService,

@@ -1,5 +1,5 @@
-import { ApiError } from '@ipoint/api-client';
-import { api, merchantTransactionApi } from './api/client';
+import type { MerchantStoreDto } from '@ipoint/api-client';
+import { api, merchantStoresApi } from './api/client';
 
 export interface MerchantContext {
   branchId: string;
@@ -59,12 +59,12 @@ function savedContexts(): MerchantContext[] {
     : [own];
 }
 
-export function savedContext(): MerchantContext | undefined {
-  return savedContexts()[0];
-}
-
-function saveContext(context: MerchantContext): void {
-  const value = JSON.stringify(context);
+/** Only identifiers are kept, so a store name never outlives the sign-in. */
+export function rememberStore(store: MerchantStoreDto): void {
+  const value = JSON.stringify({
+    branchId: store.branch_id,
+    marketId: store.market_id,
+  });
   write('sessionStorage', contextKey, value);
   write('localStorage', contextKey, value);
 }
@@ -95,86 +95,51 @@ export function onOtherTabAccountChange(
 }
 
 /**
- * What the server lets this account do in the store. It decides which pages are
- * offered; the server still checks every request.
+ * What the server lets this account do in the store: `full` for the owner and
+ * `sales` for other staff. It decides which pages are offered; the server
+ * still checks every request.
  */
-export type StoreAccess =
-  /** The store owner: every page. */
-  | 'full'
-  /** Cashiers and other staff: sales only. */
-  | 'sales';
+export type StoreAccess = MerchantStoreDto['access'];
 
-export interface OpenStore {
-  context: MerchantContext;
-  access: StoreAccess;
-}
-
-/** The answer is a refusal, not a lost connection or a busy server. */
-function isRefusal(error: unknown): error is ApiError {
-  return (
-    error instanceof ApiError && [400, 403, 404, 422].includes(error.status)
-  );
+export interface AccountStores {
+  /** Every store the signed-in account can open. */
+  stores: MerchantStoreDto[];
+  /** Missing when there is none, or when the user has to choose. */
+  store?: MerchantStoreDto;
 }
 
 /**
- * Asks the server whether the signed-in account may open this store. Throws
- * when there is no answer, because that says nothing about the access.
+ * Asks the server for the stores of this account and picks the one to open:
+ * the preferred one, then the one used last here, then the only one. A store
+ * remembered from another account is never opened, because it has to be in the
+ * list. Throws when there is no answer.
  */
-async function storeAccess({
-  branchId,
-  marketId,
-}: MerchantContext): Promise<StoreAccess | undefined> {
-  try {
-    await api.request(
-      `/merchant/branches/${encodeURIComponent(branchId)}/profile`,
-      { marketId },
-    );
-    return 'full';
-  } catch (error) {
-    if (!isRefusal(error)) throw error;
-    if (error.body.code !== 'MERCHANT_OWNERSHIP_DENIED') return undefined;
-  }
-  // Cashiers cannot read the profile, but can work with the store's sales.
-  try {
-    await merchantTransactionApi.list({ branchId, limit: 1 });
-    return 'sales';
-  } catch (error) {
-    if (!isRefusal(error)) throw error;
-    return undefined;
-  }
-}
-
-/** Remembers the store only once the server allows this account to open it. */
-export async function openStore(
-  context: MerchantContext,
-): Promise<OpenStore | undefined> {
-  const access = await storeAccess(context);
-  if (!access) return undefined;
-  saveContext(context);
-  return { context, access };
+export async function loadStores(preferred?: string): Promise<AccountStores> {
+  const stores = await merchantStoresApi.listStores();
+  const wanted = [
+    preferred,
+    ...savedContexts().map(({ branchId }) => branchId),
+  ];
+  const store =
+    wanted
+      .map((id) => stores.find(({ branch_id }) => branch_id === id))
+      .find(Boolean) ?? (stores.length === 1 ? stores[0] : undefined);
+  return { stores, store };
 }
 
 export type SessionStart =
   | { state: 'signed-out' }
   | { state: 'unavailable' }
-  /** `store` is missing when the account cannot open the saved store. */
-  | { state: 'restored'; store?: OpenStore; refused: boolean };
+  | ({ state: 'restored' } & AccountStores);
 
 /** Restores the sign-in and the store after a page load. */
 export async function startSession(): Promise<SessionStart> {
   const restored = await api.restoreSession();
   if (restored !== 'restored') return { state: restored };
-  const contexts = savedContexts();
   try {
-    for (const context of contexts) {
-      const store = await openStore(context);
-      if (store) return { state: 'restored', store, refused: false };
-    }
+    return { state: 'restored', ...(await loadStores()) };
   } catch {
-    // The sign-in may also have ended while the store was being checked.
+    // The sign-in may also have ended while the stores were being read.
     return { state: api.tokens ? 'unavailable' : 'signed-out' };
   }
-  write('sessionStorage', contextKey, null);
-  write('localStorage', contextKey, null);
-  return { state: 'restored', refused: contexts.length > 0 };
 }

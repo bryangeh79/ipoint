@@ -1,6 +1,7 @@
 import {
   ApiClient,
   MerchantStoreDetailsApiClient,
+  MerchantStoresApiClient,
   MerchantTransactionApiClient,
 } from '@ipoint/api-client';
 
@@ -21,3 +22,4 @@ const apiBaseUrl: string =
 export const api = new ApiClient(apiBaseUrl, { browserSession: 'merchant' });
 export const merchantTransactionApi = new MerchantTransactionApiClient(api);
 export const merchantStoreDetailsApi = new MerchantStoreDetailsApiClient(api);
+export const merchantStoresApi = new MerchantStoresApiClient(api);

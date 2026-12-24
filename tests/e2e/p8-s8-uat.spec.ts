@@ -833,8 +833,6 @@ for (const phone of [false, true]) {
     await page.goto(`${merchantWeb}/`);
     await page.getByLabel('Login email').first().fill(merchantEmail);
     await page.getByLabel('Password').first().fill(merchantPassword);
-    await page.getByLabel('Branch ID').first().fill(merchantBranchId);
-    await page.getByLabel('Market ID').first().fill(primaryMarketId);
     await page.getByRole('button', { name: 'Login' }).click();
     if (!phone)
       await expect(page.getByText('Live API', { exact: true })).toBeVisible();
@@ -1014,8 +1012,6 @@ test('merchant commerce publishes store media to members and credits verified ba
     await merchant
       .getByLabel('Password', { exact: true })
       .fill(merchantPassword);
-    await merchant.getByLabel('Branch ID').fill(merchantBranchId);
-    await merchant.getByLabel('Market ID').fill(primaryMarketId);
     await merchant.getByRole('button', { name: 'Login', exact: true }).click();
     await merchant.getByRole('link', { name: 'Ads', exact: true }).click();
     for (const [kind, name] of [
@@ -1353,7 +1349,9 @@ test('merchant industry application persists from phone registration to authoriz
   await page.getByLabel('Email', { exact: true }).fill(email);
   await page.getByLabel('Password', { exact: true }).fill(merchantPassword);
   await page.getByLabel('Business display name').fill(name);
-  await page.getByLabel('Market ID').fill(primaryMarketId);
+  await page
+    .getByLabel('Market', { exact: true })
+    .selectOption(primaryMarketId);
   await page.getByRole('button', { name: 'Issue email OTP' }).click();
   await page.getByRole('button', { name: 'Verify OTP and register' }).click();
   await openApplication();
@@ -1483,11 +1481,8 @@ test('merchant industry application persists from phone registration to authoriz
   const submitted = page.locator('[aria-label="Submitted business activity"]');
   await expect(submitted).toContainText('Synthetic equipment lending');
   await expect(form).toHaveCount(0);
+  // The sign-in and the store survive the reload.
   await page.reload();
-  await page.getByLabel('Login email').fill(email);
-  await page.getByLabel('Password', { exact: true }).fill(merchantPassword);
-  await expect(page.getByLabel('Branch ID')).toHaveValue(branch.id);
-  await page.getByRole('button', { name: 'Login', exact: true }).click();
   await openApplication();
   await expect(submitted).toContainText('Pet Supplies and Services, Other');
   await expect(submitted).toContainText('Physical and online');
@@ -1926,8 +1921,6 @@ test('DELIVERY merchant requests a full refund and still sees a past reversal', 
   await page.goto(merchantWeb + '/');
   await page.getByLabel('Login email').first().fill(merchantEmail);
   await page.getByLabel('Password').first().fill(merchantPassword);
-  await page.getByLabel('Branch ID').first().fill(merchantBranchId);
-  await page.getByLabel('Market ID').first().fill(primaryMarketId);
   await page.getByRole('button', { name: 'Login' }).click();
   await expect(page.getByRole('heading', { name: 'Welcome Back' })).toHaveCount(
     0,
@@ -2358,12 +2351,6 @@ marketplaceTest(
           await page
             .getByLabel('Password', { exact: true })
             .fill(merchantPassword);
-          await page
-            .getByLabel('Branch ID', { exact: true })
-            .fill(shop.branchId);
-          await page
-            .getByLabel('Market ID', { exact: true })
-            .fill(primaryMarketId);
           await click('Login');
           await page
             .getByRole('link', { name: 'Transaction', exact: true })
@@ -2954,10 +2941,6 @@ multiCashTest(
       await page.goto(merchantWeb + '/');
       await page.getByLabel('Login email', { exact: true }).fill(merchantEmail);
       await page.getByLabel('Password', { exact: true }).fill(merchantPassword);
-      await page
-        .getByLabel('Branch ID', { exact: true })
-        .fill(merchantBranchId);
-      await page.getByLabel('Market ID', { exact: true }).fill(primaryMarketId);
       await click('Login');
       await expect(
         page.getByText('MCP Balance', { exact: true }),

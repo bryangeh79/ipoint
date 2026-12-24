@@ -232,7 +232,10 @@ describe('TransactionsPage', () => {
     expect(rows[0]?.textContent).toContain('M-****-1234');
     expect(rows[1]?.textContent).toContain('M-****-5678');
     expect(rows[0]?.textContent).toContain('CONFIRMED');
-    expect(listMock).toHaveBeenCalledWith({ limit: 20 });
+    expect(listMock).toHaveBeenCalledWith({
+      limit: 20,
+      branchId: CONTEXT.branchId,
+    });
   });
 
   it('shows the explicit empty state when there are no transactions', async () => {
@@ -330,7 +333,11 @@ describe('TransactionsPage', () => {
       screen.getByRole('button', { name: 'Preview transaction' }),
     );
     expect(previewMock).toHaveBeenCalledWith(
-      { amount: '120.50', memberQrToken: 'test-qr' },
+      {
+        amount: '120.50',
+        memberQrToken: 'test-qr',
+        branchId: CONTEXT.branchId,
+      },
       CONTEXT.marketId,
       expect.any(String),
     );
@@ -375,7 +382,9 @@ describe('TransactionsPage', () => {
     await waitFor(() => {
       expect(listMock).toHaveBeenCalledTimes(2);
     });
-    expect(listMock.mock.calls[1]).toEqual([{ limit: 20, cursor: 'cursor-2' }]);
+    expect(listMock.mock.calls[1]).toEqual([
+      { limit: 20, cursor: 'cursor-2', branchId: CONTEXT.branchId },
+    ]);
     const rows = await screen.findAllByTestId('transaction-history-row');
     expect(rows).toHaveLength(2);
     expect(
@@ -412,6 +421,7 @@ describe('TransactionsPage', () => {
     expect(call[0]).toEqual({
       amount: '120.50',
       memberQrToken: 'qr-member-1',
+      branchId: CONTEXT.branchId,
     });
     expect(call[1]).toBe(CONTEXT.marketId);
     expect(typeof call[2]).toBe('string');

@@ -484,24 +484,6 @@
   padding: 0;
 }
 
-.merchant-login-context {
-  display: contents;
-}
-
-.merchant-access-forms .merchant-login-context {
-  display: grid;
-  gap: var(--ip-space-1);
-  padding: var(--ip-space-1) var(--ip-space-1-5) 0;
-  border: 1px solid var(--ip-color-border);
-  border-radius: var(--ip-radius-sm);
-}
-
-.merchant-login-context p {
-  margin: 0;
-  font-size: var(--ip-font-size-body-sm);
-  color: var(--ip-color-text-muted);
-}
-
 .merchant-access-forms .merchant-forgot {
   display: block;
   margin-inline-start: auto;
@@ -1015,4 +997,113 @@
   align-items: center;
   gap: var(--ip-space-1);
   min-height: 44px;
+}
+
+.merchant-top-actions,
+.merchant-current-store {
+  display: flex;
+  align-items: center;
+  gap: var(--ip-space-1);
+  min-width: 0;
+}
+
+.merchant-app .ip-top-bar__brand {
+  flex-shrink: 0;
+}
+
+.merchant-app .ip-top-bar__actions {
+  min-width: 0;
+}
+
+.merchant-current-store {
+  max-width: 20rem;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ip-color-text);
+}
+
+button.merchant-current-store {
+  cursor: pointer;
+  color: var(--ip-color-primary-active);
+}
+
+/* A long store name wraps and leaves the button next to it on the screen. */
+.merchant-home-title > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.merchant-home-title > button {
+  flex-shrink: 0;
+}
+
+/* On a phone the open store matters more than the name of the app. */
+@media (max-width: 767px) {
+  .ip-top-bar:has(.merchant-current-store) .merchant-top-brand span {
+    display: none;
+  }
+}
+
+.merchant-current-store svg {
+  flex-shrink: 0;
+}
+
+.merchant-current-store > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.merchant-stores {
+  display: grid;
+  gap: var(--ip-space-3);
+  min-width: 0;
+}
+
+.merchant-stores > .ip-button {
+  justify-self: start;
+}
+
+.merchant-stores ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.merchant-stores li + li {
+  border-top: 1px solid var(--ip-color-border);
+}
+
+.merchant-stores li button {
+  display: flex;
+  align-items: center;
+  gap: var(--ip-space-2);
+  width: 100%;
+  min-height: 56px;
+  padding: var(--ip-space-2) 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.merchant-stores li button > span:first-child {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.merchant-stores small {
+  color: var(--ip-color-text-muted);
+}
+
+.merchant-stores .merchant-stores-warning {
+  color: var(--ip-color-error);
 }

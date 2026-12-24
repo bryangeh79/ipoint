@@ -132,7 +132,7 @@ export function TransactionsPage({
     merchantTransactionApi
       .list({
         limit: HISTORY_PAGE_SIZE,
-        ...(mobile ? { branchId: context.branchId } : {}),
+        branchId: context.branchId,
       })
       .then((page) => {
         if (active) setHistory(page);
@@ -146,7 +146,7 @@ export function TransactionsPage({
     return () => {
       active = false;
     };
-  }, [historyVersion, mobile, context.branchId]);
+  }, [historyVersion, context.branchId]);
 
   useEffect(() => {
     const refresh = () => setUnfinished(unfinishedSales(context.branchId));
@@ -162,7 +162,7 @@ export function TransactionsPage({
       const page = await merchantTransactionApi.list({
         limit: HISTORY_PAGE_SIZE,
         cursor: history.nextCursor,
-        ...(mobile ? { branchId: context.branchId } : {}),
+        branchId: context.branchId,
       });
       setHistory((current) =>
         current ? { ...page, items: [...current.items, ...page.items] } : page,
@@ -219,7 +219,8 @@ export function TransactionsPage({
         {
           amount: text(data, 'amount'),
           memberQrToken: text(data, 'memberQrToken'),
-          ...(scanFirst ? { branchId: context.branchId } : {}),
+          // Someone with several stores must never sell in another one.
+          branchId: context.branchId,
           ...(packageId ? { packageId } : {}),
           ...(note ? { transactionNote: note } : {}),
         },

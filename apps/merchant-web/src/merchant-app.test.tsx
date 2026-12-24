@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   detail: vi.fn(),
   preview: vi.fn(),
   confirm: vi.fn(),
+  stores: vi.fn(),
   api: {
     tokens: {
       accessToken: 'test-token',
@@ -30,6 +31,10 @@ vi.mock('./api/client', () => ({
   api: mocks.api,
   merchantStoreDetailsApi: {
     getStoreDetails: () => new Promise(() => undefined),
+  },
+  merchantStoresApi: {
+    listStores: mocks.stores,
+    listRegistrationMarkets: () => new Promise(() => undefined),
   },
   merchantTransactionApi: {
     list: mocks.list,
@@ -71,6 +76,17 @@ describe('MerchantApp navigation', () => {
       'ipoint.merchant.context',
       JSON.stringify({ branchId: 'branch-1', marketId: 'market-1' }),
     );
+    mocks.stores.mockResolvedValue([
+      {
+        branch_id: 'branch-1',
+        market_id: 'market-1',
+        name: 'Branch 1',
+        merchant_id: 'M1',
+        market_name: 'Malaysia',
+        status: 'ACTIVE',
+        access: 'full',
+      },
+    ]);
     listMock.mockResolvedValue({ items: [], nextCursor: null });
     // Overview is the default page; give it minimal live data so the
     // default render does not crash.
@@ -212,7 +228,10 @@ describe('MerchantApp navigation', () => {
     });
     await user.click(within(side).getByText('Transactions'));
     expect(await screen.findByText('No transactions yet')).toBeInTheDocument();
-    expect(listMock).toHaveBeenCalledWith({ limit: 20 });
+    expect(listMock).toHaveBeenCalledWith({
+      limit: 20,
+      branchId: 'branch-1',
+    });
   });
 
   it('shows an approved application separately from unsubmitted KYC without raw data', async () => {

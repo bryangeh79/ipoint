@@ -513,7 +513,7 @@ async function registerMerchant(page: Page, email: string, password: string) {
   await card.getByLabel('Password').fill(password);
   await card.getByLabel('Business display name').fill('Northstar Live Coffee');
   await card.getByLabel('Phone').fill('+60123456789');
-  await card.getByLabel('Market ID').fill(fixture.marketId);
+  await card.getByLabel('Market').selectOption(fixture.marketId);
   await card.getByRole('button', { name: 'Issue email OTP' }).click();
   await expect(card.getByLabel('OTP code')).not.toHaveValue('');
   await card.getByRole('button', { name: 'Verify OTP and register' }).click();

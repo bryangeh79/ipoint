@@ -1,4 +1,9 @@
-import { createIdempotencyKey, describeApiError } from '@ipoint/api-client';
+import {
+  ApiError,
+  createIdempotencyKey,
+  describeApiError,
+  type MerchantStoreDto,
+} from '@ipoint/api-client';
 import { loadedBuild } from '@ipoint/ui/loaded-build';
 import {
   merchantActivityFields,
@@ -39,6 +44,8 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -52,15 +59,19 @@ import { MerchantIndustryFields } from './merchant-industry-fields';
 import {
   announceAccount,
   onOtherTabAccountChange,
-  openStore,
+  loadStores,
+  rememberStore,
   savePage,
-  savedContext,
   savedPage,
   startSession,
   type MerchantContext,
-  type OpenStore,
   type StoreAccess,
 } from './merchant-session';
+import {
+  CurrentStore,
+  RegistrationMarketField,
+  StoreChooser,
+} from './store-chooser';
 import { StorefrontPage, WalletTopups } from './merchant-commerce';
 import { useMerchantMobile } from './mobile';
 import { OpeningHoursHint, OpeningHoursPage } from './opening-hours';
@@ -79,6 +90,7 @@ type MerchantPage =
   | 'transactions'
   | 'mcp'
   | 'ads'
+  | 'stores'
   | 'more';
 type JsonRecord = Record<string, unknown>;
 interface SessionNotice {
@@ -132,6 +144,7 @@ function isMerchantPage(value: string | null): value is MerchantPage {
 const salesPages: ReadonlyArray<MerchantPage> = [
   'transactions',
   'access',
+  'stores',
   'more',
 ];
 /** The page to show: staff who only handle sales go to Transactions instead. */
@@ -153,10 +166,19 @@ export function MerchantApp() {
   const [requestedPage, setPageState] = useState<MerchantPage>('overview');
   const [startCheckout, setStartCheckout] = useState(false);
   const [sessionVersion, setSessionVersion] = useState(0);
-  /** The open store. The server has confirmed it for this account. */
-  const [store, setStore] = useState<OpenStore>();
-  const context = store?.context;
-  const [storeRefused, setStoreRefused] = useState(false);
+  /** The open store. The server has listed it for this account. */
+  const [store, setStore] = useState<MerchantStoreDto>();
+  const [stores, setStores] = useState<MerchantStoreDto[]>();
+  const [storesFailed, setStoresFailed] = useState(false);
+  /** Goes up with every read, so a late answer of an earlier one is dropped. */
+  const storesRead = useRef(0);
+  const branchId = store?.branch_id;
+  const marketId = store?.market_id;
+  const context = useMemo(
+    () => (branchId && marketId ? { branchId, marketId } : undefined),
+    [branchId, marketId],
+  );
+  const several = (stores?.length ?? 0) > 1;
   const [notice, setNotice] = useState<SessionNotice>();
   const forcedState = new URLSearchParams(window.location.search).get('state');
   const [start, setStart] = useState<'restoring' | 'unavailable' | 'ready'>(
@@ -164,7 +186,12 @@ export function MerchantApp() {
   );
   const page = pageFor(requestedPage, store?.access);
   const allowed = ({ id }: NavigationItem) =>
-    pageFor(id as MerchantPage, store?.access) === id;
+    pageFor(id as MerchantPage, store?.access) === id &&
+    // Without a store there is only the choice of one and the sign-in.
+    (!api.tokens ||
+      store !== undefined ||
+      id === 'overview' ||
+      id === 'access');
   const items = navigation
     .filter(allowed)
     .map((item) => ({ ...item, href: `#${item.id}` }));
@@ -178,8 +205,10 @@ export function MerchantApp() {
     savePage(null);
     setPageState('access');
     setStartCheckout(false);
+    storesRead.current += 1;
     setStore(undefined);
-    setStoreRefused(false);
+    setStores(undefined);
+    setStoresFailed(false);
     setNotice(reason);
     setStart('ready');
     setSessionVersion((value) => value + 1);
@@ -206,8 +235,9 @@ export function MerchantApp() {
       if (!active) return;
       if (result.state === 'restored') {
         const last = savedPage();
+        if (result.store) rememberStore(result.store);
+        setStores(result.stores);
         setStore(result.store);
-        setStoreRefused(result.refused);
         if (isMerchantPage(last) && last !== 'access') setPageState(last);
         setStart('ready');
       } else if (result.state === 'unavailable') setStart('unavailable');
@@ -245,13 +275,46 @@ export function MerchantApp() {
     });
   };
 
-  const enterStore = async (value: MerchantContext) => {
+  /** After a sign-in: nothing of the store before it stays. */
+  const enterStore = async (preferred?: string) => {
+    const read = (storesRead.current += 1);
     setStore(undefined);
-    const opened = await openStore(value);
-    setStore(opened);
-    setStoreRefused(!opened);
+    setStores(undefined);
+    setStoresFailed(false);
+    try {
+      const found = await loadStores(preferred);
+      if (read !== storesRead.current) return;
+      if (found.store) rememberStore(found.store);
+      setStores(found.stores);
+      setStore(found.store);
+    } catch {
+      if (read === storesRead.current) setStoresFailed(true);
+    }
+  };
+  /** Reads the list again, for example after access was given or removed. */
+  const refreshStores = async () => {
+    const read = (storesRead.current += 1);
+    setStoresFailed(false);
+    try {
+      const { stores: found } = await loadStores();
+      if (read !== storesRead.current) return;
+      setStores(found);
+      setStore((open) =>
+        found.find((item) => item.branch_id === open?.branch_id),
+      );
+    } catch {
+      if (read === storesRead.current) setStoresFailed(true);
+    }
+  };
+  const chooseStore = (next: MerchantStoreDto) => {
+    storesRead.current += 1;
+    rememberStore(next);
+    setStore(next);
+    setStartCheckout(false);
+    setPage('overview');
   };
   const openPage = (next: MerchantPage) => {
+    if (next === 'stores') void refreshStores();
     setStartCheckout(false);
     setPage(next);
     if (api.tokens) setNotice(undefined);
@@ -287,11 +350,20 @@ export function MerchantApp() {
         <TopBar
           brand={<TopBrand />}
           actions={
-            !mobile ? (
-              <Badge tone={api.tokens ? 'success' : 'warning'}>
-                {api.tokens ? 'Live API' : 'Sign in'}
-              </Badge>
-            ) : undefined
+            <div className="merchant-top-actions">
+              {store && !forcedState ? (
+                <CurrentStore
+                  store={store}
+                  several={several}
+                  onChange={() => openPage('stores')}
+                />
+              ) : null}
+              {!mobile ? (
+                <Badge tone={api.tokens ? 'success' : 'warning'}>
+                  {api.tokens ? 'Live API' : 'Sign in'}
+                </Badge>
+              ) : null}
+            </div>
           }
         />
       }
@@ -304,7 +376,7 @@ export function MerchantApp() {
         />
       }
       bottomNavigation={
-        api.tokens && !signInScreen ? (
+        api.tokens && store && !signInScreen ? (
           <BottomNavigation
             items={mobileNavigation.filter(allowed)}
             activeId={
@@ -314,6 +386,7 @@ export function MerchantApp() {
                 'opening-hours',
                 'verification',
                 'packages',
+                'stores',
               ].includes(page)
                 ? 'more'
                 : page
@@ -333,14 +406,18 @@ export function MerchantApp() {
         <ForcedState state={forcedState} />
       ) : (
         <MerchantPageView
-          key={`${page}-${sessionVersion}-${startCheckout}`}
+          // Another store starts every page, form and sale from nothing.
+          key={`${page}-${sessionVersion}-${startCheckout}-${page === 'access' ? '' : branchId}`}
           page={page}
           context={context}
           access={store?.access}
           mobile={mobile}
           startCheckout={startCheckout}
-          storeRefused={storeRefused}
-          onStore={enterStore}
+          stores={stores}
+          storesFailed={storesFailed}
+          onSignedIn={enterStore}
+          onChooseStore={chooseStore}
+          onStoresChanged={() => void (store ? refreshStores() : enterStore())}
           onSignOut={() => void signOut()}
           onNavigate={openPage}
           onCheckout={() => {
@@ -371,25 +448,38 @@ function MerchantPageView(props: {
   page: MerchantPage;
   context?: MerchantContext;
   access?: StoreAccess;
-  storeRefused: boolean;
+  stores?: MerchantStoreDto[];
+  storesFailed: boolean;
   mobile: boolean;
   startCheckout: boolean;
-  onStore: (context: MerchantContext) => Promise<void>;
+  onSignedIn: (preferred?: string) => Promise<void>;
+  onChooseStore: (store: MerchantStoreDto) => void;
+  /** Something about the stores may have changed: read them again. */
+  onStoresChanged: () => void;
   onSignOut: () => void;
   onNavigate: (page: MerchantPage) => void;
   onCheckout: () => void;
 }) {
   if (props.page === 'access' || (props.mobile && !api.tokens))
-    return <AccessPage {...props} context={props.context ?? savedContext()} />;
+    return <AccessPage {...props} />;
   if (!api.tokens)
     return <SignInRequired onSignIn={() => props.onNavigate('access')} />;
-  if (!props.context)
+  if (!props.context || props.page === 'stores')
     return (
-      <ContextRequired refused={props.storeRefused} onSave={props.onStore} />
+      <StoreChooser
+        stores={props.stores}
+        failed={props.storesFailed}
+        current={props.context?.branchId}
+        onChoose={props.onChooseStore}
+        onRetry={props.onStoresChanged}
+        onSignOut={props.onSignOut}
+      />
     );
   switch (props.page) {
     case 'profile':
-      return <ProfilePage context={props.context} />;
+      return (
+        <ProfilePage context={props.context} onSaved={props.onStoresChanged} />
+      );
     case 'store-details':
       return (
         <StoreDetailsPage
@@ -434,7 +524,11 @@ function MerchantPageView(props: {
       );
     case 'more':
       return (
-        <MerchantMore access={props.access} onNavigate={props.onNavigate} />
+        <MerchantMore
+          access={props.access}
+          several={(props.stores?.length ?? 0) > 1}
+          onNavigate={props.onNavigate}
+        />
       );
     default:
       return (
@@ -449,9 +543,8 @@ function MerchantPageView(props: {
 }
 
 function AccessPage(props: {
-  context?: MerchantContext;
   mobile: boolean;
-  onStore: (context: MerchantContext) => Promise<void>;
+  onSignedIn: (preferred?: string) => Promise<void>;
   onSignOut: () => void;
   onNavigate: (page: MerchantPage) => void;
 }) {
@@ -460,6 +553,20 @@ function AccessPage(props: {
   const [error, setError] = useState<unknown>();
   const [notice, setNotice] = useState('');
   const [otp, setOtp] = useState<{ id: string; code: string }>();
+  const [marketsVersion, setMarketsVersion] = useState(0);
+  const register: typeof api.request = async (path, options) => {
+    try {
+      return await api.request(path, options);
+    } catch (caught) {
+      // The market was closed in the meantime: offer the current ones.
+      if (
+        caught instanceof ApiError &&
+        caught.body.code === 'MERCHANT_MARKET_INVALID'
+      )
+        setMarketsVersion((value) => value + 1);
+      throw caught;
+    }
+  };
   const [resetOtp, setResetOtp] = useState<{ id: string; code: string }>();
   const run = async (operation: () => Promise<void>) => {
     setError(undefined);
@@ -537,10 +644,7 @@ function AccessPage(props: {
               onSubmit={(data) =>
                 run(async () => {
                   await signIn(text(data, 'email'), text(data, 'password'));
-                  await props.onStore({
-                    branchId: text(data, 'branchId'),
-                    marketId: text(data, 'marketId'),
-                  });
+                  await props.onSignedIn();
                   props.onNavigate('overview');
                 })
               }
@@ -581,21 +685,6 @@ function AccessPage(props: {
                   minLength={12}
                 />
               )}
-              <div className="merchant-login-context">
-                {props.mobile ? <p>Store access</p> : null}
-                <Field
-                  name="branchId"
-                  label="Branch ID"
-                  required
-                  defaultValue={props.context?.branchId}
-                />
-                <Field
-                  name="marketId"
-                  label="Market ID"
-                  required
-                  defaultValue={props.context?.marketId}
-                />
-              </div>
               {props.mobile ? (
                 <button
                   type="button"
@@ -662,7 +751,7 @@ function AccessPage(props: {
                     anonymous: true,
                     body: { otp_id: otp.id, code },
                   });
-                  const registered = await api.request<{ branch_id: string }>(
+                  const registered = await register<{ branch_id: string }>(
                     '/merchant/register',
                     {
                       method: 'POST',
@@ -683,12 +772,17 @@ function AccessPage(props: {
                       },
                     },
                   );
-                  await signIn(email, text(data, 'password'));
-                  await props.onStore({
-                    branchId: registered.branch_id,
-                    marketId: text(data, 'marketId'),
-                  });
-                  setNotice('Merchant registered and authenticated.');
+                  setOtp(undefined);
+                  try {
+                    await signIn(email, text(data, 'password'));
+                  } catch {
+                    setMode('login');
+                    setNotice(
+                      'Your business is registered. Log in with your email and password to open it.',
+                    );
+                    return;
+                  }
+                  await props.onSignedIn(registered.branch_id);
                   props.onNavigate('profile');
                 })
               }
@@ -707,7 +801,7 @@ function AccessPage(props: {
                 required
               />
               <Field name="phone" label="Phone" />
-              <Field name="marketId" label="Market ID" required />
+              <RegistrationMarketField version={marketsVersion} />
               <Field
                 name="country"
                 label="Account country"
@@ -811,12 +905,15 @@ function AccessPage(props: {
 
 function MerchantMore({
   access,
+  several,
   onNavigate,
 }: {
   access?: StoreAccess;
+  several: boolean;
   onNavigate: (page: MerchantPage) => void;
 }) {
   const sections: Array<{ page: MerchantPage; label: string }> = [
+    ...(several ? [{ page: 'stores' as const, label: 'Change store' }] : []),
     { page: 'profile', label: 'Merchant Profile' },
     { page: 'store-details', label: 'Store details' },
     { page: 'opening-hours', label: 'Opening hours' },
@@ -1112,7 +1209,13 @@ function MobileOverview({
   );
 }
 
-function ProfilePage({ context }: { context: MerchantContext }) {
+function ProfilePage({
+  context,
+  onSaved,
+}: {
+  context: MerchantContext;
+  onSaved: () => void;
+}) {
   const resource = useLiveResource(
     () =>
       api.request<JsonRecord>(
@@ -1162,6 +1265,7 @@ function ProfilePage({ context }: { context: MerchantContext }) {
                     },
                   );
                   setResult(saved);
+                  onSaved();
                   resource.reload();
                 } catch (caught) {
                   setError(caught);
@@ -1949,43 +2053,6 @@ function SignInRequired({ onSignIn }: { onSignIn: () => void }) {
       description="Authenticate before loading protected merchant data."
       action={<Button onClick={onSignIn}>Open account access</Button>}
     />
-  );
-}
-function ContextRequired({
-  refused,
-  onSave,
-}: {
-  refused: boolean;
-  onSave: (context: MerchantContext) => Promise<void>;
-}) {
-  const [error, setError] = useState<unknown>();
-  return (
-    <Card>
-      <SectionHeading title="Select branch context" />
-      {refused ? (
-        <Alert tone="warning">
-          This account cannot open that store. Enter a store you have access to.
-        </Alert>
-      ) : null}
-      {error ? <ErrorAlert error={error} /> : null}
-      <LiveForm
-        submitLabel="Load branch"
-        onSubmit={async (data) => {
-          setError(undefined);
-          try {
-            await onSave({
-              branchId: text(data, 'branchId'),
-              marketId: text(data, 'marketId'),
-            });
-          } catch (caught) {
-            setError(caught);
-          }
-        }}
-      >
-        <Field name="branchId" label="Branch ID" required />
-        <Field name="marketId" label="Market ID" required />
-      </LiveForm>
-    </Card>
   );
 }
 function ForcedState({ state }: { state: string }) {
