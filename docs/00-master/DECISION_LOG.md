@@ -2243,3 +2243,11 @@ Bryan approved the control room recommendation and authorized the workstreams to
 The control room chose the following details, and Bryan can change them. The saved format stays the same. A single period from 00:00 to 00:00 means open all day; any other period with equal times is refused. A period may end after midnight, and periods may not overlap, also not with the next day. Hours follow the time zone of the store's market. A store that has not entered hours shows none, and this does not affect listing. Every change stays in the audit log. Public holidays and special dates are not included.
 
 Email delivery, legal texts and document storage are not part of this authorization. Work stays on `codex/sellable-delivery`. Main integration and deployment still require separate authorization.
+
+## D-102 - Merchants sign in with email and password only (2026-12-24)
+
+Bryan approved the control room recommendation and authorized the workstream to start. Store owners and staff sign in to the merchant app with their email and password. The app finds their store. Someone with more than one store chooses one after signing in.
+
+The control room chose the following details, and Bryan can change them. The server tells a signed-in account only about the stores it already has access to. Who may open a store and what each role may do does not change, and the server still checks every request. The app opens the store used last on the device while the account still has access to it; otherwise it opens the only store or asks. Someone with several stores can change store without signing out, and a sale that is not finished is never moved to another store. An account without a store gets a clear message and no form for identifiers. Merchant registration no longer asks for the internal market identifier: the applicant chooses from the active markets by name, and a single market is filled in. The names and identifiers of active markets are readable without signing in for this purpose.
+
+Staff account management stays open (O-04). Email delivery, legal texts and document storage are not part of this authorization. Work stays on `codex/sellable-delivery`. Main integration and deployment still require separate authorization.
