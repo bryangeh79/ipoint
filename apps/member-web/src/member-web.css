@@ -1781,6 +1781,10 @@
   color: var(--ip-color-text-muted);
 }
 
+.ip-merchant-detail__badges .ip-badge {
+  white-space: normal;
+}
+
 .ip-merchant-detail__hours {
   display: grid;
   gap: var(--ip-space-1);
