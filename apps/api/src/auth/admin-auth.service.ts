@@ -111,6 +111,12 @@ export class AdminAuthService {
       [admin.adminUserId],
     );
     if (existingActive.rowCount === 1) {
+      await this.releaseUnissuedStart(
+        'enroll',
+        admin.adminUserId,
+        challenge,
+        metadata,
+      );
       throw new AuthError(
         'MFA_REQUIRED',
         'An active factor already exists; use authenticated factor rotation.',
@@ -272,6 +278,12 @@ export class AdminAuthService {
     );
     const active = factor.rows[0];
     if (!active) {
+      await this.releaseUnissuedStart(
+        'login',
+        admin.adminUserId,
+        token,
+        metadata,
+      );
       throw new AuthError(
         'MFA_ENROLLMENT_REQUIRED',
         'Set up multi-factor authentication to continue.',
@@ -1180,6 +1192,19 @@ export class AdminAuthService {
       this.mfaRateLimitKeys(purpose, started.adminUserId, started.ipAddress),
       hashOpaqueToken(challenge),
     );
+  }
+
+  /** Nothing was started: the admin is sent to the other page instead. */
+  private async releaseUnissuedStart(
+    purpose: string,
+    adminUserId: string,
+    challenge: string,
+    metadata: RequestMetadata,
+  ): Promise<void> {
+    await this.releaseStart(purpose, challenge, {
+      adminUserId,
+      ipAddress: metadata.ipAddress ?? null,
+    });
   }
 
   /**

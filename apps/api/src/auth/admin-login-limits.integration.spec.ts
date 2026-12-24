@@ -197,6 +197,66 @@ describe.skipIf(!databaseUrl || !redisUrl).each(['redis', 'memory'] as const)(
       );
     });
 
+    it('never blocks new admins who sign in first and are sent to the set-up', async () => {
+      const ip = address();
+      for (let index = 0; index < STARTS + 2; index += 1) {
+        const admin = await createAdmin(false);
+        expect(await begin(admin, ip)).toBe('MFA_ENROLLMENT_REQUIRED');
+        await enroll(admin, ip);
+      }
+      // Nor one who comes back to the sign-in page without setting up.
+      const admin = await createAdmin(false);
+      for (let index = 0; index < STARTS + 2; index += 1)
+        expect(await begin(admin, ip)).toBe('MFA_ENROLLMENT_REQUIRED');
+    });
+
+    it('never blocks admins who open the set-up but already have one', async () => {
+      const admin = await createAdmin();
+      const ip = address();
+      for (let index = 0; index < STARTS + 2; index += 1)
+        expect(await outcome(() => enrollStart(admin, ip))).toBe(
+          'MFA_REQUIRED',
+        );
+    });
+
+    it('counts sign-ins started while the authenticator is locked', async () => {
+      const ip = address();
+      for (let index = 0; index < STARTS; index += 1) {
+        const admin = await createAdmin();
+        await rows(
+          `UPDATE admin_mfa_factors SET locked_until = now() + interval '1 hour'
+            WHERE admin_user_id = $1`,
+          [admin.id],
+        );
+        expect(await begin(admin, ip)).toBe('AUTH_RATE_LIMITED');
+      }
+      // Until here the lock refused, not the limit.
+      expect(await limited(ip)).toEqual([]);
+      expect(await begin(await createAdmin(), ip)).toBe('AUTH_RATE_LIMITED');
+      expect(await limited(ip)).toEqual(['login']);
+    });
+
+    it('keeps a start counted when the database fails', async () => {
+      const admin = await createAdmin();
+      const ip = address();
+      const real = database.pool.query.bind(database.pool) as (
+        ...values: unknown[]
+      ) => unknown;
+      const broken = vi
+        .spyOn(database.pool, 'query')
+        .mockImplementation(((...values: unknown[]) =>
+          String(values[0]).includes('INSERT INTO admin_mfa_challenges')
+            ? Promise.reject(new Error('lost'))
+            : real(...values)) as never);
+      try {
+        for (let index = 0; index < STARTS; index += 1)
+          expect(await begin(admin, ip)).toBe('Error: lost');
+      } finally {
+        broken.mockRestore();
+      }
+      expect(await begin(admin, ip)).toBe('AUTH_RATE_LIMITED');
+    });
+
     it('refuses an email after its wrong passwords, even with the right one', async () => {
       const admin = await createAdmin();
       for (let index = 0; index < PER_EMAIL; index += 1)
