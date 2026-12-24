@@ -174,10 +174,10 @@ export function composeCodeEmail(
     subject: `iPoint ${zh}验证码 / ${en} code`,
     text: [
       `您的 iPoint ${zh}验证码：${code}`,
-      `${chinese}内有效。请勿告诉任何人。如果不是您本人操作，请忽略此邮件。`,
+      `${chinese}内有效。只能用在申请它的页面；如果无效，请在该页面重发。请勿告诉任何人。如果不是您本人操作，请忽略此邮件。`,
       '',
       `Your iPoint ${en} code: ${code}`,
-      `Valid for ${english}. Do not share it. If you did not request it, ignore this email.`,
+      `Valid for ${english}. It works only on the page that requested it; if it is refused, request a new one there. Do not share it. If you did not request it, ignore this email.`,
     ].join('\n'),
   };
 }

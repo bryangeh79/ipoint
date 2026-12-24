@@ -110,7 +110,7 @@ export class MerchantService {
     return this.idempotent(
       `merchant.register:${email}`,
       idempotencyKey,
-      input,
+      { ...input, password: this.auth.passwordFingerprint(input.password) },
       201,
       async (tx) => {
         const activeMarkets = await this.marketService.list();

@@ -423,6 +423,35 @@ describe.skipIf(!databaseUrl)('Merchant API integration', () => {
       .send(secondInput)
       .expect(201);
     expect(replay.body).toEqual(original.body);
+    // Another password is another request.
+    await supertest(server)
+      .post('/api/v1/merchant/register')
+      .set('idempotency-key', idempotencyKey)
+      .send({ ...secondInput, password: `${merchantPassword}-other` })
+      .expect(409);
+    // The stored digest cannot be used to try passwords without the secret.
+    const digest = (password: string) => {
+      const sorted = (value: object): object =>
+        Object.fromEntries(
+          Object.entries(value)
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([key, item]) => [
+              key,
+              typeof item === 'object' ? sorted(item as object) : item,
+            ]),
+        );
+      return createHash('sha256')
+        .update(JSON.stringify(sorted({ ...secondInput, password })))
+        .digest('hex');
+    };
+    const stored = await database.pool.query<{ request_hash: string }>(
+      'SELECT request_hash FROM merchant_api_idempotency_keys WHERE key = $1',
+      [idempotencyKey],
+    );
+    expect(stored.rows[0]?.request_hash).not.toBe(digest(merchantPassword));
+    expect(stored.rows[0]?.request_hash).toBe(
+      digest(auth.passwordFingerprint(merchantPassword)),
+    );
     expect(first.body).toMatchObject({
       merchant_id: expect.stringMatching(/^[a-z0-9]+_of_\d{6}$/u) as unknown,
       group_id: expect.any(String) as unknown,

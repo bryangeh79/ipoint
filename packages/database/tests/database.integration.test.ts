@@ -133,6 +133,7 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
       '0052_store_details.sql',
       '0053_bank_account_changes.sql',
       '0054_remove_stored_registration_codes.sql',
+      '0055_independent_email_flows.sql',
     ]);
 
     const auditReferenceColumn = await connection.pool.query<{
@@ -349,6 +350,74 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
       [[...kept, old.rows[0]?.id]],
     );
     expect(left.rows.map(({ id }) => id).sort()).toEqual(kept.sort());
+  });
+
+  it('separates pending email requests and clears earlier request digests', async () => {
+    await withDisposableDatabase(async (url) => {
+      const { pool } = createDatabase(url);
+      try {
+        await migrate(pool);
+        // Back to the state before the migration.
+        await pool.query(`
+          DROP INDEX member_email_otps_pending_expiry_idx;
+          CREATE UNIQUE INDEX member_email_otps_active_unique
+            ON member_email_otps (email, purpose) WHERE used_at IS NULL;
+        `);
+        const add = (used: boolean) =>
+          pool.query(
+            `INSERT INTO member_email_otps
+               (purpose, email, otp_hash, max_attempts, expires_at,
+                resend_available_at, used_at)
+             VALUES ('PASSWORD_RESET', 'someone@example.com', $1, 5,
+                     now() + interval '10 minutes', now(), $2)`,
+            ['a'.repeat(64), used ? new Date() : null],
+          );
+        await add(true);
+        await add(false);
+        await pool.query(`
+          INSERT INTO auth_idempotency_keys
+            (scope, key, request_hash, response, status_code, expires_at)
+          SELECT scope, 'k', repeat('a', 64), '{}', 202, now()
+          FROM unnest(ARRAY['member.registration.initiate', 'other']) scope;
+          INSERT INTO merchant_api_idempotency_keys
+            (scope, key, request_hash, response, status_code)
+          SELECT scope, 'k', repeat('a', 64), '{"kept":true}', 201
+          FROM unnest(ARRAY['merchant.register:a@example.com',
+                            'merchant.register:b@example.com', 'other']) scope;
+        `);
+        await pool.query(
+          await readFile(
+            `${migrationsDirectory}/0055_independent_email_flows.sql`,
+            'utf8',
+          ),
+        );
+        const left = await pool.query<{ used: boolean }>(
+          'SELECT used_at IS NOT NULL AS used FROM member_email_otps',
+        );
+        expect(left.rows).toEqual([{ used: true }]);
+        await add(false);
+        await add(false);
+        const auth = await pool.query<{ scope: string }>(
+          'SELECT scope FROM auth_idempotency_keys',
+        );
+        expect(auth.rows).toEqual([{ scope: 'other' }]);
+        const merchant = await pool.query<{
+          request_hash: string;
+          response: object;
+        }>(
+          'SELECT request_hash, response FROM merchant_api_idempotency_keys ORDER BY scope',
+        );
+        expect(merchant.rows.map(({ response }) => response)).toEqual(
+          Array.from({ length: 3 }, () => ({ kept: true })),
+        );
+        const hashes = merchant.rows.map((row) => row.request_hash);
+        expect(new Set(hashes).size).toBe(3);
+        expect(hashes[2]).toBe('a'.repeat(64));
+        expect(hashes.slice(0, 2)).not.toContain('a'.repeat(64));
+      } finally {
+        await pool.end();
+      }
+    });
   });
 
   it('preserves imported references, serializes allocations and never wraps the daily counter', async () => {

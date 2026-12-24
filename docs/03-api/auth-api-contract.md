@@ -227,7 +227,9 @@ These endpoints keep the refresh token in an HttpOnly cookie. It is never part o
 
 > Besides the limits of each endpoint, one email address can request 5 codes an hour and 10 a day over all of them (`AUTH_OTP_EMAIL_SHORT_*`, `AUTH_OTP_EMAIL_LONG_*`). Beyond that every request answers `429 AUTH_RATE_LIMITED`, with or without an account, and the last code stays usable.
 
-> Repeating the request with the same `idempotency_key` returns the same `otp_id` without another email. The code is not stored.
+> Repeating the request with the same `idempotency_key` returns the same `otp_id` without another email. The code is not stored. The same key with another password or other data answers `409 AUTH_IDEMPOTENCY_CONFLICT`.
+
+> Every request without a repeated key starts a registration of its own, with its own `otp_id`, password, country, referral code, accepted versions and code. A code works only with its own `otp_id`, and `resend` changes only that registration. When several are verified, the first to complete gets the account and the others answer `409 AUTH_MEMBER_ALREADY_EXISTS`. Password resets are separate in the same way; completing one ends the other pending ones, and a verified reset must be completed before it expires. Unfinished requests are removed a day after they expire.
 
 **Error Responses**:
 

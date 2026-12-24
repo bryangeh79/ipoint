@@ -53,5 +53,6 @@
   "0051_refund_resubmission.sql": "f45a075990f5d0b708471a9beb01ce57835c42642b71f8712ad61da31893c214",
   "0052_store_details.sql": "0d318300cd9b14ad3b0a6b25354a186e2acbda28f550018de91e2dd4cce8bf3a",
   "0053_bank_account_changes.sql": "8b2de4d3c9bacc987e27477890e9dd7baec8d3b00f9a45909296079c2834da26",
-  "0054_remove_stored_registration_codes.sql": "a0ee89b3d9801f30d91f09d4a5feb3f412abf70b185737865c4daef012a6cf64"
+  "0054_remove_stored_registration_codes.sql": "a0ee89b3d9801f30d91f09d4a5feb3f412abf70b185737865c4daef012a6cf64",
+  "0055_independent_email_flows.sql": "7a348a9a2acd7c79c81a59d4d04e0a4f58f8ab58956cf4ee16736b809b39bc54"
 }

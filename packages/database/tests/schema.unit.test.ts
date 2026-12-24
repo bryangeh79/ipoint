@@ -445,6 +445,7 @@ describe('database foundation schema', () => {
       '0052_store_details.sql',
       '0053_bank_account_changes.sql',
       '0054_remove_stored_registration_codes.sql',
+      '0055_independent_email_flows.sql',
     ]);
     const migration = await readFile(
       `${migrationsDirectory}/0000_database_foundation.sql`,

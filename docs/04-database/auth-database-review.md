@@ -101,17 +101,17 @@ The auth database schema is well-structured with strong constraints, appropriate
 
 ### 1.5 `memberEmailOtps`
 
-| Property               | Value                                                                                                                                                     |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Primary Key**        | `id` (UUID)                                                                                                                                               |
-| **Foreign Keys**       | `member_id` → `members(id)` ON DELETE RESTRICT; `account_id` → `accounts(id)` ON DELETE RESTRICT; `referrer_member_id` → `members(id)` ON DELETE RESTRICT |
-| **Unique Constraints** | `member_email_otps_active_unique` — partial unique index on `(email, purpose)` WHERE `used_at IS NULL`                                                    |
-| **Indexes**            | `member_email_otps_account_idx` on `account_id`; `member_email_otps_member_idx` on `member_id`                                                            |
-| **CHECK Constraints**  | Email normalization; attempts; max_attempts; version; code hash; expiry; resend timing; registration payload validation                                   |
+| Property               | Value                                                                                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Primary Key**        | `id` (UUID)                                                                                                                                                                    |
+| **Foreign Keys**       | `member_id` → `members(id)` ON DELETE RESTRICT; `account_id` → `accounts(id)` ON DELETE RESTRICT; `referrer_member_id` → `members(id)` ON DELETE RESTRICT                      |
+| **Unique Constraints** | None besides the primary key (migration 0055)                                                                                                                                  |
+| **Indexes**            | `member_email_otps_account_idx` on `account_id`; `member_email_otps_member_idx` on `member_id`; `member_email_otps_pending_expiry_idx` on `expires_at` WHERE `used_at IS NULL` |
+| **CHECK Constraints**  | Email normalization; attempts; max_attempts; version; code hash; expiry; resend timing; registration payload validation                                                        |
 
 **Observations:**
 
-- The partial unique index `member_email_otps_active_unique` ensures at most one un-used OTP per (email, purpose) — this is a correctness constraint for registration flow
+- Several pending records may exist for one email: each registration and each password reset has its own record and code. The unique `accounts.email` lets only one registration finish. The per-address limit bounds new records, and pending ones are removed a day after they expire
 - The `account_id` and `member_id` indexes support lookups after registration when linking entities
 - **No index on `(member_id, purpose, used_at)`** — if queries check for existing verified OTPs by member_id, this may scan
 - Registration payload check is comprehensive and enforces correct null/not-null based on purpose

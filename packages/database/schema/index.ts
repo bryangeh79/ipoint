@@ -652,8 +652,8 @@ export const memberEmailOtps = pgTable(
     updatedAt: utcTimestamp('updated_at').notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex('member_email_otps_active_unique')
-      .on(table.email, table.purpose)
+    index('member_email_otps_pending_expiry_idx')
+      .on(table.expiresAt)
       .where(sql`${table.usedAt} is null`),
     index('member_email_otps_account_idx').on(table.accountId),
     index('member_email_otps_member_idx').on(table.memberId),

@@ -21,7 +21,7 @@ import {
   members,
   sessions,
 } from '@ipoint/database';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import {
   DatabaseService,
   type DatabaseTransaction,
@@ -50,6 +50,7 @@ import {
   createOpaqueToken,
   createOtpCode,
   createReplayableOtpCode,
+  fingerprintPassword,
   hashOpaqueToken,
   hashOtpCode,
 } from './secret-tokens.js';
@@ -136,6 +137,11 @@ export class AuthService {
     @Inject(DatabaseService) private readonly database: DatabaseService,
     @Inject(AUTH_EMAIL_CODES) private readonly emailCodes: EmailCodeSender,
   ) {}
+
+  /** For request digests that are stored to recognise a repeated request. */
+  passwordFingerprint(password: string): string {
+    return fingerprintPassword(password, this.settings.otpPepper);
+  }
 
   async setPassword(accountId: string, password: string): Promise<void> {
     const secretHash = await this.passwordHasher.hash(password);
@@ -516,7 +522,7 @@ export class AuthService {
     const scope = 'member.registration.initiate';
     const requestPayload = {
       email,
-      password: input.password,
+      password: this.passwordFingerprint(input.password),
       accountCountry,
       referralCode,
       termsVersion: input.termsVersion.trim(),
@@ -562,21 +568,7 @@ export class AuthService {
     // An address that already has an account is answered like any other. The
     // owner of the inbox learns it in completeRegistration, after the code.
     const passwordHash = await this.passwordHasher.hash(input.password);
-    const existing = await this.database.db
-      .select({
-        id: memberEmailOtps.id,
-        otpVersion: memberEmailOtps.otpVersion,
-      })
-      .from(memberEmailOtps)
-      .where(
-        and(
-          eq(memberEmailOtps.email, email),
-          eq(memberEmailOtps.purpose, 'REGISTRATION'),
-          isNull(memberEmailOtps.usedAt),
-        ),
-      )
-      .limit(1);
-    const id = existing[0]?.id ?? randomUUID();
+    const id = randomUUID();
     const code = replayableCode ?? createOtpCode();
     const expiresAt = new Date(
       now.getTime() + this.settings.otpTtlSeconds * 1000,
@@ -585,6 +577,7 @@ export class AuthService {
       now.getTime() + this.settings.otpResendCooldownSeconds * 1000,
     );
     const values = {
+      id,
       purpose: 'REGISTRATION' as const,
       email,
       accountCountry,
@@ -596,7 +589,6 @@ export class AuthService {
       privacyVersion: input.privacyVersion.trim(),
       locale: input.locale.trim(),
       otpHash: hashOtpCode(id, code, this.settings.otpPepper),
-      otpVersion: existing[0] ? existing[0].otpVersion + 1 : 1,
       attempts: 0,
       maxAttempts: this.settings.otpMaxAttempts,
       expiresAt,
@@ -605,58 +597,54 @@ export class AuthService {
       usedAt: null,
       updatedAt: now,
     };
-    if (existing[0]) {
-      const updated = await this.database.db
-        .update(memberEmailOtps)
-        .set(values)
-        .where(
-          and(
-            eq(memberEmailOtps.id, id),
-            eq(memberEmailOtps.otpVersion, existing[0].otpVersion),
-            isNull(memberEmailOtps.usedAt),
-          ),
-        )
-        .returning({ id: memberEmailOtps.id });
-      if (!updated[0]) {
-        throw new AuthError(
-          'AUTH_FLOW_INVALID',
-          'The registration flow is invalid.',
+    const issued = { id, expiresAt };
+    const replayed = await this.database.runTransaction(async (tx) => {
+      if (idempotencyKey) {
+        await tx.execute(sql`
+          SELECT pg_advisory_xact_lock(hashtextextended(${`${scope}:${idempotencyKey}`}, 0))
+        `);
+        const cached = await this.checkIdempotency<typeof issued>(
+          scope,
+          idempotencyKey,
+          requestPayload,
+          tx,
         );
+        if (cached?.response) return cached.response;
       }
-    } else {
-      const inserted = await this.database.db
-        .insert(memberEmailOtps)
-        .values({ id, ...values })
-        .onConflictDoNothing({
-          target: [memberEmailOtps.email, memberEmailOtps.purpose],
-          where: isNull(memberEmailOtps.usedAt),
-        })
-        .returning({ id: memberEmailOtps.id });
-      if (!inserted[0]) {
-        throw new AuthError(
-          'AUTH_FLOW_INVALID',
-          'The registration flow is invalid.',
-        );
+      // Always a record of its own: what someone else starts for the same
+      // address must never reach a registration that is already pending.
+      await tx.insert(memberEmailOtps).values(values);
+      if (idempotencyKey) {
+        await tx
+          .insert(authIdempotencyKeys)
+          .values(
+            this.idempotencyValues(
+              scope,
+              idempotencyKey,
+              requestPayload,
+              issued,
+              202,
+            ),
+          );
       }
+      return null;
+    });
+    if (replayed) {
+      return {
+        id: replayed.id,
+        expiresAt: replayed.expiresAt,
+        code: replayableCode ?? '',
+      };
     }
+    await this.removeAbandonedRequests(now);
     await this.store.recordSecurityEvent({
       eventType: 'AUTH_REGISTRATION_OTP_ISSUED',
       result: 'SUCCESS',
       metadata,
       details: { purpose: 'REGISTRATION' },
     });
-    const issued = { id, code, expiresAt };
-    if (idempotencyKey) {
-      await this.recordIdempotency(
-        scope,
-        idempotencyKey,
-        requestPayload,
-        { id, expiresAt },
-        202,
-      );
-    }
     this.emailCode(email, code, 'REGISTRATION', metadata);
-    return issued;
+    return { ...issued, code };
   }
 
   async resendRegistrationOtp(
@@ -1049,26 +1037,15 @@ export class AuthService {
     ]);
     await this.enforceRecipientLimit(normalizedEmail);
     const identity = await this.store.findPasswordIdentity(normalizedEmail);
-    const existing = await this.database.db
-      .select({
-        id: memberEmailOtps.id,
-        otpVersion: memberEmailOtps.otpVersion,
-      })
-      .from(memberEmailOtps)
-      .where(
-        and(
-          eq(memberEmailOtps.email, normalizedEmail),
-          eq(memberEmailOtps.purpose, 'PASSWORD_RESET'),
-          isNull(memberEmailOtps.usedAt),
-        ),
-      )
-      .limit(1);
-    const id = existing[0]?.id ?? randomUUID();
+    const id = randomUUID();
     const code = createOtpCode();
     const expiresAt = new Date(
       now.getTime() + this.settings.otpTtlSeconds * 1000,
     );
-    const values = {
+    // Always a record of its own: whoever started another reset for the same
+    // account must not be able to use the one its owner verified.
+    await this.database.db.insert(memberEmailOtps).values({
+      id,
       purpose: 'PASSWORD_RESET' as const,
       memberId: identity?.memberId ?? null,
       accountId: identity?.accountId ?? null,
@@ -1082,7 +1059,6 @@ export class AuthService {
       privacyVersion: null,
       locale: null,
       otpHash: hashOtpCode(id, code, this.settings.otpPepper),
-      otpVersion: existing[0] ? existing[0].otpVersion + 1 : 1,
       attempts: 0,
       maxAttempts: this.settings.otpMaxAttempts,
       expiresAt,
@@ -1092,18 +1068,8 @@ export class AuthService {
       verifiedAt: null,
       usedAt: null,
       updatedAt: now,
-    };
-    if (existing[0]) {
-      await this.database.db
-        .update(memberEmailOtps)
-        .set(values)
-        .where(eq(memberEmailOtps.id, id));
-    } else {
-      await this.database.db.insert(memberEmailOtps).values({
-        id,
-        ...values,
-      });
-    }
+    });
+    await this.removeAbandonedRequests(now);
     await this.store.recordSecurityEvent({
       accountId: identity?.accountId ?? undefined,
       eventType: 'AUTH_PASSWORD_RESET_OTP_ISSUED',
@@ -1143,30 +1109,40 @@ export class AuthService {
     const now = new Date();
     const secretHash = await this.passwordHasher.hash(newPassword);
     await this.database.runTransaction(async (tx) => {
+      // The account first, so that two resets of it cannot block each other.
+      // Also waits for a renewal in progress, so its new session is ended too.
+      await tx
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(
+          inArray(
+            accounts.id,
+            tx
+              .select({ id: memberEmailOtps.accountId })
+              .from(memberEmailOtps)
+              .where(eq(memberEmailOtps.id, otpId)),
+          ),
+        )
+        .for('no key update');
       const otpRows = await tx
         .select()
         .from(memberEmailOtps)
         .where(eq(memberEmailOtps.id, otpId))
-        .limit(1);
+        .for('update');
       const otp = otpRows[0];
       if (
         !otp ||
         otp.purpose !== 'PASSWORD_RESET' ||
         !otp.accountId ||
         otp.usedAt ||
-        !otp.verifiedAt
+        !otp.verifiedAt ||
+        otp.expiresAt <= now
       ) {
         throw new AuthError(
           'AUTH_FLOW_INVALID',
           'The password reset flow is invalid.',
         );
       }
-      // Waits for a renewal in progress, so its new session is ended as well.
-      await tx
-        .select({ id: accounts.id })
-        .from(accounts)
-        .where(eq(accounts.id, otp.accountId))
-        .for('no key update');
       await tx
         .insert(credentials)
         .values({
@@ -1198,7 +1174,13 @@ export class AuthService {
       await tx
         .update(memberEmailOtps)
         .set({ usedAt: now, updatedAt: now })
-        .where(eq(memberEmailOtps.id, otpId));
+        .where(
+          and(
+            eq(memberEmailOtps.accountId, otp.accountId),
+            eq(memberEmailOtps.purpose, 'PASSWORD_RESET'),
+            isNull(memberEmailOtps.usedAt),
+          ),
+        );
       await tx.insert(auditLogs).values({
         actorType: 'SYSTEM',
         action: 'auth.member.password_reset.completed',
@@ -1407,6 +1389,23 @@ export class AuthService {
       ttlSeconds: this.settings.otpTtlSeconds,
       requestId: metadata.requestId,
     });
+  }
+
+  /**
+   * Pending records hold a password hash, so they do not stay for ever. An
+   * expired registration can still ask for a new code, hence the extra day.
+   * Each request adds one record and may remove twenty.
+   */
+  private async removeAbandonedRequests(now: Date): Promise<void> {
+    await this.database.pool.query(
+      `DELETE FROM member_email_otps WHERE id IN (
+         SELECT id FROM member_email_otps
+         WHERE used_at IS NULL AND expires_at < $1
+         ORDER BY expires_at LIMIT 20
+         FOR UPDATE SKIP LOCKED
+       )`,
+      [new Date(now.getTime() - 86_400_000)],
+    );
   }
 
   private async requireRegistrationOtp(otpId: string) {

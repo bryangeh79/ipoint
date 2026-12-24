@@ -175,6 +175,8 @@ describe('composeCodeEmail', () => {
     expect(text.split(message.code)).toHaveLength(3);
     expect(text).toContain('10 分钟内有效');
     expect(text).toContain('Valid for 10 minutes');
+    expect(text).toContain('只能用在申请它的页面');
+    expect(text).toContain('works only on the page that requested it');
   });
 
   it('follows the configured validity', () => {
