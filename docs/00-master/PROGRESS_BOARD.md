@@ -14,7 +14,7 @@
 | ① 会员端 Member   | `apps/member-web` and its member APIs                                   | 规划中 | Checked in the complete test run; no open task                 |
 | ② 商家端 Merchant | `apps/merchant-web`, onboarding and merchant APIs                       | 规划中 | Checked in the complete test run; no open task                 |
 | ③ 后台 Admin      | `apps/admin-web`, roles, approvals, admin APIs                          | 规划中 | Checked in the complete test run; no open task                 |
-| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 规划中 | Checked in the complete test run; no open task                 |
+| ④ 计算 Finance    | Transactions, rewards, commissions, ledgers and all database migrations | 进行中 | D-103: send registration and password-reset codes by email     |
 
 ## Open items before launch (上线前待办)
 
@@ -57,7 +57,7 @@ Findings come from the December 22, 2026 code reviews. Batch 1 needs no business
 
 | Item                                                                                                                                                                    | Owner    | Status |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------ |
-| Registration and password-reset codes are not delivered (no email provider) ✔                                                                                           | ①        | 待决定 |
+| Registration and password-reset codes are not delivered (no email provider) ✔                                                                                           | ④        | 进行中 |
 | Sign-in is lost on reload in the member and merchant apps ✔                                                                                                             | ④ ① ②    | 完成   |
 | Merchant sign-in asks for internal store and market identifiers                                                                                                         | ②        | 完成   |
 | The 12-store simulation script (MARKETPLACE) expects all stores on the member page at once, but the page has shown a preview since 2026-12-11; members can reach all 12 | ①        | 完成   |
