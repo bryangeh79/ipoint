@@ -225,6 +225,10 @@ These endpoints keep the refresh token in an HttpOnly cookie. It is never part o
 
 > An email that already has an account gets the same `202` and a code. Completing that registration returns `409 AUTH_MEMBER_ALREADY_EXISTS`, which only the owner of the inbox can reach. Password reset also answers alike for every email, but sends one only when an account exists. The same rules apply to `POST /otp/issue`.
 
+> Besides the limits of each endpoint, one email address can request 5 codes an hour and 10 a day over all of them (`AUTH_OTP_EMAIL_SHORT_*`, `AUTH_OTP_EMAIL_LONG_*`). Beyond that every request answers `429 AUTH_RATE_LIMITED`, with or without an account, and the last code stays usable.
+
+> Repeating the request with the same `idempotency_key` returns the same `otp_id` without another email. The code is not stored.
+
 **Error Responses**:
 
 | Status | Code                        | Condition                                     |

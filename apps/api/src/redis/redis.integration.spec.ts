@@ -217,6 +217,22 @@ describe.skipIf(!databaseUrl || !destructiveTestOptIn(process.env))(
           await expect(memory.consume(emailKey, 5, 300)).resolves.toBe(false);
         });
 
+        it('rate limiter shares one allowance between API instances', async () => {
+          const provider: RedisClientProvider = {
+            getClient: () => client as Redis,
+          };
+          const namespace = `p8s7:test:${randomUUID()}`;
+          const instances = [1, 2, 3].map(
+            () => new RedisRateLimiter(provider, { namespace }),
+          );
+          const results = await Promise.all(
+            Array.from({ length: 12 }, (_, index) =>
+              instances[index % 3]!.consume('otp-recipient:short:x', 5, 3600),
+            ),
+          );
+          expect(results.filter(Boolean)).toHaveLength(5);
+        });
+
         it('rate limiter keeps distinct keys independent', async () => {
           expect(client).not.toBeNull();
           const provider: RedisClientProvider = {

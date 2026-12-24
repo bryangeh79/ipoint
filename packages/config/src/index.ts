@@ -98,6 +98,26 @@ const serverEnvironmentSchema = z
       .int()
       .positive()
       .default(300),
+    AUTH_OTP_EMAIL_SHORT_RATE_LIMIT_COUNT: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(5),
+    AUTH_OTP_EMAIL_SHORT_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(3600),
+    AUTH_OTP_EMAIL_LONG_RATE_LIMIT_COUNT: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(10),
+    AUTH_OTP_EMAIL_LONG_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(86400),
     AUTH_MEMBER_PUBLIC_ID_PREFIX: z.string().min(1).default('IPM'),
     AUTH_MEMBER_PUBLIC_ID_LENGTH: z.coerce
       .number()

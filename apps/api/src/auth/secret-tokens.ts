@@ -12,6 +12,18 @@ export function createOtpCode(): string {
   return randomInt(0, 1_000_000).toString().padStart(6, '0');
 }
 
+/** The same request always gives the same code; only the pepper reveals it. */
+export function createReplayableOtpCode(
+  idempotencyKey: string,
+  requestHash: string,
+  pepper: string,
+): string {
+  const digest = createHmac('sha256', pepper)
+    .update(`registration-replay:${requestHash}:${idempotencyKey}`, 'utf8')
+    .digest();
+  return (digest.readUIntBE(0, 6) % 1_000_000).toString().padStart(6, '0');
+}
+
 export function hashOtpCode(
   otpId: string,
   code: string,

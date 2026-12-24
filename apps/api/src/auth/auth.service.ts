@@ -49,6 +49,7 @@ import type { RateLimitPort } from './rate-limit.port.js';
 import {
   createOpaqueToken,
   createOtpCode,
+  createReplayableOtpCode,
   hashOpaqueToken,
   hashOtpCode,
 } from './secret-tokens.js';
@@ -73,6 +74,10 @@ export interface AuthSettings {
   passwordResetEmailRateLimitWindowSeconds: number;
   passwordResetIpRateLimitCount: number;
   passwordResetIpRateLimitWindowSeconds: number;
+  otpEmailShortRateLimitCount: number;
+  otpEmailShortRateLimitWindowSeconds: number;
+  otpEmailLongRateLimitCount: number;
+  otpEmailLongRateLimitWindowSeconds: number;
   memberPublicIdPrefix: string;
   memberPublicIdLength: number;
   memberReferralCodeLength: number;
@@ -104,6 +109,7 @@ interface IdempotencyRecord<T = unknown> {
 
 export interface IssuedOtp {
   id: string;
+  /** Empty for a repeated request whose code went out by email. */
   code: string;
   expiresAt: Date;
 }
@@ -518,14 +524,25 @@ export class AuthService {
       privacyVersion: input.privacyVersion.trim(),
       locale: input.locale.trim(),
     };
+    // Without email a repeated request returns its code again. That code is
+    // derived from the request, so that it never has to be stored.
+    const replayableCode =
+      idempotencyKey && !this.emailCodes.enabled
+        ? createReplayableOtpCode(
+            idempotencyKey,
+            this.hashJson(requestPayload),
+            this.settings.otpPepper,
+          )
+        : null;
     if (idempotencyKey) {
-      const cached = await this.checkIdempotency<IssuedOtp>(
+      const cached = await this.checkIdempotency<Omit<IssuedOtp, 'code'>>(
         scope,
         idempotencyKey,
         requestPayload,
       );
       if (cached?.response) {
-        return cached.response;
+        const { id, expiresAt } = cached.response;
+        return { id, expiresAt, code: replayableCode ?? '' };
       }
     }
     const now = new Date();
@@ -541,6 +558,7 @@ export class AuthService {
         this.settings.registrationIpRateLimitWindowSeconds,
       ],
     ]);
+    await this.enforceRecipientLimit(email);
     // An address that already has an account is answered like any other. The
     // owner of the inbox learns it in completeRegistration, after the code.
     const passwordHash = await this.passwordHasher.hash(input.password);
@@ -559,7 +577,7 @@ export class AuthService {
       )
       .limit(1);
     const id = existing[0]?.id ?? randomUUID();
-    const code = createOtpCode();
+    const code = replayableCode ?? createOtpCode();
     const expiresAt = new Date(
       now.getTime() + this.settings.otpTtlSeconds * 1000,
     );
@@ -633,7 +651,7 @@ export class AuthService {
         scope,
         idempotencyKey,
         requestPayload,
-        issued,
+        { id, expiresAt },
         202,
       );
     }
@@ -665,6 +683,7 @@ export class AuthService {
         },
       );
     }
+    await this.enforceRecipientLimit(otp.email);
     const code = createOtpCode();
     const expiresAt = new Date(
       now.getTime() + this.settings.otpTtlSeconds * 1000,
@@ -1028,6 +1047,7 @@ export class AuthService {
         this.settings.passwordResetIpRateLimitWindowSeconds,
       ],
     ]);
+    await this.enforceRecipientLimit(normalizedEmail);
     const identity = await this.store.findPasswordIdentity(normalizedEmail);
     const existing = await this.database.db
       .select({
@@ -1219,6 +1239,7 @@ export class AuthService {
       5,
       3600,
     );
+    await this.enforceRecipientLimit(destination);
     const id = randomUUID();
     const code = createOtpCode();
     const expiresAt = new Date(Date.now() + this.settings.otpTtlSeconds * 1000);
@@ -1495,6 +1516,28 @@ export class AuthService {
     for (const [key, limit, windowSeconds] of buckets) {
       await this.enforceRateLimit(key, limit, windowSeconds);
     }
+  }
+
+  /**
+   * One allowance per address for every way to request a code, whatever the
+   * network address. It never depends on an account, so a refusal is the same for
+   * every address, and it comes before a new code replaces the last one, so
+   * the code already sent stays usable. A request refused by the short
+   * window does not use up the long one.
+   */
+  private async enforceRecipientLimit(email: string): Promise<void> {
+    await this.enforceCompositeRateLimit([
+      [
+        `otp-recipient:short:${email}`,
+        this.settings.otpEmailShortRateLimitCount,
+        this.settings.otpEmailShortRateLimitWindowSeconds,
+      ],
+      [
+        `otp-recipient:long:${email}`,
+        this.settings.otpEmailLongRateLimitCount,
+        this.settings.otpEmailLongRateLimitWindowSeconds,
+      ],
+    ]);
   }
 
   /** Per network address or sign-in, configurable via env (default 30/60s). */

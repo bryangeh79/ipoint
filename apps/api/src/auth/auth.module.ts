@@ -108,6 +108,12 @@ import { InMemoryRateLimiter } from './rate-limit.port.js';
         passwordResetIpRateLimitCount: config.authPasswordResetIpRateLimitCount,
         passwordResetIpRateLimitWindowSeconds:
           config.authPasswordResetIpRateLimitWindowSeconds,
+        otpEmailShortRateLimitCount: config.authOtpEmailShortRateLimitCount,
+        otpEmailShortRateLimitWindowSeconds:
+          config.authOtpEmailShortRateLimitWindowSeconds,
+        otpEmailLongRateLimitCount: config.authOtpEmailLongRateLimitCount,
+        otpEmailLongRateLimitWindowSeconds:
+          config.authOtpEmailLongRateLimitWindowSeconds,
         memberPublicIdPrefix: config.authMemberPublicIdPrefix,
         memberPublicIdLength: config.authMemberPublicIdLength,
         memberReferralCodeLength: config.authMemberReferralCodeLength,

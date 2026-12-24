@@ -244,6 +244,32 @@ describe.skipIf(!databaseUrl)('Auth HTTP integration', () => {
     vi.unstubAllEnvs();
   });
 
+  it('repeats a registration request with its code without storing the code', async () => {
+    const send = (body: object) =>
+      supertest(server).post('/api/v1/auth/registration/initiate').send(body);
+    const body = {
+      ...buildMemberRegistrationPayload(`${randomUUID()}@example.com`),
+      idempotency_key: randomUUID(),
+    };
+    const first = await send(body).expect(202);
+    const replay = await send(body).expect(202);
+    expect(replay.body).toEqual(first.body);
+    const issued = first.body as { otp_id: string; development_code: string };
+    await verifyMemberRegistration(issued.otp_id, issued.development_code);
+    const { rows } = await database.pool.query<{ response: object }>(
+      'SELECT response FROM auth_idempotency_keys WHERE key = $1',
+      [body.idempotency_key],
+    );
+    expect(rows).toEqual([
+      {
+        response: {
+          id: issued.otp_id,
+          expiresAt: expect.any(String) as unknown,
+        },
+      },
+    ]);
+  });
+
   it('issues and verifies an email OTP without claiming a real send', async () => {
     const email = `${randomUUID()}@example.com`;
     const issued = await supertest(server)

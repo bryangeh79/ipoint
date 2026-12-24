@@ -132,6 +132,7 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
       '0051_refund_resubmission.sql',
       '0052_store_details.sql',
       '0053_bank_account_changes.sql',
+      '0054_remove_stored_registration_codes.sql',
     ]);
 
     const auditReferenceColumn = await connection.pool.query<{
@@ -320,6 +321,34 @@ describe.skipIf(!databaseUrl)('database foundation integration', () => {
       idempotency_table: 'member_kyc_idempotency_keys',
       submission_market_index: 'member_kyc_cases_submission_market_idx',
     });
+  });
+
+  it('removes only the stored replays that hold a registration code', async () => {
+    const insert = (scope: string, response: object) =>
+      connection.pool.query<{ id: string }>(
+        `INSERT INTO auth_idempotency_keys
+           (scope, key, request_hash, response, status_code, expires_at)
+         VALUES ($1, gen_random_uuid()::text, $2, $3, 202, now())
+         RETURNING id`,
+        [scope, 'a'.repeat(64), JSON.stringify(response)],
+      );
+    const registration = 'member.registration.initiate';
+    const old = await insert(registration, { id: 'x', code: '123456' });
+    const kept = [
+      await insert(registration, { id: 'x' }),
+      await insert('another.scope', { code: '123456' }),
+    ].map(({ rows }) => rows[0]?.id);
+    await connection.pool.query(
+      await readFile(
+        `${migrationsDirectory}/0054_remove_stored_registration_codes.sql`,
+        'utf8',
+      ),
+    );
+    const left = await connection.pool.query<{ id: string }>(
+      'DELETE FROM auth_idempotency_keys WHERE id = ANY($1) RETURNING id',
+      [[...kept, old.rows[0]?.id]],
+    );
+    expect(left.rows.map(({ id }) => id).sort()).toEqual(kept.sort());
   });
 
   it('preserves imported references, serializes allocations and never wraps the daily counter', async () => {

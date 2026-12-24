@@ -137,6 +137,22 @@ export class ConfigService {
     return this.config.AUTH_PASSWORD_RESET_IP_RATE_LIMIT_WINDOW_SECONDS;
   }
 
+  get authOtpEmailShortRateLimitCount(): number {
+    return this.config.AUTH_OTP_EMAIL_SHORT_RATE_LIMIT_COUNT;
+  }
+
+  get authOtpEmailShortRateLimitWindowSeconds(): number {
+    return this.config.AUTH_OTP_EMAIL_SHORT_RATE_LIMIT_WINDOW_SECONDS;
+  }
+
+  get authOtpEmailLongRateLimitCount(): number {
+    return this.config.AUTH_OTP_EMAIL_LONG_RATE_LIMIT_COUNT;
+  }
+
+  get authOtpEmailLongRateLimitWindowSeconds(): number {
+    return this.config.AUTH_OTP_EMAIL_LONG_RATE_LIMIT_WINDOW_SECONDS;
+  }
+
   get authMemberPublicIdPrefix(): string {
     return this.config.AUTH_MEMBER_PUBLIC_ID_PREFIX;
   }

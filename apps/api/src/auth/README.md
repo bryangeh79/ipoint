@@ -19,6 +19,17 @@ response. Codes are sent in the background after they are stored; each email is
 tried at most three times with one idempotency key. Logs hold only the purpose,
 the attempt, the provider's status and the request ID.
 
+One address gets at most 5 codes an hour and 10 a day, all registration, resend
+and reset requests together and from any network address. The
+`AUTH_OTP_EMAIL_SHORT_*` and `AUTH_OTP_EMAIL_LONG_*` settings change this. A
+refusal is the same with and without an account and leaves the last code usable.
+Someone who uses up the allowance of another person therefore keeps that person
+from getting a new code until the window ends, at most a day by default.
+
+Codes are never stored readable. A repeated registration request returns the
+same `otp_id` and sends nothing; without email it also returns its code, which is
+derived from the request and `AUTH_OTP_PEPPER`.
+
 For a local test, put the two settings in `.env.email` in the repository root
 (ignored by Git). In a shell that already has the usual API settings:
 
