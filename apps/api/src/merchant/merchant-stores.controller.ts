@@ -2,6 +2,7 @@ import { Controller, Get, Inject, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard.js';
 import type { RequestActor } from '../auth/auth.types.js';
 import { CurrentActor } from '../auth/current-actor.decorator.js';
+import { Public } from '../auth/public.decorator.js';
 import { MerchantStoresService } from './merchant-stores.service.js';
 import { requireAccountActor } from './merchant.service.js';
 
@@ -21,6 +22,7 @@ export class MerchantStoresController {
 
   /** Readable without signing in, for the registration form. */
   @Get('markets')
+  @Public()
   async markets() {
     return { items: await this.stores.registrationMarkets() };
   }
