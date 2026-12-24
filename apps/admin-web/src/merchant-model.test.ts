@@ -3,6 +3,7 @@ import { ApiError } from '@ipoint/api-client';
 import {
   describeMerchantActionError,
   describeMerchantReadError,
+  formatMerchantHours,
   merchantActionAvailability,
   merchantApplicationStatusLabel,
   merchantOperationalStatusLabel,
@@ -137,6 +138,39 @@ describe('describeMerchantReadError', () => {
       new ApiError(400, { code: 'WEIRD', message: 'odd' }),
     );
     expect(copy.description).toContain('odd');
+  });
+});
+
+describe('formatMerchantHours', () => {
+  it('tells hours that were never entered from closed days', () => {
+    expect(formatMerchantHours(null)).toEqual(['Not entered yet']);
+    expect(formatMerchantHours({})).toEqual(['Not entered yet']);
+    const closed = formatMerchantHours({ monday: [] });
+    expect(closed).toHaveLength(7);
+    expect(closed[0]).toBe('Monday: Closed');
+    expect(closed[6]).toBe('Sunday: Closed');
+  });
+
+  it('names whole days, two periods and closing after midnight', () => {
+    expect(
+      formatMerchantHours({
+        monday: [{ opens: '00:00', closes: '00:00' }],
+        tuesday: [
+          { opens: '09:00', closes: '12:00' },
+          { opens: '18:00', closes: '02:00' },
+        ],
+        wednesday: [{ opens: '18:00', closes: '00:00' }],
+        thursday: [{ opens: '00:00', closes: '08:00' }],
+        friday: [{ opens: '09:00', closes: '09:00' }],
+      }).slice(0, 6),
+    ).toEqual([
+      'Monday: Open all day',
+      'Tuesday: 09:00–12:00, 18:00–02:00 (next day)',
+      'Wednesday: 18:00–00:00 (next day)',
+      'Thursday: 00:00–08:00',
+      'Friday: 09:00–09:00 (unclear, same start and end)',
+      'Saturday: Closed',
+    ]);
   });
 });
 

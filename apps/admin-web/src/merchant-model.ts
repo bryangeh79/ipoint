@@ -193,14 +193,31 @@ const weekdays = [
   'sunday',
 ];
 
+function formatPeriod(opens: string, closes: string): string {
+  const times = `${opens}–${closes}`;
+  if (closes < opens) return `${times} (next day)`;
+  // Refused since D-101, but older stores may still have it.
+  if (closes === opens) return `${times} (unclear, same start and end)`;
+  return times;
+}
+
+/** One line for each day. A day without periods is closed (D-101). */
 export function formatMerchantHours(
   hours: MerchantBusinessHoursDto | null,
 ): string[] {
-  if (!hours) return ['—'];
+  if (!hours || !Object.values(hours).some(Array.isArray))
+    return ['Not entered yet'];
   return weekdays.map((day) => {
-    const times = (hours[day] ?? [])
-      .map(({ opens, closes }) => `${opens}–${closes}`)
-      .join(', ');
+    const periods = hours[day] ?? [];
+    const allDay =
+      periods.length === 1 &&
+      periods[0]!.opens === '00:00' &&
+      periods[0]!.closes === '00:00';
+    const times = allDay
+      ? 'Open all day'
+      : periods
+          .map(({ opens, closes }) => formatPeriod(opens, closes))
+          .join(', ');
     return `${day[0]!.toUpperCase()}${day.slice(1)}: ${times || 'Closed'}`;
   });
 }
