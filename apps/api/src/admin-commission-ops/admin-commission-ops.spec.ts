@@ -408,13 +408,16 @@ describe('listRates read projection (P7-S6D)', () => {
       generation: overrides.generation,
       market: 'MY',
       rateValue: overrides.rateValue ?? '1.0000000000',
-      rateType:
-        overrides.commissionType === 'AGENT_UPGRADE' ? 'FIXED' : 'PERCENTAGE',
+      rateType: ['AGENT_UPGRADE', 'AGENT_ACTIVATION_FEE'].includes(
+        overrides.commissionType,
+      )
+        ? 'FIXED'
+        : 'PERCENTAGE',
       effectiveFrom: overrides.effectiveFrom,
       effectiveUntil: overrides.effectiveUntil ?? null,
       createdBy: 'admin-1',
       createdAt: overrides.createdAt ?? new Date(),
-      reason: overrides.reason ?? 'Ops review',
+      reason: overrides.reason === undefined ? 'Ops review' : overrides.reason,
     };
   }
 
@@ -566,6 +569,35 @@ describe('listRates read projection (P7-S6D)', () => {
     );
     expect(definition?.current).toBeNull();
     expect(definition?.scheduled).toEqual([]);
+  });
+
+  // Before migration 0032 the owner had no upper limit. Those versions have no
+  // reason and can never get one, because the table is append-only.
+  it('lists an old percentage above 100 without a verified unit', async () => {
+    database.db = mockRowsByTable([
+      ...marketRow(),
+      [
+        commissionRateVersions,
+        [
+          versionRow({
+            id: 'v-old',
+            commissionType: 'MEMBER_CONSUMPTION',
+            generation: 1,
+            rateValue: '388.0000000000',
+            effectiveFrom: new Date(Date.now() - 60 * DAY_MS),
+            reason: null,
+          }),
+        ],
+      ],
+    ]);
+    const { definitions } = await service.listRates(MARKET_ID);
+    expect(
+      definitions.find(
+        (entry) =>
+          entry.commission_type === 'MEMBER_CONSUMPTION' &&
+          entry.generation === 1,
+      )?.history,
+    ).toMatchObject([{ rate_unit: 'UNVERIFIED', display_rate: '388' }]);
   });
 
   it('reports the explicit blocked state for a non-ACTIVE market (no fallback)', async () => {

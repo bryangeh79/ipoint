@@ -755,6 +755,41 @@ export async function runU29(ctx: UatContext): Promise<JourneyResult> {
 // U-30 worker failure (outbox bounded retry, no double-processing)
 // ---------------------------------------------------------------------------
 
+/** Commission tasks of sales whose refund or reversal is still undecided. */
+const UNDECIDED_SALE = `t.status IN ('REFUND_REQUESTED', 'REVERSAL_REQUESTED')`;
+
+/** Tasks the worker must pick up but has never claimed. */
+async function unclaimedDispatches(ctx: UatContext): Promise<number> {
+  const { rows } = await ctx.pool.query<{ count: number }>(
+    `SELECT count(*)::int AS count
+       FROM transaction_commission_dispatch d
+       JOIN transactions t ON t.id = d.transaction_id
+      WHERE d.status = 'PENDING' AND d.attempts = 0 AND NOT ${UNDECIDED_SALE}`,
+  );
+  return rows[0]!.count;
+}
+
+/**
+ * Open tasks of undecided sales. The worker leaves them alone until the refund
+ * or reversal is decided: never attempted, not locked and no commission posted.
+ */
+async function heldDispatches(ctx: UatContext, transactionNumber?: string) {
+  const { rows } = await ctx.pool.query<{ held: number; touched: number }>(
+    `SELECT count(*)::int AS held,
+            count(*) FILTER (WHERE d.status <> 'PENDING' OR d.attempts <> 0
+              OR d.locked_by IS NOT NULL OR EXISTS (
+                SELECT FROM commission_ledger l
+                 WHERE l.source_reference = t.id::text
+                   AND l.entry_type LIKE d.event_type || '%'))::int AS touched
+       FROM transaction_commission_dispatch d
+       JOIN transactions t ON t.id = d.transaction_id
+      WHERE ${UNDECIDED_SALE} AND d.status <> 'COMPLETED'
+        AND ($1::text IS NULL OR t.transaction_number::text = $1)`,
+    [transactionNumber ?? null],
+  );
+  return rows[0]!;
+}
+
 export async function runU30(ctx: UatContext): Promise<JourneyResult> {
   const result = newUatResult(
     ctx,
@@ -772,27 +807,24 @@ export async function runU30(ctx: UatContext): Promise<JourneyResult> {
   void tx2;
   for (let i = 0; i < 25; i += 1) {
     await ctx.outboxWorker.processBatchOnce();
-    const still = await ctx.pool.query<{ count: string }>(
-      `SELECT count(*)::text AS count FROM transaction_commission_dispatch
-        WHERE status = 'PENDING' AND attempts = 0`,
-      [],
-    );
-    if (Number(still.rows[0]?.count ?? 0) === 0) break;
+    if ((await unclaimedDispatches(ctx)) === 0) break;
   }
-  // The backlog drains once every dispatch row has been claimed at least
-  // once: rows rejected by the frozen business rule (OBS-03, transaction no
-  // longer CONFIRMED) remain PENDING under the bounded backoff by design
-  // (attempts < max_attempts), so the drain assertion targets unclaimed rows.
-  const pending = await ctx.pool.query<{ count: string }>(
-    `SELECT count(*)::text AS count FROM transaction_commission_dispatch
-      WHERE status = 'PENDING' AND attempts = 0`,
-    [],
-  );
+  // The backlog drains once every task the worker may take has been claimed at
+  // least once. Tasks of undecided sales are held back on purpose, so they are
+  // checked separately instead of being ignored.
+  const unclaimed = await unclaimedDispatches(ctx);
   recordAssertion(
     result,
     'U-30 outbox backlog drains (every dispatch claimed at least once)',
-    Number(pending.rows[0]?.count ?? 0) === 0,
-    `unclaimed PENDING=${pending.rows[0]?.count}`,
+    unclaimed === 0,
+    `unclaimed PENDING=${unclaimed}`,
+  );
+  const backlog = await heldDispatches(ctx);
+  recordAssertion(
+    result,
+    'U-30 commission tasks of undecided refunds are left untouched',
+    backlog.touched === 0,
+    JSON.stringify(backlog),
   );
 
   // Simulated worker failure: mark a dispatched row FAILED with attempts=1,
@@ -831,8 +863,10 @@ export async function runU30(ctx: UatContext): Promise<JourneyResult> {
     `duplicate groups=${dupes.rows[0]?.count ?? 0}`,
   );
 
-  // OBS-03 expected outcome: a transaction refunded before drain is a
-  // bounded expected rejection, not a defect.
+  // A sale whose refund is requested before the drain keeps its commission
+  // tasks waiting. The background loop stops first, so that it cannot process
+  // them before the request; the explicit call below is the only drain.
+  ctx.outboxWorker.stop();
   const refunded = await confirmFreshTransaction(ctx);
   const refund = await httpCall(ctx.baseUrl, {
     method: 'POST',
@@ -843,28 +877,17 @@ export async function runU30(ctx: UatContext): Promise<JourneyResult> {
   });
   assertStatus(
     result,
-    'U-30 refund-request for the OBS-03 probe returns 201',
+    'U-30 refund-request before the drain returns 201',
     refund,
     CREATED,
   );
   await ctx.outboxWorker.processBatchOnce();
-  const refundedRows = await ctx.pool.query<{
-    count: string;
-    attempts: string;
-  }>(
-    `SELECT count(*)::text AS count, max(attempts)::text AS attempts
-       FROM transaction_commission_dispatch
-      WHERE transaction_id = (
-        SELECT id FROM transactions WHERE transaction_number = $1
-      )`,
-    [refunded.transactionNumber],
-  );
+  const waiting = await heldDispatches(ctx, refunded.transactionNumber);
   recordAssertion(
     result,
-    'U-30 reversed-before-drain stays bounded (OBS-03 expected, no runaway retries)',
-    Number(refundedRows.rows[0]?.attempts ?? 0) <=
-      Number(process.env['OUTBOX_MAX_ATTEMPTS'] ?? 10),
-    JSON.stringify(refundedRows.rows[0]),
+    'U-30 refund requested before the drain holds its commission tasks',
+    waiting.held > 0 && waiting.touched === 0,
+    JSON.stringify(waiting),
   );
 
   return finishUatResult(result);
