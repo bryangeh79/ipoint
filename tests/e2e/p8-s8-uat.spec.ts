@@ -8,6 +8,7 @@ import {
   expect,
   test,
   type APIRequestContext,
+  type Browser,
   type Page,
 } from '@playwright/test';
 import {
@@ -463,6 +464,34 @@ async function seedRedemption() {
   pickupLocationId = locationRows[0]?.id ?? '';
 }
 
+// One email may sign in five times in 15 minutes, and the browser journeys need
+// some of those, so the API checks share one sign-in per account.
+const apiSessions = new Map<string, string>();
+async function apiSession(
+  request: APIRequestContext,
+  path: string,
+  data: { email: string; password: string },
+) {
+  const known = apiSessions.get(data.email);
+  if (known) return known;
+  const login = await request.post(apiBase + path, { data });
+  expect(login.status()).toBe(200);
+  const { accessToken } = (await login.json()) as { accessToken: string };
+  expect(accessToken).toBeTruthy();
+  apiSessions.set(data.email, accessToken);
+  return accessToken;
+}
+const memberSession = (request: APIRequestContext) =>
+  apiSession(request, '/auth/member/login', {
+    email: memberEmail,
+    password: memberPassword,
+  });
+const merchantSession = (request: APIRequestContext) =>
+  apiSession(request, '/auth/login', {
+    email: merchantEmail,
+    password: merchantPassword,
+  });
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ request }) => {
@@ -546,6 +575,7 @@ test.beforeAll(async ({ request }) => {
 });
 
 test.afterAll(async () => {
+  await adminWorkspace?.context().close();
   await database.pool.end();
 });
 
@@ -632,7 +662,10 @@ test('BW-M1: member registration + OTP + login over the real API and UI', async 
   await page.goto(`${memberWeb}/login`);
   let loginStatus = 0;
   page.on('response', async (response) => {
-    if (response.url().includes('/auth/login')) {
+    if (
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname.endsWith('/auth/browser/member/login')
+    ) {
       loginStatus = response.status();
     }
   });
@@ -660,11 +693,7 @@ test('BW-M2: member discovery shows the fixture merchant (U-03, real API)', asyn
   // The member-web post-login bootstrap (GET /members/me) is fixed by
   // DEF-002 and asserted in BW-M1; this scenario asserts the discovery
   // journey against the real API + PostgreSQL.
-  const login = await request.post(`${apiBase}/auth/member/login`, {
-    data: { email: memberEmail, password: memberPassword },
-  });
-  expect(login.status()).toBe(200);
-  const token = ((await login.json()) as { accessToken: string }).accessToken;
+  const token = await memberSession(request);
   const list = await request.get(`${apiBase}/members/merchants`, {
     headers: { authorization: `Bearer ${token}` },
   });
@@ -683,11 +712,7 @@ test('BW-M2: member discovery shows the fixture merchant (U-03, real API)', asyn
 test('BW-M3: member wallet read surface (U-07, real API — DEF-001 re-test)', async ({
   request,
 }) => {
-  const login = await request.post(`${apiBase}/auth/member/login`, {
-    data: { email: memberEmail, password: memberPassword },
-  });
-  expect(login.status()).toBe(200);
-  const token = ((await login.json()) as { accessToken: string }).accessToken;
+  const token = await memberSession(request);
   // DEF-001 (High, FIXED): GET /wallets previously filtered
   // member_wallet_accounts.member_id by the ACCOUNT id — empty for every
   // member despite the seeded current-market wallet (100000 points). The
@@ -714,11 +739,7 @@ test('BW-M3: member wallet read surface (U-07, real API — DEF-001 re-test)', a
 test('BW-M4: member redemption catalog + order + OBS-01 quote race (U-12, real API)', async ({
   request,
 }) => {
-  const login = await request.post(`${apiBase}/auth/member/login`, {
-    data: { email: memberEmail, password: memberPassword },
-  });
-  expect(login.status()).toBe(200);
-  const token = ((await login.json()) as { accessToken: string }).accessToken;
+  const token = await memberSession(request);
   const catalog = await request.get(`${apiBase}/redemption/catalog`, {
     headers: { authorization: `Bearer ${token}` },
   });
@@ -954,6 +975,19 @@ async function adminLogin(page: Page, target = admin, secret = mfaSecret) {
   await expect(
     page.getByRole('link', { name: 'Dashboard', exact: true }),
   ).toBeVisible();
+}
+
+// One address may start five Admin sign-ins in 15 minutes, and
+// phase7-admin.spec.ts uses three of them, so the journeys below share one.
+let adminWorkspace: Page | undefined;
+async function openAdminWorkspace(browser: Browser) {
+  if (!adminWorkspace) {
+    const page = await browser.newPage();
+    await adminLogin(page);
+    adminWorkspace = page;
+  }
+  await adminWorkspace.setViewportSize({ width: 1280, height: 840 });
+  return adminWorkspace;
 }
 
 test('merchant commerce publishes store media to members and credits verified bank top-ups once', async ({
@@ -1331,6 +1365,7 @@ test('merchant commerce publishes store media to members and credits verified ba
 });
 
 test('merchant industry application persists from phone registration to authorized review', async ({
+  browser,
   page,
   request,
 }) => {
@@ -1538,32 +1573,34 @@ test('merchant industry application persists from phone registration to authoriz
     business_activity: 'Legacy synthetic coffee stall',
   });
 
-  await page.setViewportSize({ width: 1280, height: 840 });
-  await adminLogin(page);
-  await page.getByRole('link', { name: 'Merchants', exact: true }).click();
-  await page.getByRole('tab', { name: 'Applications' }).click();
-  await page.getByRole('link', { name, exact: true }).click();
-  await expect(submitted).toContainText('Food and Beverage');
-  await expect(submitted).toContainText('Synthetic equipment lending');
-  await page
+  const adminPage = await openAdminWorkspace(browser);
+  const received = adminPage.locator(
+    '[aria-label="Submitted business activity"]',
+  );
+  await adminPage.getByRole('link', { name: 'Merchants', exact: true }).click();
+  await adminPage.getByRole('tab', { name: 'Applications' }).click();
+  await adminPage.getByRole('link', { name, exact: true }).click();
+  await expect(received).toContainText('Food and Beverage');
+  await expect(received).toContainText('Synthetic equipment lending');
+  await adminPage
     .getByRole('link', { name: 'Merchants', exact: true })
     .first()
     .click();
-  await page.getByRole('tab', { name: 'Applications' }).click();
-  await page
+  await adminPage.getByRole('tab', { name: 'Applications' }).click();
+  await adminPage
     .getByRole('link', { name: 'UAT Browser Coffee', exact: true })
-    .and(page.locator(`a[href$="/merchants/${merchantBranchId}"]`))
+    .and(adminPage.locator(`a[href$="/merchants/${merchantBranchId}"]`))
     .click();
-  await expect(submitted).toContainText('Legacy synthetic coffee stall');
-  await expect(submitted).not.toContainText('Primary industry');
+  await expect(received).toContainText('Legacy synthetic coffee stall');
+  await expect(received).not.toContainText('Primary industry');
 });
 
 test('BW-A: admin login (MFA) + shell + all P8 admin surfaces (U-16/17/18/19/20)', async ({
-  page,
+  browser,
 }) => {
   // Single login session (the MFA challenge endpoint is rate-limited per
   // IP, so all admin surfaces are exercised in one authenticated session).
-  await adminLogin(page);
+  const page = await openAdminWorkspace(browser);
   await expect(
     page.getByRole('navigation', { name: 'Admin navigation' }),
   ).toBeVisible();
@@ -1620,12 +1657,7 @@ test('BW-A: admin login (MFA) + shell + all P8 admin surfaces (U-16/17/18/19/20)
 test('BW-N1: cross-market + permission denial + replay (U-23/U-24/U-25)', async ({
   request,
 }) => {
-  const memberLogin = await request.post(`${apiBase}/auth/member/login`, {
-    data: { email: memberEmail, password: memberPassword },
-  });
-  expect(memberLogin.status()).toBe(200);
-  const memberToken = ((await memberLogin.json()) as { accessToken: string })
-    .accessToken;
+  const memberToken = await memberSession(request);
   const issued = await request.post(`${apiBase}/members/me/qr`, {
     headers: {
       authorization: `Bearer ${memberToken}`,
@@ -1664,13 +1696,7 @@ test('BW-N1: cross-market + permission denial + replay (U-23/U-24/U-25)', async 
   );
   expect([403, 409]).toContain(foreignPreview.status());
   // U-25: one-key confirm replay returns the single chain result.
-  const merchantLogin = await request.post(`${apiBase}/auth/login`, {
-    data: { email: merchantEmail, password: merchantPassword },
-  });
-  expect(merchantLogin.status()).toBe(200);
-  const merchantToken = (
-    (await merchantLogin.json()) as { accessToken: string }
-  ).accessToken;
+  const merchantToken = await merchantSession(request);
   const preview = await request.post(
     `${apiBase}/merchant/transactions/preview`,
     {
@@ -1733,17 +1759,9 @@ test('BW-N1: cross-market + permission denial + replay (U-23/U-24/U-25)', async 
 });
 
 async function deliverySession(request: APIRequestContext) {
-  const member = await request.post(apiBase + '/auth/member/login', {
-    data: { email: memberEmail, password: memberPassword },
-  });
-  expect(member.status()).toBe(200);
-  const login = await request.post(apiBase + '/auth/login', {
-    data: { email: merchantEmail, password: merchantPassword },
-  });
-  expect(login.status()).toBe(200);
   return {
-    member: (await member.json()).accessToken as string,
-    merchant: (await login.json()).accessToken as string,
+    member: await memberSession(request),
+    merchant: await merchantSession(request),
   };
 }
 
@@ -1788,12 +1806,12 @@ async function createDeliverySale(
 }
 
 test('DELIVERY admin reconciliation and risk investigation from navigation', async ({
-  page,
+  browser,
   request,
 }) => {
   test.setTimeout(120000);
   await createDeliverySale(request, await deliverySession(request));
-  await adminLogin(page);
+  const page = await openAdminWorkspace(browser);
   const nav = page.getByRole('navigation', {
     name: 'Admin navigation',
     exact: true,
