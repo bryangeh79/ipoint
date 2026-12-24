@@ -959,3 +959,60 @@
 .merchant-store-details-form .ip-button {
   justify-self: start;
 }
+
+.merchant-hours,
+.merchant-hours-form,
+.merchant-hours-day,
+.merchant-hours-hint {
+  display: grid;
+  gap: var(--ip-space-3);
+  min-width: 0;
+}
+
+.merchant-hours-hint h2,
+.merchant-hours-hint p,
+.merchant-hours-saved {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.merchant-hours-form > .ip-button,
+.merchant-hours-hint .ip-button {
+  justify-self: start;
+}
+
+.merchant-hours-period {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 12rem));
+  align-items: end;
+  gap: var(--ip-space-2);
+}
+
+.merchant-hours-period > small,
+.merchant-hours-period > .ip-button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.merchant-hours-copy {
+  display: grid;
+  gap: var(--ip-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--ip-space-3);
+  border: 1px solid var(--ip-color-border);
+  border-radius: var(--ip-radius-sm);
+}
+
+.merchant-hours-copy > div:first-of-type {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ip-space-1) var(--ip-space-4);
+}
+
+.merchant-hours-copy label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ip-space-1);
+  min-height: 44px;
+}

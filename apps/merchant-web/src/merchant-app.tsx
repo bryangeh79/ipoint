@@ -63,6 +63,7 @@ import {
 } from './merchant-session';
 import { StorefrontPage, WalletTopups } from './merchant-commerce';
 import { useMerchantMobile } from './mobile';
+import { OpeningHoursHint, OpeningHoursPage } from './opening-hours';
 import { StoreDetailsPage } from './store-details';
 import { StoreListingStatus } from './store-listing';
 import { TransactionsPage } from './transactions-page';
@@ -72,6 +73,7 @@ type MerchantPage =
   | 'access'
   | 'profile'
   | 'store-details'
+  | 'opening-hours'
   | 'verification'
   | 'packages'
   | 'transactions'
@@ -117,6 +119,7 @@ const navigation: ReadonlyArray<NavigationItem> = [
   { id: 'access', label: 'Access' },
   { id: 'profile', label: 'Profile' },
   { id: 'store-details', label: 'Store details' },
+  { id: 'opening-hours', label: 'Opening hours' },
   { id: 'verification', label: 'Verification' },
   { id: 'packages', label: 'Packages' },
   { id: 'transactions', label: 'Transactions' },
@@ -305,9 +308,13 @@ export function MerchantApp() {
           <BottomNavigation
             items={mobileNavigation.filter(allowed)}
             activeId={
-              ['profile', 'store-details', 'verification', 'packages'].includes(
-                page,
-              )
+              [
+                'profile',
+                'store-details',
+                'opening-hours',
+                'verification',
+                'packages',
+              ].includes(page)
                 ? 'more'
                 : page
             }
@@ -386,6 +393,13 @@ function MerchantPageView(props: {
     case 'store-details':
       return (
         <StoreDetailsPage
+          key={props.context.branchId}
+          context={props.context}
+        />
+      );
+    case 'opening-hours':
+      return (
+        <OpeningHoursPage
           key={props.context.branchId}
           context={props.context}
         />
@@ -805,6 +819,7 @@ function MerchantMore({
   const sections: Array<{ page: MerchantPage; label: string }> = [
     { page: 'profile', label: 'Merchant Profile' },
     { page: 'store-details', label: 'Store details' },
+    { page: 'opening-hours', label: 'Opening hours' },
     { page: 'ads', label: 'Store content' },
     { page: 'verification', label: 'KYC Verification' },
     { page: 'packages', label: 'Service Fee Profiles' },
@@ -927,6 +942,10 @@ function OverviewPage({
               storeStatus={storeStatus(data.application, data.profile)}
               onNavigate={onNavigate}
             />
+            <OpeningHoursHint
+              saved={data.profile.business_hours}
+              onOpen={() => onNavigate('opening-hours')}
+            />
             <Card>
               <SectionHeading title="Activation evidence" />
               <JsonDetails value={data} />
@@ -1021,6 +1040,10 @@ function MobileOverview({
         context={context}
         storeStatus={operationalStatus}
         onNavigate={onNavigate}
+      />
+      <OpeningHoursHint
+        saved={profile.business_hours}
+        onOpen={() => onNavigate('opening-hours')}
       />
       <button
         type="button"
