@@ -288,6 +288,25 @@
   padding-top: var(--ip-space-3);
 }
 
+.merchant-code-step {
+  display: grid;
+  margin-block: var(--ip-space-3);
+  gap: var(--ip-space-3);
+  min-width: 0;
+}
+
+.merchant-code-step:empty {
+  display: none;
+}
+
+.merchant-code-step .ip-alert {
+  margin-bottom: 0;
+}
+
+.merchant-code-step p {
+  margin: 0;
+}
+
 .merchant-form fieldset {
   display: grid;
   gap: var(--ip-space-3);

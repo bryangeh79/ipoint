@@ -78,6 +78,11 @@ import { OpeningHoursHint, OpeningHoursPage } from './opening-hours';
 import { StoreDetailsPage } from './store-details';
 import { StoreListingStatus } from './store-listing';
 import { TransactionsPage } from './transactions-page';
+import {
+  codeTexts,
+  useVerificationCode,
+  VerificationCodeField,
+} from './verification-code';
 
 type MerchantPage =
   | 'overview'
@@ -552,7 +557,9 @@ function AccessPage(props: {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<unknown>();
   const [notice, setNotice] = useState('');
-  const [otp, setOtp] = useState<{ id: string; code: string }>();
+  const texts = codeTexts();
+  const registrationCode = useVerificationCode('EMAIL_VERIFICATION');
+  const resetCode = useVerificationCode('PASSWORD_RESET');
   const [marketsVersion, setMarketsVersion] = useState(0);
   const register: typeof api.request = async (path, options) => {
     try {
@@ -567,10 +574,12 @@ function AccessPage(props: {
       throw caught;
     }
   };
-  const [resetOtp, setResetOtp] = useState<{ id: string; code: string }>();
-  const run = async (operation: () => Promise<void>) => {
+  const clearMessages = () => {
     setError(undefined);
     setNotice('');
+  };
+  const run = async (operation: () => Promise<void>) => {
+    clearMessages();
     try {
       await operation();
     } catch (caught) {
@@ -720,70 +729,57 @@ function AccessPage(props: {
               <SectionHeading title="Register merchant" />
             ) : null}
             <LiveForm
-              submitLabel={otp ? 'Verify OTP and register' : 'Issue email OTP'}
+              submitLabel={
+                registrationCode.issued
+                  ? texts.submitRegistration
+                  : texts.issueRegistration
+              }
               onSubmit={(data) =>
                 run(async () => {
                   const email = text(data, 'email');
-                  if (!otp) {
-                    const issued = await api.request<{
-                      otp_id: string;
-                      development_code?: string;
-                    }>('/auth/otp/issue', {
+                  if (!registrationCode.issued)
+                    return registrationCode.send(email);
+                  await registrationCode.submit(async (otp) => {
+                    const code = text(data, 'otpCode') || otp.code;
+                    await api.request('/auth/otp/verify', {
                       method: 'POST',
                       anonymous: true,
-                      body: {
-                        destination: email,
-                        purpose: 'EMAIL_VERIFICATION',
+                      body: { otp_id: otp.id, code },
+                    });
+                    const registered = await register<{ branch_id: string }>(
+                      '/merchant/register',
+                      {
+                        method: 'POST',
+                        anonymous: true,
+                        idempotencyKey: createIdempotencyKey(),
+                        body: {
+                          email,
+                          password: text(data, 'password'),
+                          otp_id: otp.id,
+                          otp_code: code,
+                          market_id: text(data, 'marketId'),
+                          account_country: text(data, 'country'),
+                          channel: text(data, 'channel'),
+                          display_name: text(data, 'displayName'),
+                          phone: text(data, 'phone') || undefined,
+                          terms_version: text(data, 'termsVersion'),
+                          locale: 'en-MY',
+                        },
                       },
-                    });
-                    setOtp({
-                      id: issued.otp_id,
-                      code: issued.development_code ?? '',
-                    });
-                    setNotice(
-                      'OTP issued. Enter the delivered code and submit again.',
                     );
-                    return;
-                  }
-                  const code = text(data, 'otpCode') || otp.code;
-                  await api.request('/auth/otp/verify', {
-                    method: 'POST',
-                    anonymous: true,
-                    body: { otp_id: otp.id, code },
+                    registrationCode.clear();
+                    try {
+                      await signIn(email, text(data, 'password'));
+                    } catch {
+                      setMode('login');
+                      setNotice(
+                        'Your business is registered. Log in with your email and password to open it.',
+                      );
+                      return;
+                    }
+                    await props.onSignedIn(registered.branch_id);
+                    props.onNavigate('profile');
                   });
-                  const registered = await register<{ branch_id: string }>(
-                    '/merchant/register',
-                    {
-                      method: 'POST',
-                      anonymous: true,
-                      idempotencyKey: createIdempotencyKey(),
-                      body: {
-                        email,
-                        password: text(data, 'password'),
-                        otp_id: otp.id,
-                        otp_code: code,
-                        market_id: text(data, 'marketId'),
-                        account_country: text(data, 'country'),
-                        channel: text(data, 'channel'),
-                        display_name: text(data, 'displayName'),
-                        phone: text(data, 'phone') || undefined,
-                        terms_version: text(data, 'termsVersion'),
-                        locale: 'en-MY',
-                      },
-                    },
-                  );
-                  setOtp(undefined);
-                  try {
-                    await signIn(email, text(data, 'password'));
-                  } catch {
-                    setMode('login');
-                    setNotice(
-                      'Your business is registered. Log in with your email and password to open it.',
-                    );
-                    return;
-                  }
-                  await props.onSignedIn(registered.branch_id);
-                  props.onNavigate('profile');
                 })
               }
             >
@@ -821,14 +817,10 @@ function AccessPage(props: {
                 defaultValue="merchant-terms-v1"
                 required
               />
-              {otp ? (
-                <Field
-                  name="otpCode"
-                  label="OTP code"
-                  defaultValue={otp.code}
-                  required
-                />
-              ) : null}
+              <VerificationCodeField
+                state={registrationCode}
+                onResend={clearMessages}
+              />
             </LiveForm>
           </Card>
         ) : null}
@@ -837,63 +829,46 @@ function AccessPage(props: {
             {!props.mobile ? <SectionHeading title="Password reset" /> : null}
             <LiveForm
               submitLabel={
-                resetOtp ? 'Verify and reset password' : 'Issue reset OTP'
+                resetCode.issued ? texts.submitReset : texts.issueReset
               }
               onSubmit={(data) =>
                 run(async () => {
                   const email = text(data, 'email');
-                  if (!resetOtp) {
-                    const issued = await api.request<{
-                      otp_id: string;
-                      development_code?: string;
-                    }>('/auth/otp/issue', {
+                  if (!resetCode.issued) return resetCode.send(email);
+                  await resetCode.submit(async (otp) => {
+                    const code = text(data, 'otpCode') || otp.code;
+                    await api.request('/auth/otp/verify', {
                       method: 'POST',
                       anonymous: true,
-                      body: { destination: email, purpose: 'PASSWORD_RESET' },
+                      body: { otp_id: otp.id, code },
                     });
-                    setResetOtp({
-                      id: issued.otp_id,
-                      code: issued.development_code ?? '',
+                    await api.request('/auth/password/reset', {
+                      method: 'POST',
+                      anonymous: true,
+                      body: {
+                        otp_id: otp.id,
+                        new_password: text(data, 'newPassword'),
+                      },
                     });
-                    setNotice('Password reset OTP issued.');
-                    return;
-                  }
-                  const code = text(data, 'otpCode') || resetOtp.code;
-                  await api.request('/auth/otp/verify', {
-                    method: 'POST',
-                    anonymous: true,
-                    body: { otp_id: resetOtp.id, code },
+                    setNotice('Password reset completed.');
+                    resetCode.clear();
                   });
-                  await api.request('/auth/password/reset', {
-                    method: 'POST',
-                    anonymous: true,
-                    body: {
-                      otp_id: resetOtp.id,
-                      new_password: text(data, 'newPassword'),
-                    },
-                  });
-                  setNotice('Password reset completed.');
-                  setResetOtp(undefined);
                 })
               }
             >
               <Field name="email" label="Login email" type="email" required />
-              {resetOtp ? (
-                <>
-                  <Field
-                    name="otpCode"
-                    label="OTP code"
-                    defaultValue={resetOtp.code}
-                    required
-                  />
-                  <Field
-                    name="newPassword"
-                    label="New password"
-                    type="password"
-                    required
-                    minLength={12}
-                  />
-                </>
+              <VerificationCodeField
+                state={resetCode}
+                onResend={clearMessages}
+              />
+              {resetCode.issued ? (
+                <Field
+                  name="newPassword"
+                  label="New password"
+                  type="password"
+                  required
+                  minLength={12}
+                />
               ) : null}
             </LiveForm>
           </Card>
