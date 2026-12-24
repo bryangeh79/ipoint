@@ -2259,3 +2259,11 @@ Bryan approved the control room recommendation and authorized the workstream to 
 The control room chose the following details, and Bryan can change them. The provider key and the sender address are settings of the running server. The key is limited to sending, stays in an ignored file on the test computer and never appears in the repository, logs, progress records or chat. Until a domain is verified, Resend delivers only to the address of the account owner, so automated tests never call Resend and manual tests use its test addresses. A production server refuses to start without email settings and never returns a code in its response. The response to a request for a code does not reveal whether an account exists.
 
 Legal texts, document storage, marketing or notification emails and trusting a reverse proxy are not part of this authorization. Work stays on `codex/sellable-delivery`. Main integration and deployment still require separate authorization.
+
+## D-104 - Admin sign-in limit counts only what failed (2026-12-24)
+
+Bryan approved the control room recommendation and authorized the workstream to start. A completed Admin sign-in no longer counts toward the sign-in limit, so several Admins in one office do not block each other.
+
+The control room chose the following details, and Bryan can change them. The limit for starting an Admin sign-in stays at five per 15 minutes for each Admin and each network address, and a start is given back only when that same sign-in is completed. The first set-up of an authenticator follows the same rule. Wrong passwords count under the limits that already apply to members and merchants, with separate counters for Admin. As in D-099, attempts are counted before they are checked, and a success gives back only its own attempt and never clears earlier failures. The authenticator lock, the limit for wrong authenticator codes and the limit for recovery codes stay as they are.
+
+Trusting a reverse proxy is not part of this authorization. Work stays on `codex/sellable-delivery`. Main integration and deployment still require separate authorization.
