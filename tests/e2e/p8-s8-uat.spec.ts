@@ -2057,6 +2057,11 @@ marketplaceTest(
     ] of designs.entries()) {
       const rate = [5n, 10n, 15n][i % 3]!;
       const merchant = await seedMerchant(name, String(rate), true);
+      // An Admin lists each store below (D-098), so none starts out listed.
+      await database.pool.query(
+        'UPDATE merchant_branches SET is_publicly_visible=false, first_listed_at=NULL WHERE id=$1',
+        [merchant.branchId],
+      );
       const [assigned] = await database.db
         .insert(merchantCategories)
         .values({
@@ -2215,15 +2220,104 @@ marketplaceTest(
           await expect(card).toContainText('Published');
         }
       }
-      await home().getByRole('link', { name: 'Home', exact: true }).click();
-      await home()
-        .getByRole('link', { name: 'Merchants', exact: true })
-        .click();
-      for (const [i, shop] of shops.entries()) {
-        const card = memberPage
-          .locator('.ip-merchant-card')
-          .filter({ hasText: shop.name });
+      const reopenStores = async () => {
+        await home().getByRole('link', { name: 'Home', exact: true }).click();
+        await home()
+          .getByRole('link', { name: 'Merchants', exact: true })
+          .click();
+      };
+      await reopenStores();
+      await expect(
+        memberPage.getByText('No merchants found', { exact: true }),
+      ).toBeVisible();
+      await expect(memberPage.locator('.ip-merchant-card')).toHaveCount(0);
+
+      for (const shop of shops) {
+        await adminPage
+          .getByRole('link', { name: 'Merchants', exact: true })
+          .click();
+        await adminPage
+          .getByRole('tab', { name: 'Merchants', exact: true })
+          .click();
+        await adminPage
+          .getByLabel('Search merchants by name or merchant id')
+          .fill(shop.publicId);
+        await adminPage
+          .getByRole('button', { name: 'Search', exact: true })
+          .click();
+        await adminPage
+          .getByRole('link', { name: shop.name, exact: true })
+          .click();
+        const listing = adminPage.locator('.admin-merchant-section').filter({
+          has: adminPage.getByRole('heading', {
+            name: 'Store listing',
+            exact: true,
+          }),
+        });
+        await expect(listing).toContainText('Not listed');
+        await adminPage
+          .getByLabel('List store for members reason')
+          .fill('Synthetic marketplace store is ready.');
+        await adminPage
+          .getByRole('button', { name: 'List store', exact: true })
+          .click();
+        await expect(
+          listing.getByText('Listed', { exact: true }),
+        ).toBeVisible();
+        await expect(
+          listing
+            .locator('dt')
+            .filter({ hasText: /^Members can find it$/ })
+            .locator('+ dd'),
+        ).toHaveText('Yes');
+      }
+      const listed = (
+        await database.pool.query(
+          "SELECT count(*)::int AS stores FROM audit_logs WHERE action='merchant.list' AND entity_id=ANY($1::text[])",
+          [shops.map((shop) => shop.branchId)],
+        )
+      ).rows[0].stores;
+      expect(listed).toBe(12);
+
+      await reopenStores();
+      // The page previews the 4 newest stores, "View all" shows the 10 newest
+      // and the remaining stores are under their industry.
+      const newest = shops.slice(-10);
+      const industries = memberPage.locator(
+        '.ip-merchant-industry .ip-merchant-card',
+      );
+      await expect(
+        memberPage.locator('.ip-merchant-new-grid .ip-merchant-card'),
+      ).toHaveCount(4);
+      await expect(industries).toHaveCount(shops.length - newest.length);
+      const checkStoreCard = async (
+        shop: (typeof shops)[number],
+        cards: ReturnType<Page['locator']>,
+      ) => {
+        const card = cards.filter({ hasText: shop.name });
+        await expect(card).toHaveCount(1);
+        await card.scrollIntoViewIfNeeded();
         await expect(card.locator('img[src^="blob:"]')).toBeVisible();
+      };
+      for (const shop of shops.slice(0, -10))
+        await checkStoreCard(shop, industries);
+      await memberPage.screenshot({
+        path: info.outputPath('member-stores.png'),
+        fullPage: true,
+      });
+      await memberPage
+        .getByRole('button', { name: 'View all', exact: true })
+        .click();
+      const sheet = memberPage.getByRole('dialog');
+      const newCards = sheet.locator('.ip-merchant-card');
+      await expect(newCards).toHaveCount(newest.length);
+      for (const shop of newest) await checkStoreCard(shop, newCards);
+      await memberPage.screenshot({
+        path: info.outputPath('member-new-stores.png'),
+      });
+      await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(sheet).toBeHidden();
+      for (const [i, shop] of shops.entries()) {
         const token = memberFixtures[i]!.access;
         for (const media of shop.media) {
           const result = await request.get(
@@ -2238,11 +2332,10 @@ marketplaceTest(
           ).toBe(media.hash);
         }
       }
-      await memberPage.screenshot({
-        path: info.outputPath('member-stores.png'),
-        fullPage: true,
-      });
       await memberPage
+        .getByRole('button', { name: 'All Categories', exact: true })
+        .click();
+      await sheet
         .getByRole('button', { name: 'Coffee and tea', exact: true })
         .click();
       await expect(memberPage.locator('.ip-merchant-card')).toHaveCount(1);
@@ -2528,7 +2621,7 @@ marketplaceTest(
           for (const row of evidence.rows.slice(-5)) {
             await expect(
               page.getByRole('button', {
-                name: `View receipt ${row.number}`,
+                name: `View receipt ${String(row.number)}`,
                 exact: true,
               }),
             ).toBeVisible();
